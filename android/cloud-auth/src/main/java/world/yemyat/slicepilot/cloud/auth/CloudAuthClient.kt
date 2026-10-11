@@ -30,31 +30,22 @@ class CloudAuthClient(context: Context) {
 
     private val gateway: String
         get() = if (region == "china")
-            "https://matrix.elegoo.com.cn"
+            BuildConfig.CLOUD_GATEWAY_CHINA
         else
-            "https://matrix.elegoo.com"
+            BuildConfig.CLOUD_GATEWAY_GLOBAL
 
     private val accountApi = "/api/v1/account-center-server"
-    private val clientId = "test-client-id"
+    private val clientId = BuildConfig.CLOUD_CLIENT_ID
 
     private companion object {
-        const val FALLBACK_PUBLIC_KEY =
-            "-----BEGIN PUBLIC KEY-----\n" +
-            "REDACTED_CLOUD_RSA_PUBLIC_KEY\n" +
-            "REDACTED_CLOUD_RSA_PUBLIC_KEY\n" +
-            "REDACTED_CLOUD_RSA_PUBLIC_KEY\n" +
-            "REDACTED_CLOUD_RSA_PUBLIC_KEY\n" +
-            "REDACTED_CLOUD_RSA_PUBLIC_KEY\n" +
-            "REDACTED_CLOUD_RSA_PUBLIC_KEY\n" +
-            "QIDAQAB\n" +
-            "-----END PUBLIC KEY-----"
+        val FALLBACK_PUBLIC_KEY = BuildConfig.CLOUD_RSA_PUBLIC_KEY
     }
 
     val loginPageUrl: String
         get() = if (region == "china")
-            "https://np-intl-accounts.elegoo.com.cn/account/slicer-login"
+            BuildConfig.CLOUD_LOGIN_URL_CHINA
         else
-            "https://np-intl-accounts.elegoo.com/account/slicer-login"
+            BuildConfig.CLOUD_LOGIN_URL_GLOBAL
 
     val isLoggedIn: Boolean get() = !accessToken.isNullOrBlank()
 
@@ -207,11 +198,7 @@ class CloudAuthClient(context: Context) {
         return try {
             val cm = android.webkit.CookieManager.getInstance()
             cm.flush()
-            val domains = listOf(
-                "https://np-intl-accounts.elegoo.com",
-                "https://account.elegoo.com",
-                "https://www.nexprint.com",
-            )
+            val domains = BuildConfig.CLOUD_COOKIE_DOMAINS.split(",")
             val merged = LinkedHashMap<String, String>()
             for (d in domains) {
                 val c = cm.getCookie(d) ?: continue
