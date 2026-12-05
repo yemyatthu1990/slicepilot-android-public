@@ -86,11 +86,7 @@ class LanPrintMonitorCC1 : PrintMonitor {
             reconnectJob = null
             val ok = connectOnce(ip)
             if (!ok) {
-                EventNotifier.trackError(
-                    "lan_cc1_monitor_connect_failed",
-                    null,
-                    mapOf("ip" to ip),
-                )
+                EventNotifier.trackError("lan_cc1_monitor_connect_failed")
                 shutdown()
             }
             ok

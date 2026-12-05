@@ -960,7 +960,7 @@ class ModelBrowser(
                     }
                 EventNotifier.trackEvent(
                     "model_downloaded",
-                    mapOf("source" to provider, "file" to file.name),
+                    mapOf("source" to provider),
                 )
                 _state.update { it.copy(downloadingFile = null, downloadProgress = 100) }
                 onDone(path)
@@ -973,7 +973,7 @@ class ModelBrowser(
                 EventNotifier.trackError(
                     "model_download_failed",
                     null,
-                    mapOf("source" to provider, "file" to file.name, "message" to msg),
+                    mapOf("source" to provider, "message" to msg),
                 )
                 _state.update {
                     it.copy(

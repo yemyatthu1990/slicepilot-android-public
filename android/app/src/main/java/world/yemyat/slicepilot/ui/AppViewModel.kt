@@ -694,7 +694,7 @@ class AppViewModel(
             startMqtt()
             return
         }
-        EventNotifier.trackEvent("print_monitor_started", mapOf("printer" to sp.name, "transport" to "cloud"))
+        EventNotifier.trackEvent("print_monitor_started", mapOf("transport" to "cloud"))
         val switchingPrinter = monitoredCloudSerial != null && monitoredCloudSerial != serial
         if (justStarted || switchingPrinter || _printStatus.value == null) {
             _printStatus.value =
@@ -865,7 +865,7 @@ class AppViewModel(
     }
 
     fun pausePrint() {
-        EventNotifier.trackEvent("print_paused", mapOf("printer" to selectedPrinter?.name.orEmpty()))
+        EventNotifier.trackEvent("print_paused")
         if (_demoMode.value) {
             _printStatus.update { it?.copy(state = world.yemyat.slicepilot.cloud.PrintJobState.PAUSED) }
         } else if (selectedPrinter?.isLocal == true) {
@@ -878,7 +878,7 @@ class AppViewModel(
     }
 
     fun resumePrint() {
-        EventNotifier.trackEvent("print_resumed", mapOf("printer" to selectedPrinter?.name.orEmpty()))
+        EventNotifier.trackEvent("print_resumed")
         if (_demoMode.value) {
             _printStatus.update { it?.copy(state = world.yemyat.slicepilot.cloud.PrintJobState.PRINTING) }
         } else if (selectedPrinter?.isLocal == true) {
@@ -891,7 +891,7 @@ class AppViewModel(
     }
 
     fun stopPrintJob() {
-        EventNotifier.trackEvent("print_stopped", mapOf("printer" to selectedPrinter?.name.orEmpty()))
+        EventNotifier.trackEvent("print_stopped")
         if (_demoMode.value) {
             _printStatus.update { it?.copy(state = world.yemyat.slicepilot.cloud.PrintJobState.STOPPED) }
         } else if (selectedPrinter?.isLocal == true) {
@@ -911,10 +911,7 @@ class AppViewModel(
 
     fun excludePrintObject(name: String) {
         if (name.isBlank()) return
-        EventNotifier.trackEvent(
-            "print_object_excluded",
-            mapOf("printer" to selectedPrinter?.name.orEmpty(), "object" to name),
-        )
+        EventNotifier.trackEvent("print_object_excluded")
         if (_demoMode.value) {
             _printStatus.update { cur ->
                 cur?.copy(excludedObjects = cur.excludedObjects + name)
@@ -933,10 +930,7 @@ class AppViewModel(
         val current = _printStatus.value
         if (current?.state?.isInProgress == true || current?.isLeveling == true) return
         if (!supportsStandaloneBedLeveling()) return
-        EventNotifier.trackEvent(
-            "printer_level_bed",
-            mapOf("printer" to selectedPrinter?.name.orEmpty()),
-        )
+        EventNotifier.trackEvent("printer_level_bed")
         activeLanMonitor.levelBed()
     }
 
@@ -1190,7 +1184,7 @@ class AppViewModel(
         }
         EventNotifier.trackEvent(
             "printer_temp_set",
-            mapOf("printer" to sp.name, "extruder" to (extruder ?: -1), "bed" to (bed ?: -1)),
+            mapOf("extruder" to (extruder ?: -1), "bed" to (bed ?: -1)),
         )
         if (_demoMode.value) return
         if (sp.isLocal) {
@@ -1251,7 +1245,7 @@ class AppViewModel(
         pendingLightState = on
         pendingLightUntilMs = android.os.SystemClock.elapsedRealtime() + 12_000L
         _printStatus.update { it?.copy(lightOn = on) }
-        EventNotifier.trackEvent("printer_light_set", mapOf("printer" to sp.name, "on" to on))
+        EventNotifier.trackEvent("printer_light_set", mapOf("on" to on))
         if (_demoMode.value) return
         if (sp.isLocal) {
             activeLanMonitor.setLight(on)
@@ -1835,7 +1829,6 @@ class AppViewModel(
                 EventNotifier.trackEvent(
                     "camera_unavailable",
                     mapOf(
-                        "printer" to sp.name,
                         "model" to sp.model,
                         "transport" to "lan",
                         "protocol" to protocol.name,
@@ -1849,7 +1842,6 @@ class AppViewModel(
             EventNotifier.trackEvent(
                 "printer_camera_on",
                 mapOf(
-                    "printer" to sp.name,
                     "model" to sp.model,
                     "transport" to "lan",
                     "protocol" to protocol.name,
@@ -1995,7 +1987,6 @@ class AppViewModel(
                 EventNotifier.trackEvent(
                     "camera_unavailable",
                     mapOf(
-                        "printer" to sp.name,
                         "model" to sp.model,
                         "transport" to "cloud",
                         "reason" to "NO_CAMERA_CONNECTED",
@@ -2012,7 +2003,7 @@ class AppViewModel(
     private fun startCloudCamera(sp: ConnectedPrinter) {
         val cp = sp.cloudPrinter ?: _printers.value.firstOrNull { it.id == sp.id } ?: return
         _cameraOn.value = true
-        EventNotifier.trackEvent("printer_camera_on", mapOf("printer" to sp.name, "transport" to "cloud"))
+        EventNotifier.trackEvent("printer_camera_on", mapOf("transport" to "cloud"))
         cameraJob?.cancel()
         val gen = ++cameraGen
         cameraJob =
@@ -2063,7 +2054,7 @@ class AppViewModel(
                     EventNotifier.trackError(
                         "camera_start_failed",
                         null,
-                        mapOf("printer" to sp.name, "message" to errMsg),
+                        mapOf("message" to errMsg),
                     )
                     _cloudMessage.value = "Couldn't start printer camera — try again"
                     _cameraOn.value = false
@@ -2193,7 +2184,7 @@ class AppViewModel(
                 }
             }
         }
-        EventNotifier.trackEvent("printer_fan_set", mapOf("printer" to sp.name, "fan" to target, "speed" to speed))
+        EventNotifier.trackEvent("printer_fan_set", mapOf("fan" to target, "speed" to speed))
         if (_demoMode.value) return
         if (sp.isLocal) {
             activeLanMonitor.setFanSpeed(target, speed)
@@ -2460,10 +2451,7 @@ class AppViewModel(
                             }
                             if (!cp.online) {
                                 ticker.cancel()
-                                EventNotifier.trackEvent(
-                                    "print_skipped_printer_offline",
-                                    mapOf("printer" to sp.name),
-                                )
+                                EventNotifier.trackEvent("print_skipped_printer_offline")
                                 _printSim.update {
                                     it.copy(
                                         message = "${sp.name} is offline. Wake it up and try again.",
@@ -2488,9 +2476,7 @@ class AppViewModel(
                             "print_exception",
                             e,
                             mapOf(
-                                "printer" to sp.name,
                                 "local" to sp.isLocal,
-                                "gcode" to gp,
                             ),
                         )
                         CloudResult.Err(e.message ?: "Print failed")
@@ -2503,9 +2489,7 @@ class AppViewModel(
                         EventNotifier.trackEvent(
                             "print_started",
                             mapOf(
-                                "printer" to sp.name,
                                 "local" to sp.isLocal,
-                                "gcode" to gp,
                             ),
                         )
                         _printSim.update {
@@ -2566,7 +2550,6 @@ class AppViewModel(
                 mapOf(
                     "step" to step,
                     "message" to msg,
-                    "printer" to selectedPrinter?.name.orEmpty(),
                 ),
             )
         }
@@ -2607,13 +2590,7 @@ class AppViewModel(
                 complete = true,
                 failed = false,
             )
-        EventNotifier.trackEvent(
-            "demo_print_started",
-            mapOf(
-                "printer" to sp.name,
-                "gcode" to gcodePath.orEmpty(),
-            ),
-        )
+        EventNotifier.trackEvent("demo_print_started")
         startDemoMonitor()
         printMonitorActive = true
         printNotificationTracker.begin(justStarted = true, nowMs = android.os.SystemClock.elapsedRealtime())
@@ -2627,7 +2604,6 @@ class AppViewModel(
             null,
             mapOf(
                 "message" to msg,
-                "printer" to selectedPrinter?.name.orEmpty(),
                 "local" to (selectedPrinter?.isLocal ?: false),
             ),
         )
@@ -2645,10 +2621,7 @@ class AppViewModel(
     }
 
     fun cancelPrint() {
-        EventNotifier.trackEvent(
-            "print_cancelled",
-            mapOf("printer" to selectedPrinter?.name.orEmpty()),
-        )
+        EventNotifier.trackEvent("print_cancelled")
         printRetryGcodeAfterCode = null
         printSimJob?.cancel()
         printSimJob = null
@@ -2658,10 +2631,7 @@ class AppViewModel(
     }
 
     fun finishPrintToHome() {
-        EventNotifier.trackEvent(
-            "print_finished",
-            mapOf("printer" to selectedPrinter?.name.orEmpty()),
-        )
+        EventNotifier.trackEvent("print_finished")
         printRetryGcodeAfterCode = null
         printSimJob?.cancel()
         printSimJob = null
@@ -3172,7 +3142,6 @@ class AppViewModel(
                 "printer_selected",
                 mapOf(
                     "type" to "cloud",
-                    "printer" to p.name,
                     "model" to p.model,
                     "online" to p.online,
                 ),
@@ -3180,7 +3149,6 @@ class AppViewModel(
             EventNotifier.trackEvent(
                 "cloud_printer_selected",
                 mapOf(
-                    "printer" to p.name,
                     "model" to p.model,
                     "online" to p.online,
                 ),
@@ -4904,7 +4872,7 @@ class AppViewModel(
             // Demo has no account to bind to, so it is simulated like demo printing is.
             val demo =
                 _printers.value.firstOrNull() ?: CloudPrinter(DEMO_PRINTER_ID, "Demo Centauri Carbon 2", "Centauri Carbon 2", true)
-            EventNotifier.trackEvent("printer_paired", mapOf("via" to via, "printer" to demo.name, "demo" to true))
+            EventNotifier.trackEvent("printer_paired", mapOf("via" to via, "demo" to true))
             selectCloudPrinter(demo)
             _pairingAttempt.value = PairingAttempt(printerName = demo.name)
             return
@@ -4928,7 +4896,7 @@ class AppViewModel(
                 is CloudResult.Ok -> {
                     EventNotifier.trackEvent(
                         "printer_paired",
-                        mapOf("via" to via, "printer" to result.value.name, "model" to result.value.model),
+                        mapOf("via" to via, "model" to result.value.model),
                     )
                     refreshPrinters()
                     selectCloudPrinter(result.value)
@@ -5467,9 +5435,7 @@ class AppViewModel(
             "printer_selected",
             mapOf(
                 "type" to "local",
-                "printer" to printer.name,
                 "model" to printer.model,
-                "ip" to printer.ip,
             ),
         )
     }
@@ -5506,7 +5472,6 @@ class AppViewModel(
         EventNotifier.trackEvent(
             "printer_disconnected",
             mapOf(
-                "printer" to previous?.name.orEmpty(),
                 "type" to if (previous?.isLocal == true) "local" else "cloud",
             ),
         )

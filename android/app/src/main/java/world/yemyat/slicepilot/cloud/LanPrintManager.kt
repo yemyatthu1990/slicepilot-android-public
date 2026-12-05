@@ -201,7 +201,6 @@ class LanPrintManager {
                 null,
                 mapOf(
                     "transport" to "lan-cc1",
-                    "file" to gcode.name,
                     "ack" to (res.ack ?: -1),
                     "reason" to res.reason,
                     "message" to friendly,

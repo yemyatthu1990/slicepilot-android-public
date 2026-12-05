@@ -199,7 +199,7 @@ class LanPrintMonitorMoonraker : PrintMonitor {
             EventNotifier.trackError(
                 "lan_moonraker_monitor_connect_failed",
                 null,
-                mapOf("ip" to host, "port" to port),
+                mapOf("port" to port),
             )
             try { ws?.close(1000, null) } catch (_: Exception) {}
             ws = null
