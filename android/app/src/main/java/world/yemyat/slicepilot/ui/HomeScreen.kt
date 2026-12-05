@@ -484,14 +484,38 @@ fun GcodePreviewCanvas(
     bedHalfX: Float = 128f,
     bedHalfY: Float = 128f,
     modelColorHex: String? = null,
+    colorMode: world.yemyat.slicepilot.preview.GcodeColorMode = world.yemyat.slicepilot.preview.GcodeColorMode.FILAMENT,
+    hiddenParts: Set<world.yemyat.slicepilot.model.GcodePart> = emptySet(),
+    showTravelMoves: Boolean = false,
+    currentLayerOnly: Boolean = false,
+    layerMoveFraction: Float = 1f,
     modifier: Modifier = Modifier.fillMaxSize(),
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val controller = remember { ModelPreviewView(context) }
+    val viewportDark = LocalIsDarkTheme.current
+    LaunchedEffect(viewportDark) {
+        if (viewportDark) {
+            controller.setSceneBackground(0.098f, 0.106f, 0.122f)
+        } else {
+            controller.setSceneBackground(0.914f, 0.937f, 0.973f)
+        }
+    }
     LaunchedEffect(preview, bedHalfX, bedHalfY, modelColorHex) {
         controller.setGcodePreview(preview, bedHalfX, bedHalfY, modelColorHex)
+        controller.setVisibleLayerCount(visibleLayers)
+        controller.setGcodeColorMode(colorMode)
+        controller.setHiddenGcodeParts(hiddenParts)
+        controller.setShowTravelMoves(showTravelMoves)
+        controller.setCurrentLayerOnly(currentLayerOnly)
+        controller.setLayerMoveFraction(layerMoveFraction)
     }
     LaunchedEffect(visibleLayers) { controller.setVisibleLayerCount(visibleLayers) }
+    LaunchedEffect(colorMode) { controller.setGcodeColorMode(colorMode) }
+    LaunchedEffect(hiddenParts) { controller.setHiddenGcodeParts(hiddenParts) }
+    LaunchedEffect(showTravelMoves) { controller.setShowTravelMoves(showTravelMoves) }
+    LaunchedEffect(currentLayerOnly) { controller.setCurrentLayerOnly(currentLayerOnly) }
+    LaunchedEffect(layerMoveFraction) { controller.setLayerMoveFraction(layerMoveFraction) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs =

@@ -1,11 +1,16 @@
 package world.yemyat.slicepilot.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -14,32 +19,47 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import world.yemyat.slicepilot.model.GcodePart
 import world.yemyat.slicepilot.model.GcodePreview
+import world.yemyat.slicepilot.model.GcodePreviewParser
+import world.yemyat.slicepilot.model.GcodeSafetySeverity
+import world.yemyat.slicepilot.model.GcodeSafetyValidator
+import world.yemyat.slicepilot.model.GcodeSafetyWarning
 import world.yemyat.slicepilot.model.MeshData
+import world.yemyat.slicepilot.preview.GcodeColorMode
 import world.yemyat.slicepilot.preview.ModelPreviewView
 import world.yemyat.slicepilot.ui.components.SharedAndroidView
 import world.yemyat.slicepilot.ui.theme.*
 import kotlin.math.max
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.roundToInt
 
 @Composable
 fun SlicingScreen(vm: AppViewModel) {
@@ -244,6 +264,16 @@ fun SlicePreviewScreen(
 ) {
     var layerCount by remember(preview) { mutableFloatStateOf(preview.layers.size.toFloat()) }
     var fullscreen by remember { mutableStateOf(false) }
+    var colorMode by remember(preview) { mutableStateOf(GcodeColorMode.FILAMENT) }
+    var hiddenParts by remember(preview) { mutableStateOf(emptySet<GcodePart>()) }
+    var showTravelMoves by remember(preview) { mutableStateOf(false) }
+    var currentLayerOnly by remember(preview) { mutableStateOf(false) }
+    var showNozzleScrub by remember(preview) { mutableStateOf(false) }
+    var layerMoveFraction by remember(preview) { mutableFloatStateOf(1f) }
+    var playingNozzle by remember(preview) { mutableStateOf(false) }
+    var expandSafetyWarnings by remember(preview) { mutableStateOf(false) }
+    var showCriticalPrintConfirm by remember { mutableStateOf(false) }
+
     val stats by vm.gcodeStats.collectAsStateWithLifecycle()
     val bedLeveling by vm.bedLeveling.collectAsStateWithLifecycle()
     val selectedPrinter by vm.selectedPrinterState.collectAsStateWithLifecycle()
@@ -253,27 +283,83 @@ fun SlicePreviewScreen(
     // An empty or unparseable G-code gives 0 layers: the range 1..0 would throw in
     // coerceIn, so the drawable ceiling never drops below 1.
     val maxLayer = total.coerceAtLeast(1)
+    val currentLayer = layerCount.toInt().coerceIn(1, maxLayer)
+    val currentLayerData = preview.layers.getOrNull(currentLayer - 1)
     val context = LocalContext.current
     val config by vm.config.collectAsStateWithLifecycle()
+    val printVolume =
+        remember(config.printer) {
+            printVolumeForProfile(context, config.printer ?: "")
+        }
     val bedHalf =
-        remember(config.printer, preview) {
-            val v = printVolumeForProfile(context, config.printer ?: "")
-            if (v != null) {
-                Pair(v.first / 2f, v.second / 2f)
+        remember(printVolume, preview) {
+            if (printVolume != null) {
+                Pair(printVolume.first / 2f, printVolume.second / 2f)
             } else {
                 val half = max((preview.maxX - preview.minX) / 2f, (preview.maxY - preview.minY) / 2f).coerceAtLeast(1f)
                 Pair(half, half)
             }
         }
+    val presentParts =
+        remember(preview) {
+            val found = LinkedHashSet<GcodePart>()
+            for (layer in preview.layers) {
+                for (p in layer.parts) {
+                    if (p.vertices.isNotEmpty() && p.part != GcodePart.TRAVEL) {
+                        found.add(p.part)
+                    }
+                }
+            }
+            GcodePart.entries.filter { it in found }
+        }
+    val hasTravelMoves =
+        remember(preview) {
+            preview.layers.any { it.travelVertices.isNotEmpty() }
+        }
+    val hasSpeedData = preview.minSpeedMmS != null && preview.maxSpeedMmS != null
+    val hasSupports =
+        remember(presentParts) {
+            GcodePart.SUPPORT in presentParts || GcodePart.SUPPORT_INTERFACE in presentParts
+        }
+    val safetyWarnings =
+        remember(preview, printVolume) {
+            GcodeSafetyValidator.validate(
+                preview = preview,
+                bedWidthMm = printVolume?.first,
+                bedDepthMm = printVolume?.second,
+                bedHeightMm = printVolume?.third,
+            )
+        }
+    val criticalWarnings =
+        remember(safetyWarnings) {
+            safetyWarnings.filter { it.severity == GcodeSafetySeverity.CRITICAL }
+        }
+
+    // Play animation for within-layer nozzle-path scrubbing (~4.5s across one layer).
+    LaunchedEffect(playingNozzle, currentLayer) {
+        if (!playingNozzle) return@LaunchedEffect
+        if (layerMoveFraction >= 0.995f) layerMoveFraction = 0.02f
+        while (playingNozzle && layerMoveFraction < 1f) {
+            delay(33L)
+            layerMoveFraction = (layerMoveFraction + 0.008f).coerceAtMost(1f)
+        }
+        playingNozzle = false
+    }
+
     Scaffold(contentWindowInsets = WindowInsets(0)) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             Box(Modifier.weight(1f)) {
                 GcodePreviewCanvas(
                     preview = preview,
-                    visibleLayers = layerCount.toInt().coerceIn(1, maxLayer),
+                    visibleLayers = currentLayer,
                     bedHalfX = bedHalf.first,
                     bedHalfY = bedHalf.second,
                     modelColorHex = stats?.filamentColor,
+                    colorMode = colorMode,
+                    hiddenParts = hiddenParts,
+                    showTravelMoves = showTravelMoves,
+                    currentLayerOnly = currentLayerOnly,
+                    layerMoveFraction = if (showNozzleScrub) layerMoveFraction else 1f,
                     modifier = Modifier.fillMaxSize(),
                 )
                 FilledIconButton(
@@ -310,9 +396,132 @@ fun SlicePreviewScreen(
                         if (fullscreen) "Exit fullscreen" else "Fullscreen",
                     )
                 }
+
+                // Floating preview mode & inspection HUD anchored at the bottom of the 3D canvas.
+                Column(
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .let { if (fullscreen) it.navigationBarsPadding() else it }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    when (colorMode) {
+                        GcodeColorMode.LINE_TYPE -> {
+                            if (presentParts.isNotEmpty()) {
+                                Row(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    presentParts.forEach { part ->
+                                        val isHidden = part in hiddenParts
+                                        val rgb = GcodePreviewParser.lineTypeColor(part)
+                                        val dotColor = Color(rgb[0], rgb[1], rgb[2])
+                                        PreviewFilterChip(
+                                            label = GcodePreviewParser.lineTypeLabel(part),
+                                            dotColor = dotColor,
+                                            hidden = isHidden,
+                                            onClick = {
+                                                hiddenParts =
+                                                    if (isHidden) hiddenParts - part else hiddenParts + part
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        GcodeColorMode.SPEED -> {
+                            if (hasSpeedData) {
+                                SpeedLegendBar(
+                                    minSpeedMmS = preview.minSpeedMmS ?: 0f,
+                                    maxSpeedMmS = preview.maxSpeedMmS ?: 0f,
+                                )
+                            }
+                        }
+
+                        GcodeColorMode.FILAMENT -> {
+                            if (hasSupports) {
+                                val supportsHidden =
+                                    GcodePart.SUPPORT in hiddenParts && GcodePart.SUPPORT_INTERFACE in hiddenParts
+                                PreviewFilterChip(
+                                    label = if (supportsHidden) "Supports hidden" else "Supports",
+                                    dotColor = Color(0.18f, 0.72f, 0.35f),
+                                    hidden = supportsHidden,
+                                    onClick = {
+                                        hiddenParts =
+                                            if (supportsHidden) {
+                                                hiddenParts - GcodePart.SUPPORT - GcodePart.SUPPORT_INTERFACE
+                                            } else {
+                                                hiddenParts + GcodePart.SUPPORT + GcodePart.SUPPORT_INTERFACE
+                                            }
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // Color mode segmented pill: Filament · Type · Speed
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            shadowElevation = 2.dp,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                PreviewModePill(
+                                    label = "Filament",
+                                    selected = colorMode == GcodeColorMode.FILAMENT,
+                                    onClick = { colorMode = GcodeColorMode.FILAMENT },
+                                )
+                                PreviewModePill(
+                                    label = "Type",
+                                    selected = colorMode == GcodeColorMode.LINE_TYPE,
+                                    onClick = { colorMode = GcodeColorMode.LINE_TYPE },
+                                )
+                                if (hasSpeedData) {
+                                    PreviewModePill(
+                                        label = "Speed",
+                                        selected = colorMode == GcodeColorMode.SPEED,
+                                        onClick = { colorMode = GcodeColorMode.SPEED },
+                                    )
+                                }
+                            }
+                        }
+
+                        if (hasTravelMoves) {
+                            PreviewTogglePill(
+                                icon = Icons.Filled.Route,
+                                label = "Travel",
+                                active = showTravelMoves,
+                                activeTint = Color(0.22f, 0.74f, 0.97f),
+                                onClick = { showTravelMoves = !showTravelMoves },
+                            )
+                        }
+
+                        PreviewTogglePill(
+                            icon = Icons.Filled.Layers,
+                            label = "1 layer",
+                            active = currentLayerOnly,
+                            activeTint = MaterialTheme.colorScheme.primary,
+                            onClick = { currentLayerOnly = !currentLayerOnly },
+                        )
+                    }
+                }
             }
             if (!fullscreen) {
-                val currentLayer = layerCount.toInt().coerceIn(1, maxLayer)
                 Surface(
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -325,6 +534,13 @@ fun SlicePreviewScreen(
                             .padding(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        if (safetyWarnings.isNotEmpty()) {
+                            GcodeSafetyBanner(
+                                warnings = safetyWarnings,
+                                expanded = expandSafetyWarnings,
+                                onToggleExpand = { expandSafetyWarnings = !expandSafetyWarnings },
+                            )
+                        }
                         stats?.let { s ->
                             Row(
                                 Modifier.fillMaxWidth(),
@@ -362,7 +578,7 @@ fun SlicePreviewScreen(
                                             Box(
                                                 Modifier
                                                     .size(10.dp)
-                                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                                    .clip(CircleShape)
                                                     .background(dot),
                                             )
                                             Text(
@@ -376,12 +592,72 @@ fun SlicePreviewScreen(
                                 }
                             }
                         }
-                        Text(
-                            "Layer $currentLayer of $total",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            val zLabel =
+                                currentLayerData?.z?.takeIf { it > 0f }?.let {
+                                    " · ${String.format("%.2f", it)} mm"
+                                }.orEmpty()
+                            Text(
+                                "Layer $currentLayer of $total$zLabel",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp,
+                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                            )
+                            if (currentLayerData != null && currentLayerData.runs.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color =
+                                        if (showNozzleScrub) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                        },
+                                    modifier =
+                                        Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                showNozzleScrub = !showNozzleScrub
+                                                if (!showNozzleScrub) {
+                                                    playingNozzle = false
+                                                    layerMoveFraction = 1f
+                                                }
+                                            },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Timeline,
+                                            contentDescription = "Nozzle path scrubber",
+                                            modifier = Modifier.size(14.dp),
+                                            tint =
+                                                if (showNozzleScrub) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                        )
+                                        Text(
+                                            "Path",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color =
+                                                if (showNozzleScrub) {
+                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -410,6 +686,38 @@ fun SlicePreviewScreen(
                                 size = 38.dp,
                                 role = ButtonRole.Secondary,
                             )
+                        }
+                        AnimatedVisibility(visible = showNozzleScrub) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                BrandIconButton(
+                                    icon = if (playingNozzle) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (playingNozzle) "Pause nozzle path" else "Play nozzle path",
+                                    onClick = { playingNozzle = !playingNozzle },
+                                    size = 34.dp,
+                                    role = ButtonRole.Secondary,
+                                )
+                                Slider(
+                                    value = layerMoveFraction,
+                                    onValueChange = {
+                                        playingNozzle = false
+                                        layerMoveFraction = it
+                                    },
+                                    valueRange = 0f..1f,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    "${(layerMoveFraction * 100f).roundToInt()}%",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    modifier = Modifier.widthIn(min = 36.dp),
+                                )
+                            }
                         }
                         if (!isMoonrakerPrinter) {
                             Row(
@@ -474,13 +782,302 @@ fun SlicePreviewScreen(
                             )
                             BrandButton(
                                 text = "Print",
-                                onClick = onPrint,
+                                onClick = {
+                                    if (criticalWarnings.isNotEmpty()) {
+                                        showCriticalPrintConfirm = true
+                                    } else {
+                                        onPrint()
+                                    }
+                                },
                                 icon = { Icon(Icons.Filled.Print, null, tint = Color.White) },
                                 modifier = Modifier.weight(1f),
                                 height = ButtonSize.Large,
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showCriticalPrintConfirm) {
+        AlertDialog(
+            onDismissRequest = { showCriticalPrintConfirm = false },
+            icon = { Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("G-code safety warning") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("This G-code triggered safety checks. Inspect the preview before starting:")
+                    criticalWarnings.forEach { w ->
+                        Text(
+                            "• ${w.title}: ${w.detail}",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCriticalPrintConfirm = false
+                        onPrint()
+                    },
+                ) { Text("Print anyway") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCriticalPrintConfirm = false }) { Text("Cancel") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PreviewModePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        modifier =
+            Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        )
+    }
+}
+
+@Composable
+private fun PreviewTogglePill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean,
+    activeTint: Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color =
+            if (active) {
+                activeTint.copy(alpha = 0.20f)
+            } else {
+                MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+            },
+        border =
+            BorderStroke(
+                1.dp,
+                if (active) activeTint else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            ),
+        shadowElevation = 2.dp,
+        modifier =
+            Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                icon,
+                contentDescription = label,
+                modifier = Modifier.size(14.dp),
+                tint = if (active) activeTint else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PreviewFilterChip(
+    label: String,
+    dotColor: Color,
+    hidden: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color =
+            if (hidden) {
+                MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
+            } else {
+                MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+            },
+        border =
+            BorderStroke(
+                1.dp,
+                if (hidden) {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                } else {
+                    dotColor.copy(alpha = 0.55f)
+                },
+            ),
+        modifier =
+            Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (hidden) dotColor.copy(alpha = 0.25f) else dotColor),
+            )
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                textDecoration = if (hidden) TextDecoration.LineThrough else TextDecoration.None,
+                color =
+                    if (hidden) {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeedLegendBar(
+    minSpeedMmS: Float,
+    maxSpeedMmS: Float,
+) {
+    val ramp =
+        remember {
+            Brush.horizontalGradient(
+                listOf(
+                    Color(0.15f, 0.35f, 0.88f),
+                    Color(0.06f, 0.72f, 0.82f),
+                    Color(0.20f, 0.78f, 0.36f),
+                    Color(0.95f, 0.74f, 0.14f),
+                    Color(0.92f, 0.24f, 0.22f),
+                ),
+            )
+        }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "${minSpeedMmS.roundToInt()} mm/s",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            )
+            Box(
+                modifier =
+                    Modifier
+                        .width(120.dp)
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(ramp),
+            )
+            Text(
+                "${maxSpeedMmS.roundToInt()} mm/s",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun GcodeSafetyBanner(
+    warnings: List<GcodeSafetyWarning>,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+) {
+    val hasCritical = warnings.any { it.severity == GcodeSafetySeverity.CRITICAL }
+    val accent = if (hasCritical) MaterialTheme.colorScheme.error else LanternGold
+    val bg = accent.copy(alpha = 0.13f)
+    val first = warnings.first()
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = bg,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(enabled = warnings.size > 1, onClick = onToggleExpand),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    Icons.Filled.Warning,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(16.dp),
+                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        first.title,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        first.detail,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (expanded) 4 else 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (warnings.size > 1) {
+                    Text(
+                        if (expanded) "Hide" else "+${warnings.size - 1}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent,
+                    )
+                }
+            }
+            if (expanded && warnings.size > 1) {
+                warnings.drop(1).forEach { w ->
+                    Text(
+                        "• ${w.title}: ${w.detail}",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

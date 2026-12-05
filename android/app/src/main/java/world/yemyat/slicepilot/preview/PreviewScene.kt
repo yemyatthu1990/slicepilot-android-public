@@ -1,5 +1,7 @@
 package world.yemyat.slicepilot.preview
 
+import world.yemyat.slicepilot.model.GcodePart
+
 /**
  * One piece of [PreviewScene.model]: a range of the shared index buffer plus the column-major
  * matrix that poses it. The renderer issues one glDrawElements per entry, so a piece can be
@@ -72,6 +74,19 @@ class PreviewScene {
 
     @Volatile var gcode: List<GcodePartGeometry>? = null
 
+    @Volatile var gcodeLayerRuns: List<List<ResolvedLayerRun>> = emptyList()
+
+    @Volatile var gcodeColorMode: GcodeColorMode = GcodeColorMode.FILAMENT
+
+    @Volatile var hiddenGcodeParts: Set<GcodePart> = emptySet()
+
+    @Volatile var showTravelMoves: Boolean = false
+
+    @Volatile var currentLayerOnly: Boolean = false
+
+    /** Fraction in [0, 1] of the active top layer drawn during within-layer nozzle-path scrubbing. */
+    @Volatile var layerMoveFraction: Float = 1f
+
     @Volatile var transform: FloatArray = Mat4.identity()
 
     @Volatile var background: FloatArray = PreviewGeometry.BACKGROUND_COLOR
@@ -94,6 +109,12 @@ class PreviewScene {
         partDraws = emptyList()
         plate = null
         gcode = null
+        gcodeLayerRuns = emptyList()
+        gcodeColorMode = GcodeColorMode.FILAMENT
+        hiddenGcodeParts = emptySet()
+        showTravelMoves = false
+        currentLayerOnly = false
+        layerMoveFraction = 1f
         transform = Mat4.identity()
         visibleLayers = Int.MAX_VALUE
         revealEnabled = false

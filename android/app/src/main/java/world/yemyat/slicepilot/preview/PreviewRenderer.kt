@@ -46,6 +46,11 @@ class PreviewRenderer(
     private var gpuGcode: List<GpuPart> = emptyList()
     private var uploadedGcode: List<GcodePartGeometry>? = null
 
+    private var nozzleVbo = 0
+    private var nozzleVertexCount = 0
+    private val nozzleMatrix = Mat4.identity()
+    private val dimColorScratch = FloatArray(3)
+
     private val single = IntArray(1)
 
     // Reused staging buffer for chunked VBO uploads. Only touched on the GL thread.
@@ -262,23 +267,163 @@ class PreviewRenderer(
     }
 
     private fun drawGcode() {
-        if (gpuGcode.isEmpty()) return
+        val parts = uploadedGcode ?: return
+        if (gpuGcode.isEmpty() || parts.isEmpty()) return
         val layers = scene.visibleLayers
+        val colorMode = scene.gcodeColorMode
+        val hidden = scene.hiddenGcodeParts
+        val showTravel = scene.showTravelMoves
+        val isolateLayer = scene.currentLayerOnly
+        val moveFraction = scene.layerMoveFraction.coerceIn(0f, 1f)
+        val scrubbingLayer = moveFraction < 0.999f
+
         GLES30.glUniformMatrix4fv(uModel, 1, false, IDENTITY, 0)
         GLES30.glUniform1f(uRevealZ, NO_CLIP)
         GLES30.glUniform1f(uAlpha, 1f)
         GLES30.glUniform1f(uPlateEdge, 0f)
-        var i = 0
-        for (part in uploadedGcode ?: return) {
-            val gpu = gpuGcode[i++]
-            val n = layers.coerceIn(0, part.layerCount)
-            val count = part.cumulativeVertices[n]
-            if (count <= 0 || gpu.vbo == 0) continue
-            bindPositionOnlyLayout(gpu.vbo)
-            setColor(part.color)
-            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, count)
+
+        if (!scrubbingLayer) {
+            for (i in parts.indices) {
+                val part = parts[i]
+                val gpu = gpuGcode[i]
+                if (gpu.vbo == 0) continue
+                val n = layers.coerceIn(0, part.layerCount)
+                if (n <= 0) continue
+                if (part.isLines) {
+                    if (!showTravel) continue
+                    val start = part.cumulativeVertices[n - 1]
+                    val count = part.cumulativeVertices[n] - start
+                    if (count <= 0) continue
+                    bindPositionOnlyLayout(gpu.vbo)
+                    setColor(part.color)
+                    GLES30.glLineWidth(TRAVEL_LINE_WIDTH)
+                    GLES30.glDrawArrays(GLES30.GL_LINES, start, count)
+                    continue
+                }
+                if (part.part in hidden) continue
+                val start = if (isolateLayer) part.cumulativeVertices[n - 1] else 0
+                val count = part.cumulativeVertices[n] - start
+                if (count <= 0) continue
+                bindPositionOnlyLayout(gpu.vbo)
+                setColor(colorForMode(part, colorMode))
+                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, start, count)
+            }
+            return
+        }
+
+        // Within-layer nozzle-path scrubbing mode:
+        // 1) Draw layers below the active layer dimmed (unless "This layer only" is active).
+        val activeLayerIdx = (layers - 1).coerceAtLeast(0)
+        if (!isolateLayer && activeLayerIdx > 0) {
+            for (i in parts.indices) {
+                val part = parts[i]
+                if (part.isLines || part.part in hidden) continue
+                val gpu = gpuGcode[i]
+                if (gpu.vbo == 0) continue
+                val n = activeLayerIdx.coerceIn(0, part.layerCount)
+                val count = part.cumulativeVertices[n]
+                if (count <= 0) continue
+                bindPositionOnlyLayout(gpu.vbo)
+                val base = colorForMode(part, colorMode)
+                dimColorScratch[0] = base[0] * 0.45f + 0.16f
+                dimColorScratch[1] = base[1] * 0.45f + 0.16f
+                dimColorScratch[2] = base[2] * 0.45f + 0.16f
+                setColor(dimColorScratch)
+                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, count)
+            }
+        }
+
+        // 2) Draw the active layer in exact chronological nozzle order up to `moveFraction`.
+        val runs = scene.gcodeLayerRuns.getOrNull(activeLayerIdx)
+        var tipX = Float.NaN
+        var tipY = Float.NaN
+        var tipZ = Float.NaN
+        if (runs != null && runs.isNotEmpty()) {
+            var totalVerts = 0
+            for (r in runs) {
+                if (r.part !in hidden) totalVerts += r.vertexCount
+            }
+            var remaining = ((totalVerts * moveFraction).toInt() / 18) * 18
+            if (remaining <= 0 && moveFraction > 0f && totalVerts >= 18) remaining = 18
+            for (r in runs) {
+                if (remaining <= 0) break
+                if (r.part in hidden) continue
+                val part = parts.getOrNull(r.partIndex) ?: continue
+                val gpu = gpuGcode.getOrNull(r.partIndex) ?: continue
+                if (gpu.vbo == 0) continue
+                val drawCount = min(r.vertexCount, remaining)
+                if (drawCount <= 0) continue
+                bindPositionOnlyLayout(gpu.vbo)
+                setColor(colorForMode(part, colorMode))
+                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, r.vboVertexOffset, drawCount)
+                remaining -= drawCount
+                if (remaining <= 0 && drawCount >= 18) {
+                    val segFloatBase = (r.vboVertexOffset + drawCount - 18) * 3
+                    val v = part.vertices
+                    if (segFloatBase + 14 < v.size) {
+                        tipX = (v[segFloatBase + 6] + v[segFloatBase + 12]) * 0.5f
+                        tipY = (v[segFloatBase + 7] + v[segFloatBase + 13]) * 0.5f
+                        tipZ = (v[segFloatBase + 8] + v[segFloatBase + 14]) * 0.5f
+                    }
+                }
+            }
+        }
+
+        // 3) Optionally overlay active layer's travel moves.
+        if (showTravel) {
+            for (i in parts.indices) {
+                val part = parts[i]
+                if (!part.isLines) continue
+                val gpu = gpuGcode[i]
+                if (gpu.vbo == 0) continue
+                val n = layers.coerceIn(0, part.layerCount)
+                if (n <= 0) continue
+                val start = part.cumulativeVertices[n - 1]
+                val count = part.cumulativeVertices[n] - start
+                if (count <= 0) continue
+                bindPositionOnlyLayout(gpu.vbo)
+                setColor(part.color)
+                GLES30.glLineWidth(TRAVEL_LINE_WIDTH)
+                GLES30.glDrawArrays(GLES30.GL_LINES, start, count)
+            }
+        }
+
+        // 4) Draw a bright 3D nozzle tip indicator at the active extrusion endpoint.
+        if (!tipX.isNaN() && !tipY.isNaN() && !tipZ.isNaN()) {
+            drawNozzleMarker(tipX, tipY, tipZ)
         }
     }
+
+    private fun drawNozzleMarker(
+        x: Float,
+        y: Float,
+        z: Float,
+    ) {
+        if (nozzleVbo == 0) {
+            val verts = PreviewGeometry.nozzleMarkerVertices()
+            nozzleVbo = uploadVertices(verts)
+            nozzleVertexCount = verts.size / 3
+        }
+        if (nozzleVbo == 0 || nozzleVertexCount <= 0) return
+        nozzleMatrix[12] = x
+        nozzleMatrix[13] = y
+        nozzleMatrix[14] = z
+        GLES30.glUniformMatrix4fv(uModel, 1, false, nozzleMatrix, 0)
+        bindPositionOnlyLayout(nozzleVbo)
+        setColor(PreviewGeometry.SELECTED_PART_COLOR)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, nozzleVertexCount)
+        GLES30.glUniformMatrix4fv(uModel, 1, false, IDENTITY, 0)
+    }
+
+    private fun colorForMode(
+        part: GcodePartGeometry,
+        mode: GcodeColorMode,
+    ): FloatArray =
+        when (mode) {
+            GcodeColorMode.FILAMENT -> part.color
+            GcodeColorMode.LINE_TYPE -> part.lineTypeColor
+            GcodeColorMode.SPEED -> part.speedColor
+        }
 
     private fun revealZ(): Float {
         if (!scene.revealEnabled) return NO_CLIP
@@ -405,6 +550,12 @@ class PreviewRenderer(
             single[0] = part.vbo
             GLES30.glDeleteBuffers(1, single, 0)
         }
+        if (nozzleVbo != 0) {
+            single[0] = nozzleVbo
+            GLES30.glDeleteBuffers(1, single, 0)
+            nozzleVbo = 0
+            nozzleVertexCount = 0
+        }
         gpuGcode = emptyList()
         uploadedModel = null
         uploadedPlate = null
@@ -464,6 +615,7 @@ class PreviewRenderer(
         private const val UPLOAD_CHUNK_BYTES = UPLOAD_CHUNK_FLOATS * 4
         private const val NO_CLIP = 1.0e9f
         private const val PLATE_ALPHA = 0.5f
+        private const val TRAVEL_LINE_WIDTH = 2.5f
         private val IDENTITY = Mat4.identity()
     }
 }

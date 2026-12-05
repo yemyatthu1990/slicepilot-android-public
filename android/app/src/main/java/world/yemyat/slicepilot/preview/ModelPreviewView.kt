@@ -6,6 +6,7 @@ import android.view.Choreographer
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import world.yemyat.slicepilot.model.GcodePart
 import world.yemyat.slicepilot.model.GcodePreview
 import world.yemyat.slicepilot.model.MeshData
 import world.yemyat.slicepilot.model.PartPlacement
@@ -214,7 +215,9 @@ class ModelPreviewView(
         try {
             scene.plate = PreviewGeometry.plate(bedHalfX, bedHalfY, -0.5f, bedHalfX, bedHalfY)
             scene.plateColor = PreviewGeometry.DEFAULT_PLATE_COLOR
-            scene.gcode = PreviewGeometry.gcodeParts(preview, modelColor)
+            val bundle = PreviewGeometry.gcodeRenderBundle(preview, modelColor)
+            scene.gcode = bundle.parts
+            scene.gcodeLayerRuns = bundle.layerRuns
         } catch (_: OutOfMemoryError) {
             scene.clearGeometry()
             return
@@ -307,6 +310,31 @@ class ModelPreviewView(
 
     fun setVisibleLayerCount(count: Int) {
         scene.visibleLayers = count
+        requestRender()
+    }
+
+    fun setGcodeColorMode(mode: GcodeColorMode) {
+        scene.gcodeColorMode = mode
+        requestRender()
+    }
+
+    fun setHiddenGcodeParts(hidden: Set<GcodePart>) {
+        scene.hiddenGcodeParts = hidden
+        requestRender()
+    }
+
+    fun setShowTravelMoves(show: Boolean) {
+        scene.showTravelMoves = show
+        requestRender()
+    }
+
+    fun setCurrentLayerOnly(isolate: Boolean) {
+        scene.currentLayerOnly = isolate
+        requestRender()
+    }
+
+    fun setLayerMoveFraction(fraction: Float) {
+        scene.layerMoveFraction = fraction.coerceIn(0f, 1f)
         requestRender()
     }
 

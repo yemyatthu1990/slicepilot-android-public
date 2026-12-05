@@ -17,13 +17,39 @@ class PlaneGeometry(
     val maxY: Float,
 )
 
+enum class GcodeColorMode {
+    FILAMENT,
+    LINE_TYPE,
+    SPEED,
+}
+
 class GcodePartGeometry(
     val part: GcodePart,
     val vertices: FloatArray,
     val cumulativeVertices: IntArray,
     val layerCount: Int,
     val color: FloatArray,
+    val lineTypeColor: FloatArray = color,
+    val speedColor: FloatArray = color,
     val tool: Int = 0,
+    val speedBucket: Int = -1,
+    val isLines: Boolean = false,
+)
+
+/**
+ * One chronological span inside a layer, resolved to its [partIndex] in [GcodeRenderBundle.parts]
+ * and its starting vertex index inside that part's VBO.
+ */
+class ResolvedLayerRun(
+    val partIndex: Int,
+    val part: GcodePart,
+    val vboVertexOffset: Int,
+    val vertexCount: Int,
+)
+
+class GcodeRenderBundle(
+    val parts: List<GcodePartGeometry>,
+    val layerRuns: List<List<ResolvedLayerRun>>,
 )
 
 object PreviewGeometry {
@@ -129,57 +155,150 @@ object PreviewGeometry {
             1f,
         )
 
+    private data class GcodeGroupKey(
+        val part: GcodePart,
+        val tool: Int,
+        val speedBucket: Int,
+    )
+
     fun gcodeParts(
         preview: GcodePreview,
         defaultColor: FloatArray,
-    ): List<GcodePartGeometry> {
+    ): List<GcodePartGeometry> = gcodeRenderBundle(preview, defaultColor).parts.filterNot { it.isLines }
+
+    fun gcodeRenderBundle(
+        preview: GcodePreview,
+        defaultColor: FloatArray,
+    ): GcodeRenderBundle {
         val layerCount = preview.layers.size
-        // Group by (feature, tool) so multi-colour G-code layers render each extruder
-        // in its own filament colour instead of collapsing all tools into one colour.
-        val byKey = LinkedHashMap<Pair<GcodePart, Int>, Int>()
-        val countsByKey = HashMap<Pair<GcodePart, Int>, IntArray>()
+        // Group by (feature, tool, speedBucket) so Filament, Line Type, and Speed modes
+        // can switch instantaneously by picking a uniform color per VBO without re-parsing
+        // or re-uploading geometry.
+        val byKey = LinkedHashMap<GcodeGroupKey, Int>()
+        val countsByKey = HashMap<GcodeGroupKey, IntArray>()
+        var totalTravelFloats = 0
         for (layer in preview.layers) {
             for (pg in layer.parts) {
                 if (pg.vertices.isEmpty()) continue
-                val key = pg.part to pg.tool
+                val key = GcodeGroupKey(pg.part, pg.tool, pg.speedBucket)
                 byKey[key] = (byKey[key] ?: 0) + pg.vertices.size
                 countsByKey.getOrPut(key) { IntArray(layerCount + 1) }
             }
+            totalTravelFloats += layer.travelVertices.size
         }
-        val posArrays = HashMap<Pair<GcodePart, Int>, FloatArray>()
+        val posArrays = HashMap<GcodeGroupKey, FloatArray>()
         for ((key, size) in byKey) {
             posArrays[key] = FloatArray(size)
         }
-        val writeOffsets = HashMap<Pair<GcodePart, Int>, Int>()
+        val writeOffsets = HashMap<GcodeGroupKey, Int>()
+        val travelArray = if (totalTravelFloats > 0) FloatArray(totalTravelFloats) else FloatArray(0)
+        val travelCounts = if (totalTravelFloats > 0) IntArray(layerCount + 1) else IntArray(0)
+        var travelOffset = 0
         for (layer in preview.layers) {
+            val layerIndex = (layer.index + 1).coerceIn(0, layerCount)
             for (pg in layer.parts) {
                 if (pg.vertices.isEmpty()) continue
-                val key = pg.part to pg.tool
+                val key = GcodeGroupKey(pg.part, pg.tool, pg.speedBucket)
                 val pos = posArrays.getValue(key)
                 val o = writeOffsets[key] ?: 0
                 System.arraycopy(pg.vertices, 0, pos, o, pg.vertices.size)
                 writeOffsets[key] = o + pg.vertices.size
-                val layerIndex = (layer.index + 1).coerceIn(0, layerCount)
                 countsByKey.getValue(key)[layerIndex] += pg.vertices.size / 3
             }
+            if (layer.travelVertices.isNotEmpty()) {
+                System.arraycopy(layer.travelVertices, 0, travelArray, travelOffset, layer.travelVertices.size)
+                travelOffset += layer.travelVertices.size
+                travelCounts[layerIndex] += layer.travelVertices.size / 3
+            }
         }
-        val out = ArrayList<GcodePartGeometry>(byKey.size)
+        val out = ArrayList<GcodePartGeometry>(byKey.size + 1)
+        val keyToPartIndex = HashMap<GcodeGroupKey, Int>(byKey.size)
         for ((key, _) in byKey) {
             val cumulative = countsByKey.getValue(key)
             for (i in 1..layerCount) cumulative[i] += cumulative[i - 1]
             if (cumulative[layerCount] <= 0) continue
+            keyToPartIndex[key] = out.size
             out.add(
                 GcodePartGeometry(
-                    part = key.first,
+                    part = key.part,
                     vertices = posArrays.getValue(key),
                     cumulativeVertices = cumulative,
                     layerCount = layerCount,
-                    color = colorFor(key.first, key.second, preview, defaultColor),
-                    tool = key.second,
+                    color = colorFor(key.part, key.tool, preview, defaultColor),
+                    lineTypeColor = GcodePreviewParser.lineTypeColor(key.part),
+                    speedColor = GcodePreviewParser.speedColorForBucket(key.speedBucket, preview),
+                    tool = key.tool,
+                    speedBucket = key.speedBucket,
+                    isLines = false,
                 ),
             )
         }
-        return out
+        if (totalTravelFloats > 0) {
+            for (i in 1..layerCount) travelCounts[i] += travelCounts[i - 1]
+            if (travelCounts[layerCount] > 0) {
+                val travelColor = GcodePreviewParser.lineTypeColor(GcodePart.TRAVEL)
+                out.add(
+                    GcodePartGeometry(
+                        part = GcodePart.TRAVEL,
+                        vertices = travelArray,
+                        cumulativeVertices = travelCounts,
+                        layerCount = layerCount,
+                        color = travelColor,
+                        lineTypeColor = travelColor,
+                        speedColor = travelColor,
+                        tool = 0,
+                        speedBucket = -1,
+                        isLines = true,
+                    ),
+                )
+            }
+        }
+        // Resolve each layer's chronological LayerRuns to exact VBO vertex offsets.
+        val resolvedRuns = ArrayList<List<ResolvedLayerRun>>(layerCount)
+        for (layer in preview.layers) {
+            val li = layer.index.coerceIn(0, (layerCount - 1).coerceAtLeast(0))
+            if (layer.runs.isEmpty()) {
+                resolvedRuns.add(emptyList())
+                continue
+            }
+            val runsOut = ArrayList<ResolvedLayerRun>(layer.runs.size)
+            for (run in layer.runs) {
+                val partIdx = keyToPartIndex[GcodeGroupKey(run.part, run.tool, run.speedBucket)] ?: continue
+                val layerBaseVert = out[partIdx].cumulativeVertices[li]
+                runsOut.add(
+                    ResolvedLayerRun(
+                        partIndex = partIdx,
+                        part = run.part,
+                        vboVertexOffset = layerBaseVert + run.vertexOffset,
+                        vertexCount = run.vertexCount,
+                    ),
+                )
+            }
+            resolvedRuns.add(runsOut)
+        }
+        return GcodeRenderBundle(out, resolvedRuns)
+    }
+
+    /**
+     * Inverted 4-sided pyramid with its apex at (0, 0, 0) and base at z = +6.5 mm,
+     * drawn at the active tip during within-layer nozzle-path scrubbing.
+     */
+    fun nozzleMarkerVertices(
+        radius: Float = 2.0f,
+        height: Float = 6.5f,
+    ): FloatArray {
+        val r = radius
+        val h = height
+        return floatArrayOf(
+            // 4 side faces meeting at tip (0, 0, 0)
+            0f, 0f, 0f, r, r, h, -r, r, h,
+            0f, 0f, 0f, -r, r, h, -r, -r, h,
+            0f, 0f, 0f, -r, -r, h, r, -r, h,
+            0f, 0f, 0f, r, -r, h, r, r, h,
+            // Top cap at z = h
+            -r, -r, h, r, -r, h, r, r, h,
+            -r, -r, h, r, r, h, -r, r, h,
+        )
     }
 
     private fun colorFor(
@@ -191,7 +310,7 @@ object PreviewGeometry {
         when (part) {
             GcodePart.SUPPORT -> floatArrayOf(0.18f, 0.72f, 0.35f)
             GcodePart.SUPPORT_INTERFACE -> floatArrayOf(0.95f, 0.55f, 0.15f)
-            GcodePart.TRAVEL -> floatArrayOf(0.75f, 0.75f, 0.78f)
+            GcodePart.TRAVEL -> GcodePreviewParser.lineTypeColor(GcodePart.TRAVEL)
             else -> GcodePreviewParser.parseColorHex(preview.filamentColors.getOrNull(tool)) ?: defaultColor
         }
 

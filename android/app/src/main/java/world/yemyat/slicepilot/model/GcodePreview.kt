@@ -12,18 +12,62 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-enum class GcodePart { PERIMETER, INFILL, TOP_SHELL, BOTTOM_SHELL, SUPPORT, SUPPORT_INTERFACE, TRAVEL, OTHER }
+enum class GcodePart {
+    PERIMETER,
+    INNER_WALL,
+    OVERHANG,
+    BRIDGE,
+    INFILL,
+    TOP_SHELL,
+    BOTTOM_SHELL,
+    SUPPORT,
+    SUPPORT_INTERFACE,
+    TRAVEL,
+    OTHER,
+}
 
 class PartGeometry(
     val part: GcodePart,
     val vertices: FloatArray,
     val tool: Int = 0,
+    val speedBucket: Int = -1,
+)
+
+/**
+ * One contiguous chronological run of extruded segments inside a [GcodeLayer].
+ * Allows within-layer nozzle-path scrubbing to replay moves in exact print order
+ * using the existing per-(part, tool, speedBucket) VBOs without duplicating vertex data.
+ */
+class LayerRun(
+    val part: GcodePart,
+    val tool: Int,
+    val speedBucket: Int,
+    /** Starting vertex index inside the matching bucket's layer slice (always a multiple of 18). */
+    val vertexOffset: Int,
+    /** Number of vertices in this run (always a multiple of 18). */
+    val vertexCount: Int,
+)
+
+/**
+ * Static safety metrics harvested during the single streaming preview parse pass,
+ * consumed by [GcodeSafetyValidator] before export or print.
+ */
+data class GcodeSafetyMetrics(
+    val maxNozzleTempC: Float? = null,
+    val minNozzleTempC: Float? = null,
+    val maxBedTempC: Float? = null,
+    val hasStartMacro: Boolean = false,
+    val malformedCoordCount: Int = 0,
 )
 
 class GcodeLayer(
     val index: Int,
     val z: Float,
     val parts: List<PartGeometry>,
+    /** Non-extruding travel line segments (pairs of XYZ vertices = 6 floats per move). */
+    val travelVertices: FloatArray = FloatArray(0),
+    /** Chronological draw spans across [parts] for within-layer nozzle-path scrubbing. */
+    val runs: List<LayerRun> = emptyList(),
 )
 
 class GcodePreview(
@@ -36,6 +80,13 @@ class GcodePreview(
      * `; filament_colour = ...` in the G-code header/footer.
      */
     val filamentColors: List<String> = emptyList(),
+    /** Observed min/max extrusion speed in mm/s across the print (null if no F feedrates). */
+    val minSpeedMmS: Float? = null,
+    val maxSpeedMmS: Float? = null,
+    /** Average observed speed in mm/s per speed bucket (length 8; NaN if bucket unused). */
+    val speedBucketMeans: FloatArray = FloatArray(0),
+    /** Static safety metrics collected during parsing. */
+    val safetyMetrics: GcodeSafetyMetrics = GcodeSafetyMetrics(),
 ) {
     val centerX get() = (minX + maxX) / 2f
     val centerY get() = (minY + maxY) / 2f
@@ -70,6 +121,12 @@ class GcodeStats(
 
 object GcodePreviewParser {
     private const val MAX_SEGMENTS_PER_LAYER = 60000
+    private const val MAX_TRAVEL_SEGMENTS_PER_LAYER = 8000
+    private const val MAX_TRAVEL_FLOATS = 1_500_000L
+    private const val TRAVEL_Z_LIFT = 0.04f
+
+    const val SPEED_BUCKET_COUNT = 8
+    private val SPEED_THRESHOLDS_MMS = floatArrayOf(30f, 60f, 100f, 150f, 220f, 300f, 400f)
 
     // Target (~32 MB) and hard (~48 MB) caps on preview geometry across all layers.
     // Large G-code files adapt their level of detail (dropping hidden infill / inner walls,
@@ -78,6 +135,28 @@ object GcodePreviewParser {
     // without OOMing or cutting off the upper half.
     private const val TARGET_FLOATS = 8L * 1024 * 1024
     private const val MAX_HARD_FLOATS = 12L * 1024 * 1024
+
+    private data class BucketKey(
+        val part: GcodePart,
+        val tool: Int,
+        val speedBucket: Int,
+    )
+
+    private class MutableLayerRun(
+        val part: GcodePart,
+        val tool: Int,
+        val speedBucket: Int,
+        val vertexOffset: Int,
+        var vertexCount: Int,
+    )
+
+    internal fun speedBucketFor(speedMmS: Float): Int {
+        if (speedMmS <= 0f) return -1
+        for (i in SPEED_THRESHOLDS_MMS.indices) {
+            if (speedMmS < SPEED_THRESHOLDS_MMS[i]) return i
+        }
+        return SPEED_BUCKET_COUNT - 1
+    }
 
     fun parseStats(file: File): GcodeStats {
         var est: Long? = null
@@ -150,18 +229,20 @@ object GcodePreviewParser {
 
     fun parse(file: File, defaultWidth: Float = 0.45f, progress: ((Float) -> Unit)? = null): GcodePreview {
         val total = if (file.exists()) file.length().coerceAtLeast(1) else 1
-        val layerVerts = HashMap<Pair<GcodePart, Int>, FloatBuf>()
+        val layerVerts = LinkedHashMap<BucketKey, FloatBuf>()
+        val travelBuf = FloatBuf(256)
+        val layerRuns = ArrayList<MutableLayerRun>()
         val layers = ArrayList<GcodeLayer>()
         var x = 0f; var y = 0f; var z = 0f; var e = 0f
         var layerZ = 0f
         var width = defaultWidth
         var part = GcodePart.PERIMETER
-        var isOuterWall = true
         var tool = 0
         var filamentColors = emptyList<String>()
         var layerIndex = 0
         var rawLayerIndex = 0
         var sawExtrusionInLayer = false
+        var sawAnyExtrusion = false
         var thickness = 0.2f
         var relativePositioning = false
         var relativeExtrusion = false
@@ -173,6 +254,21 @@ object GcodePreviewParser {
         var read = 0L
         var totalFloats = 0L
         var bufferedFloats = 0L
+        var travelFloats = 0L
+
+        // Feedrate / speed tracking (mm/s) for Speed preview mode.
+        var currentSpeedMmS = -1f
+        var minSpeedMmS = Float.MAX_VALUE
+        var maxSpeedMmS = -Float.MAX_VALUE
+        val bucketSpeedSum = DoubleArray(SPEED_BUCKET_COUNT)
+        val bucketSpeedCount = LongArray(SPEED_BUCKET_COUNT)
+
+        // Static safety metrics collected in the same streaming pass.
+        var maxNozzleTempC: Float? = null
+        var minNozzleTempC: Float? = null
+        var maxBedTempC: Float? = null
+        var hasStartMacro = false
+        var malformedCoordCount = 0
 
         // Estimate initial LOD from file size (~32 bytes per G1 extrusion line -> 54 floats).
         val estFloats = total * 54L / 32L
@@ -215,9 +311,10 @@ object GcodePreviewParser {
                 0 -> true
                 1 -> part != GcodePart.INFILL
                 // Always keep exterior-visible features — including supports, support
-                // interfaces, brims, and prime towers — at every LOD level so large
-                // models never lose their supports in the final G-code preview.
-                else -> (part == GcodePart.PERIMETER && isOuterWall) ||
+                // interfaces, overhangs, bridges, brims, and prime towers — at every LOD
+                // level so large models never lose key visual features.
+                else -> part == GcodePart.PERIMETER ||
+                    part == GcodePart.OVERHANG || part == GcodePart.BRIDGE ||
                     part == GcodePart.TOP_SHELL || part == GcodePart.BOTTOM_SHELL ||
                     part == GcodePart.SUPPORT || part == GcodePart.SUPPORT_INTERFACE ||
                     part == GcodePart.OTHER
@@ -230,8 +327,17 @@ object GcodePreviewParser {
             val len = sqrt(dx * dx + dy * dy)
             if (len <= 1e-4f) return
             layerZ = z1
-            val verts = layerVerts.getOrPut(part to tool) { FloatBuf() }
+            val bucket = speedBucketFor(currentSpeedMmS)
+            if (bucket >= 0) {
+                if (currentSpeedMmS < minSpeedMmS) minSpeedMmS = currentSpeedMmS
+                if (currentSpeedMmS > maxSpeedMmS) maxSpeedMmS = currentSpeedMmS
+                bucketSpeedSum[bucket] += currentSpeedMmS.toDouble()
+                bucketSpeedCount[bucket]++
+            }
+            val key = BucketKey(part, tool, bucket)
+            val verts = layerVerts.getOrPut(key) { FloatBuf() }
             if (verts.size / 54 >= MAX_SEGMENTS_PER_LAYER) return
+            val vertOffsetInBucketLayer = verts.size / 3
             val ux = dx / len; val uy = dy / len
             val px = -uy * width * 0.5f; val py = ux * width * 0.5f
             val wallHeight = thickness * currentLayerStride()
@@ -261,10 +367,32 @@ object GcodePreviewParser {
             verts.add(x0 - px); verts.add(y0 - py); verts.add(zb0)
             verts.add(x1 - px); verts.add(y1 - py); verts.add(zb1)
 
+            val lastRun = layerRuns.lastOrNull()
+            if (lastRun != null &&
+                lastRun.part == part &&
+                lastRun.tool == tool &&
+                lastRun.speedBucket == bucket &&
+                lastRun.vertexOffset + lastRun.vertexCount == vertOffsetInBucketLayer
+            ) {
+                lastRun.vertexCount += 18
+            } else {
+                layerRuns.add(MutableLayerRun(part, tool, bucket, vertOffsetInBucketLayer, 18))
+            }
+
             bufferedFloats += 54L
             minX = min(minX, min(x0, x1) - width); maxX = max(maxX, max(x0, x1) + width)
             minY = min(minY, min(y0, y1) - width); maxY = max(maxY, max(y0, y1) + width)
             maxZ = max(maxZ, max(z0, z1))
+        }
+
+        fun emitTravel(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float) {
+            if (lodLevel >= 4 || inCustomFeature) return
+            if (travelFloats + travelBuf.size + 6L > MAX_TRAVEL_FLOATS) return
+            if (travelBuf.size / 6 >= MAX_TRAVEL_SEGMENTS_PER_LAYER) return
+            val dx = x1 - x0; val dy = y1 - y0
+            if (dx * dx + dy * dy < 0.0625f) return // ignore < 0.25mm micro-hops
+            travelBuf.add(x0); travelBuf.add(y0); travelBuf.add(z0 + TRAVEL_Z_LIFT)
+            travelBuf.add(x1); travelBuf.add(y1); travelBuf.add(z1 + TRAVEL_Z_LIFT)
         }
 
         fun flushAnchor() {
@@ -281,8 +409,15 @@ object GcodePreviewParser {
             for (buf in layerVerts.values) {
                 if (buf.size > 0) buf.takeArray()
             }
+            if (travelBuf.size > 0) travelBuf.takeArray()
+            layerRuns.clear()
             bufferedFloats = 0L
             sawExtrusionInLayer = false
+            sawAnyExtrusion = false
+            minSpeedMmS = Float.MAX_VALUE
+            maxSpeedMmS = -Float.MAX_VALUE
+            bucketSpeedSum.fill(0.0)
+            bucketSpeedCount.fill(0L)
         }
 
         fun flushLayer() {
@@ -296,19 +431,37 @@ object GcodePreviewParser {
                     break
                 }
             }
+            val travelArr =
+                if (hasData && travelBuf.size > 0) {
+                    val arr = travelBuf.takeArray()
+                    travelFloats += arr.size
+                    arr
+                } else {
+                    if (travelBuf.size > 0) travelBuf.takeArray()
+                    FloatArray(0)
+                }
             if (hasData) {
                 val parts = ArrayList<PartGeometry>(layerVerts.size)
                 for ((key, verts) in layerVerts) {
                     if (verts.size == 0) continue
                     val arr = verts.takeArray()
                     totalFloats += arr.size
-                    parts.add(PartGeometry(key.first, arr, key.second))
+                    parts.add(PartGeometry(key.part, arr, key.tool, key.speedBucket))
                 }
+                val runsSnapshot =
+                    if (layerRuns.isNotEmpty()) {
+                        layerRuns.map { LayerRun(it.part, it.tool, it.speedBucket, it.vertexOffset, it.vertexCount) }
+                    } else {
+                        emptyList()
+                    }
+                layerRuns.clear()
                 bufferedFloats = 0L
                 if (parts.isNotEmpty()) {
-                    layers.add(GcodeLayer(layerIndex, layerZ, parts))
+                    layers.add(GcodeLayer(layerIndex, layerZ, parts, travelArr, runsSnapshot))
                     layerIndex++
                 }
+            } else {
+                layerRuns.clear()
             }
             if (hadExtrusion) {
                 rawLayerIndex++
@@ -429,7 +582,6 @@ object GcodePreviewParser {
                             val t = trimmed.substringAfter(':').trim().lowercase()
                             inCustomFeature = (t == "custom")
                             part = classifyFeature(t)
-                            isOuterWall = part == GcodePart.PERIMETER && "inner" !in t
                         }
                     }
                     continue
@@ -494,6 +646,40 @@ object GcodePreviewParser {
                     if (op2 == '2') { relativeExtrusion = false; continue }
                     if (op2 == '3') { relativeExtrusion = true; continue }
                 }
+                if (opLen == 4 && op0 == 'M') {
+                    val c1 = raw[opStart + 1]
+                    val c2 = raw[opStart + 2]
+                    val c3 = raw[opStart + 3]
+                    val isNozzle = c1 == '1' && c2 == '0' && (c3 == '4' || c3 == '9')
+                    val isBed = c1 == '1' && (c2 == '4' || c2 == '9') && c3 == '0'
+                    if (isNozzle || isBed) {
+                        while (pos < cmdEnd) {
+                            while (pos < cmdEnd && raw[pos] <= ' ') pos++
+                            val tokStart = pos
+                            while (pos < cmdEnd && raw[pos] > ' ') pos++
+                            if (pos - tokStart < 2) continue
+                            if (raw[tokStart].uppercaseChar() == 'S') {
+                                val temp = FastFloatParser.parseOrNaN(raw, tokStart + 1, pos)
+                                if (!temp.isNaN() && temp > 0f) {
+                                    if (isNozzle) {
+                                        if (maxNozzleTempC == null || temp > maxNozzleTempC!!) maxNozzleTempC = temp
+                                        if (minNozzleTempC == null || temp < minNozzleTempC!!) minNozzleTempC = temp
+                                    } else {
+                                        if (maxBedTempC == null || temp > maxBedTempC!!) maxBedTempC = temp
+                                    }
+                                }
+                            }
+                        }
+                        continue
+                    }
+                }
+                if (!hasStartMacro && opLen == 11 && (op0 == 'P' || op0 == 'S')) {
+                    val opStr = raw.substring(opStart, pos).uppercase()
+                    if (opStr == "PRINT_START" || opStr == "START_PRINT") {
+                        hasStartMacro = true
+                        continue
+                    }
+                }
                 if (opLen != 2 || op0 != 'G') continue
                 val gNum = raw[opStart + 1]
                 val isG1 = gNum == '1'
@@ -510,9 +696,12 @@ object GcodePreviewParser {
                     while (pos < cmdEnd && raw[pos] > ' ') pos++
                     if (pos - tokStart < 2) continue
                     val axis = raw[tokStart].uppercaseChar()
-                    if (axis != 'X' && axis != 'Y' && axis != 'Z' && axis != 'E' && axis != 'I' && axis != 'J') continue
+                    if (axis != 'X' && axis != 'Y' && axis != 'Z' && axis != 'E' && axis != 'I' && axis != 'J' && axis != 'F') continue
                     val v = FastFloatParser.parseOrNaN(raw, tokStart + 1, pos)
-                    if (v.isNaN()) continue
+                    if (v.isNaN()) {
+                        malformedCoordCount++
+                        continue
+                    }
                     when (axis) {
                         'X' -> nx = if (relativePositioning) x + v else v
                         'Y' -> ny = if (relativePositioning) y + v else v
@@ -520,10 +709,14 @@ object GcodePreviewParser {
                         'E' -> { ne = v; hasE = true }
                         'I' -> { arcI = v; hasIJ = true }
                         'J' -> { arcJ = v; hasIJ = true }
+                        'F' -> if (v > 0f && v <= 120_000f) currentSpeedMmS = v / 60f
                     }
                 }
                 val extruding = hasE && if (relativeExtrusion) ne > 1e-6f else ne > e + 1e-6f
-                if (extruding) sawExtrusionInLayer = true
+                if (extruding) {
+                    sawExtrusionInLayer = true
+                    sawAnyExtrusion = true
+                }
                 val stride = currentLayerStride()
                 val keepMove =
                     extruding &&
@@ -562,6 +755,10 @@ object GcodePreviewParser {
                     }
                 } else {
                     flushAnchor()
+                    if (!extruding && isLinear && sawAnyExtrusion && rawLayerIndex % stride == 0) {
+                        val segZ0 = if (abs(nz - z) <= thickness * 4f) z else nz
+                        emitTravel(x, y, segZ0, nx, ny, nz)
+                    }
                 }
                 x = nx; y = ny; z = nz
                 e = if (relativeExtrusion) 0f else ne
@@ -570,7 +767,32 @@ object GcodePreviewParser {
         }
         flushLayer()
         if (minX > maxX) { minX = 0f; maxX = 1f; minY = 0f; maxY = 1f }
-        return GcodePreview(layers, minX, minY, maxX, maxY, maxZ, filamentColors)
+        val bucketMeans =
+            FloatArray(SPEED_BUCKET_COUNT) { b ->
+                if (bucketSpeedCount[b] > 0L) (bucketSpeedSum[b] / bucketSpeedCount[b]).toFloat() else Float.NaN
+            }
+        val observedMinSpeed = if (minSpeedMmS <= maxSpeedMmS) minSpeedMmS else null
+        val observedMaxSpeed = if (minSpeedMmS <= maxSpeedMmS) maxSpeedMmS else null
+        return GcodePreview(
+            layers = layers,
+            minX = minX,
+            minY = minY,
+            maxX = maxX,
+            maxY = maxY,
+            maxZ = maxZ,
+            filamentColors = filamentColors,
+            minSpeedMmS = observedMinSpeed,
+            maxSpeedMmS = observedMaxSpeed,
+            speedBucketMeans = bucketMeans,
+            safetyMetrics =
+                GcodeSafetyMetrics(
+                    maxNozzleTempC = maxNozzleTempC,
+                    minNozzleTempC = minNozzleTempC,
+                    maxBedTempC = maxBedTempC,
+                    hasStartMacro = hasStartMacro,
+                    malformedCoordCount = malformedCoordCount,
+                ),
+        )
     }
 
     internal fun initialLodLevel(estFloats: Long): Int =
@@ -603,9 +825,12 @@ object GcodePreviewParser {
         when {
             "support" in t && "interface" in t -> GcodePart.SUPPORT_INTERFACE
             "support" in t -> GcodePart.SUPPORT
+            "overhang" in t -> GcodePart.OVERHANG
+            "bridge" in t -> GcodePart.BRIDGE
             "top" in t && ("surface" in t || "shell" in t) -> GcodePart.TOP_SHELL
             "bottom" in t && ("surface" in t || "shell" in t) -> GcodePart.BOTTOM_SHELL
-            "infill" in t || "bridge" in t -> GcodePart.INFILL
+            "infill" in t -> GcodePart.INFILL
+            ("inner" in t || "internal" in t) && ("wall" in t || "perimeter" in t) -> GcodePart.INNER_WALL
             "perimeter" in t || "wall" in t -> GcodePart.PERIMETER
             else -> GcodePart.OTHER
         }
@@ -652,6 +877,85 @@ object GcodePreviewParser {
         }
     }
 
+    fun lineTypeColor(part: GcodePart): FloatArray =
+        when (part) {
+            GcodePart.PERIMETER -> floatArrayOf(0.95f, 0.49f, 0.14f) // Vivid orange (outer wall)
+            GcodePart.INNER_WALL -> floatArrayOf(0.91f, 0.72f, 0.29f) // Warm gold (inner wall)
+            GcodePart.OVERHANG -> floatArrayOf(0.15f, 0.39f, 0.92f) // Royal blue (overhang)
+            GcodePart.BRIDGE -> floatArrayOf(0.02f, 0.71f, 0.83f) // Cyan (bridge)
+            GcodePart.INFILL -> floatArrayOf(0.85f, 0.27f, 0.24f) // Brick red (infill)
+            GcodePart.TOP_SHELL -> floatArrayOf(0.55f, 0.36f, 0.96f) // Purple (top surface)
+            GcodePart.BOTTOM_SHELL -> floatArrayOf(0.08f, 0.72f, 0.65f) // Teal (bottom surface)
+            GcodePart.SUPPORT -> floatArrayOf(0.18f, 0.72f, 0.35f) // Emerald green (support)
+            GcodePart.SUPPORT_INTERFACE -> floatArrayOf(0.95f, 0.55f, 0.15f) // Amber (support interface)
+            GcodePart.TRAVEL -> floatArrayOf(0.22f, 0.74f, 0.97f) // Sky blue (travel)
+            GcodePart.OTHER -> floatArrayOf(0.45f, 0.52f, 0.62f) // Slate (brim/skirt/tower)
+        }
+
+    fun lineTypeLabel(part: GcodePart): String =
+        when (part) {
+            GcodePart.PERIMETER -> "Outer wall"
+            GcodePart.INNER_WALL -> "Inner wall"
+            GcodePart.OVERHANG -> "Overhang"
+            GcodePart.BRIDGE -> "Bridge"
+            GcodePart.INFILL -> "Infill"
+            GcodePart.TOP_SHELL -> "Top"
+            GcodePart.BOTTOM_SHELL -> "Bottom"
+            GcodePart.SUPPORT -> "Support"
+            GcodePart.SUPPORT_INTERFACE -> "Interface"
+            GcodePart.TRAVEL -> "Travel"
+            GcodePart.OTHER -> "Other"
+        }
+
+    /**
+     * Maps a normalized speed t in [0, 1] onto a 5-stop perceptual blue → cyan → green →
+     * amber → red ramp that stays readable on both light and dark preview backgrounds.
+     */
+    fun speedRampColor(t: Float): FloatArray {
+        val c = t.coerceIn(0f, 1f)
+        val stops =
+            arrayOf(
+                floatArrayOf(0.15f, 0.35f, 0.88f),
+                floatArrayOf(0.06f, 0.72f, 0.82f),
+                floatArrayOf(0.20f, 0.78f, 0.36f),
+                floatArrayOf(0.95f, 0.74f, 0.14f),
+                floatArrayOf(0.92f, 0.24f, 0.22f),
+            )
+        val scaled = c * (stops.size - 1)
+        val idx = scaled.toInt().coerceIn(0, stops.size - 2)
+        val f = scaled - idx
+        val a = stops[idx]
+        val b = stops[idx + 1]
+        return floatArrayOf(
+            a[0] + (b[0] - a[0]) * f,
+            a[1] + (b[1] - a[1]) * f,
+            a[2] + (b[2] - a[2]) * f,
+        )
+    }
+
+    fun speedColorForBucket(
+        speedBucket: Int,
+        preview: GcodePreview,
+    ): FloatArray {
+        val minS = preview.minSpeedMmS
+        val maxS = preview.maxSpeedMmS
+        if (speedBucket < 0 || minS == null || maxS == null) {
+            return floatArrayOf(0.20f, 0.78f, 0.36f)
+        }
+        val span = maxS - minS
+        if (span < 1f) return floatArrayOf(0.20f, 0.78f, 0.36f)
+        val mean = preview.speedBucketMeans.getOrNull(speedBucket)
+        val speed =
+            if (mean != null && !mean.isNaN()) {
+                mean
+            } else if (speedBucket < SPEED_THRESHOLDS_MMS.size) {
+                SPEED_THRESHOLDS_MMS[speedBucket]
+            } else {
+                maxS
+            }
+        return speedRampColor((speed - minS) / span)
+    }
+
     fun colorFor(
         part: GcodePart,
         tool: Int = 0,
@@ -660,18 +964,8 @@ object GcodePreviewParser {
         when (part) {
             GcodePart.SUPPORT -> floatArrayOf(0.18f, 0.72f, 0.35f)
             GcodePart.SUPPORT_INTERFACE -> floatArrayOf(0.95f, 0.55f, 0.15f)
-            GcodePart.TRAVEL -> floatArrayOf(0.75f, 0.75f, 0.78f)
-            else -> parseColorHex(filamentColors.getOrNull(tool)) ?: palette(part)
-        }
-
-    private fun palette(part: GcodePart): FloatArray =
-        when (part) {
-            GcodePart.PERIMETER -> floatArrayOf(0.16f, 0.45f, 0.85f)
-            GcodePart.INFILL -> floatArrayOf(0.85f, 0.55f, 0.20f)
-            GcodePart.TOP_SHELL -> floatArrayOf(0.20f, 0.65f, 0.45f)
-            GcodePart.BOTTOM_SHELL -> floatArrayOf(0.55f, 0.35f, 0.75f)
-            GcodePart.SUPPORT, GcodePart.SUPPORT_INTERFACE -> floatArrayOf(0.55f, 0.58f, 0.62f)
-            else -> floatArrayOf(0.75f, 0.75f, 0.78f)
+            GcodePart.TRAVEL -> floatArrayOf(0.22f, 0.74f, 0.97f)
+            else -> parseColorHex(filamentColors.getOrNull(tool)) ?: lineTypeColor(part)
         }
 
     fun parseColorHex(hex: String?): FloatArray? {
