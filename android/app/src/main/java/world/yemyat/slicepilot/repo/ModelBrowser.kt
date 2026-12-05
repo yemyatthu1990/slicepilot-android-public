@@ -390,10 +390,7 @@ class ModelBrowser(
                             is BambuSocialLogin.CallbackResult.Ticket -> {
                                 _state.value = _state.value.copy(bambuSigningIn = true, error = null)
                                 try {
-                                    val session =
-                                        withContext(Dispatchers.IO) {
-                                            BambuSocialLogin.exchangeTicket(result.ticket)
-                                        }
+                                    val session = BambuSocialLogin.exchangeTicketWithRetry(result.ticket)
                                     bambuAdoptSession(session.accessToken, session.refreshToken, session.uid)
                                     EventNotifier.trackEvent("makerworld_login_success", mapOf("method" to "google"))
                                 } catch (e: Exception) {
@@ -403,6 +400,7 @@ class ModelBrowser(
 
                             is BambuSocialLogin.CallbackResult.DirectToken -> {
                                 _state.value = _state.value.copy(bambuSigningIn = true, error = null)
+                                BambuSocialLogin.awaitAppReturn()
                                 val uid =
                                     withContext(Dispatchers.IO) {
                                         BambuSocialLogin.fetchProfileUid(result.accessToken)
@@ -428,9 +426,11 @@ class ModelBrowser(
         bambuLoopbackServer = server
         val authUrl = BambuSocialLogin.thirdPartySignInUrl(server.baseUrl, BambuSocialLogin.PROVIDER_GOOGLE)
         try {
+            BambuSocialLogin.armAppReturnSignal()
             CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(authUrl))
             EventNotifier.trackEvent("makerworld_social_sign_in_started", mapOf("provider" to "google"))
         } catch (_: ActivityNotFoundException) {
+            BambuSocialLogin.notifyAppReturned()
             server.close()
             bambuLoopbackServer = null
             _state.value =

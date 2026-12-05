@@ -1,14 +1,20 @@
 package world.yemyat.slicepilot.repo
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketException
 import java.net.URL
+import java.net.UnknownHostException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class BambuSocialLoginTest {
@@ -99,4 +105,62 @@ class BambuSocialLoginTest {
             assertEquals(BambuSocialLogin.CallbackResult.Ticket("TKT999"), captured.get())
         }
     }
+
+    @Test
+    fun `ticket exchange retries transient DNS and socket errors then succeeds`() =
+        runBlocking {
+            val attempts = AtomicInteger(0)
+            val sleeps = mutableListOf<Long>()
+            val expected = BambuSocialLogin.Session(accessToken = "AT", refreshToken = "RT", uid = "42")
+            val result =
+                BambuSocialLogin.exchangeTicketWithRetry(
+                    ticket = "TKT123",
+                    delaysMs = longArrayOf(10L, 20L, 30L),
+                    awaitForegroundMs = 0L,
+                    sleep = { sleeps += it },
+                ) {
+                    when (attempts.incrementAndGet()) {
+                        1 -> throw UnknownHostException("Unable to resolve host api.bambulab.com")
+                        2 -> throw SocketException("EPERM")
+                        else -> expected
+                    }
+                }
+            assertEquals(expected, result)
+            assertEquals(3, attempts.get())
+            assertEquals(listOf(10L, 20L), sleeps)
+        }
+
+    @Test
+    fun `ticket exchange does not retry non-transport API errors`() =
+        runBlocking {
+            val attempts = AtomicInteger(0)
+            var thrown: IOException? = null
+            try {
+                BambuSocialLogin.exchangeTicketWithRetry(
+                    ticket = "BAD",
+                    delaysMs = longArrayOf(10L, 20L),
+                    awaitForegroundMs = 0L,
+                    sleep = {},
+                ) {
+                    attempts.incrementAndGet()
+                    throw IOException("Bambu sign-in could not complete. Please try again.")
+                }
+            } catch (e: IOException) {
+                thrown = e
+            }
+            assertEquals(1, attempts.get())
+            assertTrue(thrown?.message?.contains("could not complete") == true)
+        }
+
+    @Test
+    fun `foreground return signal unblocks ticket exchange immediately`() =
+        runBlocking {
+            BambuSocialLogin.armAppReturnSignal()
+            val startMs = System.currentTimeMillis()
+            val notifier = launch { BambuSocialLogin.notifyAppReturned() }
+            BambuSocialLogin.awaitAppReturn(timeoutMs = 5_000L)
+            notifier.join()
+            val elapsed = System.currentTimeMillis() - startMs
+            assertTrue("Expected immediate wake, took ${elapsed}ms", elapsed < 1_000L)
+        }
 }

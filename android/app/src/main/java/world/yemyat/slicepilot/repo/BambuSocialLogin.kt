@@ -1,18 +1,29 @@
 package world.yemyat.slicepilot.repo
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
+import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.NoRouteToHostException
 import java.net.ServerSocket
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Bambu Lab / MakerWorld third-party OAuth (Google, Apple, Facebook) support.
@@ -60,6 +71,77 @@ object BambuSocialLogin {
     private const val TICKET_API_PREFIX = "https://api.bambulab.com/v1/user-service/user/ticket/"
     private const val PROFILE_API_URL = "https://api.bambulab.com/v1/user-service/my/profile"
     private const val USER_AGENT = "BBL-Slicer/v02.08.01.55"
+
+    private val appReturnSignal = AtomicReference<CompletableDeferred<Unit>?>(null)
+
+    /**
+     * Arms a one-shot foreground-return signal before launching a Chrome Custom Tab for Bambu
+     * OAuth. On Android 15/16, outbound DNS/sockets can fail with [UnknownHostException] while
+     * the app is still transitioning back from background when the loopback redirect lands.
+     */
+    fun armAppReturnSignal() {
+        appReturnSignal.set(CompletableDeferred())
+    }
+
+    /**
+     * Called by `MainActivity.handleAuthLink` when `world.yemyat.slicepilot://bambu/callback`
+     * brings the app back to the foreground so a pending ticket exchange proceeds immediately.
+     */
+    fun notifyAppReturned() {
+        appReturnSignal.getAndSet(null)?.complete(Unit)
+    }
+
+    /**
+     * Suspends until [notifyAppReturned] fires or [timeoutMs] elapses. Returns immediately if no
+     * Custom Tab handoff was armed (e.g. in-WebView ticket sign-in).
+     */
+    suspend fun awaitAppReturn(timeoutMs: Long = 1_500L) {
+        val signal = appReturnSignal.get() ?: return
+        withTimeoutOrNull(timeoutMs) { signal.await() }
+        appReturnSignal.compareAndSet(signal, null)
+    }
+
+    /**
+     * True for pre-response transport/DNS errors where the ticket exchange never reached Bambu's
+     * server (so retrying with the same single-use ticket is safe).
+     */
+    fun isRetryableNetworkError(t: Throwable): Boolean =
+        t is UnknownHostException ||
+            t is ConnectException ||
+            t is NoRouteToHostException ||
+            t is SocketException ||
+            t is SocketTimeoutException
+
+    /**
+     * Waits for the app to return to foreground after a Custom Tab OAuth redirect, then exchanges
+     * [ticket] with short retries on transient DNS/transport failures (Android 15/16 background
+     * network restrictions often throw [UnknownHostException] for ~100–500 ms during handoff).
+     */
+    suspend fun exchangeTicketWithRetry(
+        ticket: String,
+        delaysMs: LongArray = longArrayOf(250L, 500L, 1_000L, 1_500L, 2_000L),
+        awaitForegroundMs: Long = 1_500L,
+        sleep: suspend (Long) -> Unit = { delay(it) },
+        exchange: suspend (String) -> Session = { t -> withContext(Dispatchers.IO) { exchangeTicket(t) } },
+    ): Session {
+        if (awaitForegroundMs > 0L) {
+            awaitAppReturn(awaitForegroundMs)
+        }
+        var attempt = 0
+        while (true) {
+            try {
+                return exchange(ticket)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isRetryableNetworkError(e) || attempt >= delaysMs.size) {
+                    throw e
+                }
+                sleep(delaysMs[attempt])
+                attempt++
+            }
+        }
+    }
 
     /**
      * Builds Bambu Lab's direct third-party OAuth URL (identical to the URL `bambulab.com/en/sign-in`

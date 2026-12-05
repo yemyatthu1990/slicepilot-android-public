@@ -469,7 +469,7 @@ fun MakerWorldWebViewScreen(
             authError = null
             authStatus = "Completing MakerWorld sign-in…"
             try {
-                val session = withContext(Dispatchers.IO) { BambuSocialLogin.exchangeTicket(ticket) }
+                val session = BambuSocialLogin.exchangeTicketWithRetry(ticket)
                 authStatus = null
                 sessionRef.value(session.accessToken, session.refreshToken, session.uid)
             } catch (e: Exception) {
@@ -487,6 +487,7 @@ fun MakerWorldWebViewScreen(
         coroutineScope.launch {
             authError = null
             authStatus = "Completing MakerWorld sign-in…"
+            BambuSocialLogin.awaitAppReturn()
             val uid = withContext(Dispatchers.IO) { BambuSocialLogin.fetchProfileUid(access) }
             authStatus = null
             sessionRef.value(access, refresh, uid)
@@ -688,6 +689,7 @@ fun MakerWorldWebViewScreen(
                                         val rewritten = BambuSocialLogin.rewriteLoopbackUrl(jumpUrl, server.port)
                                         authError = null
                                         authStatus = "Finish sign-in in your browser…"
+                                        BambuSocialLogin.armAppReturnSignal()
                                         launchCustomTab(rewritten)
                                     }
                                 },

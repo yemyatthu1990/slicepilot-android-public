@@ -256,6 +256,7 @@ class MainActivity : ComponentActivity() {
         if (world.yemyat.slicepilot.repo.BambuSocialLogin
                 .isAppCallback(data.toString())
         ) {
+            world.yemyat.slicepilot.repo.BambuSocialLogin.notifyAppReturned()
             return true
         }
         if (data.scheme == "http" ||
