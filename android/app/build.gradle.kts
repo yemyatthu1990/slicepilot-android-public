@@ -119,6 +119,21 @@ android {
             "THINGIVERSE_TOKEN",
             ktLiteral(optionalSecret("THINGIVERSE_TOKEN")),
         )
+        buildConfigField(
+            "String",
+            "BAMBU_LOGIN_AES_KEY",
+            ktLiteral(optionalSecret("BAMBU_LOGIN_AES_KEY")),
+        )
+        buildConfigField(
+            "String",
+            "BAMBU_LOGIN_AES_KEY_ALT",
+            ktLiteral(optionalSecret("BAMBU_LOGIN_AES_KEY_ALT")),
+        )
+        buildConfigField(
+            "String",
+            "BAMBU_LOGIN_AES_IV",
+            ktLiteral(optionalSecret("BAMBU_LOGIN_AES_IV")),
+        )
 
         ndk {
             abiFilters += "arm64-v8a"

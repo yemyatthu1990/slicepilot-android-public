@@ -107,7 +107,7 @@ class LanPrintMonitorCC1 : PrintMonitor {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 Log.i(TAG, "CC1 ws connected to $ip")
                 connected = true
-                EventNotifier.trackEvent("lan_cc1_monitor_connected", mapOf("ip" to ip))
+                EventNotifier.trackEvent("lan_cc1_monitor_connected")
                 opened.complete(true)
                 // Subscribe to status pushes and keep one-shot polls as a fallback:
                 // pushes go silent on some firmware states (idle, paused, …).
@@ -159,10 +159,10 @@ class LanPrintMonitorCC1 : PrintMonitor {
                     if (isRoutineDrop) {
                         EventNotifier.trackEvent(
                             "lan_cc1_ws_reconnecting",
-                            mapOf("ip" to ip, "reason" to t.javaClass.simpleName),
+                            mapOf("reason" to t.javaClass.simpleName),
                         )
                     } else {
-                        EventNotifier.trackError("lan_cc1_ws_lost", t, mapOf("ip" to ip))
+                        EventNotifier.trackError("lan_cc1_ws_lost", t)
                     }
                     scheduleReconnect()
                 }

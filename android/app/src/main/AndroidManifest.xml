@@ -119,62 +119,12 @@
                 <data android:pathPattern=".*\\..*\\..*\\.STL" />
             </intent-filter>
 
-            <!-- Match file:// URIs with .3mf and .stl extensions with wildcard MIME type -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="file" />
-                <data android:mimeType="*/*" />
-                <data android:pathSuffix=".3mf" />
-                <data android:pathSuffix=".3MF" />
-                <data android:pathSuffix=".stl" />
-                <data android:pathSuffix=".STL" />
-                <data android:pathPattern=".*\\.3mf" />
-                <data android:pathPattern=".*\\..*\\.3mf" />
-                <data android:pathPattern=".*\\..*\\..*\\.3mf" />
-                <data android:pathPattern=".*\\.3MF" />
-                <data android:pathPattern=".*\\..*\\.3MF" />
-                <data android:pathPattern=".*\\..*\\..*\\.3MF" />
-                <data android:pathPattern=".*\\.stl" />
-                <data android:pathPattern=".*\\..*\\.stl" />
-                <data android:pathPattern=".*\\..*\\..*\\.stl" />
-                <data android:pathPattern=".*\\.STL" />
-                <data android:pathPattern=".*\\..*\\.STL" />
-                <data android:pathPattern=".*\\..*\\..*\\.STL" />
-            </intent-filter>
-
-            <!-- Match file:// URIs with .3mf and .stl extensions when NO mimeType is specified -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="file" />
-                <data android:pathSuffix=".3mf" />
-                <data android:pathSuffix=".3MF" />
-                <data android:pathSuffix=".stl" />
-                <data android:pathSuffix=".STL" />
-                <data android:pathPattern=".*\\.3mf" />
-                <data android:pathPattern=".*\\..*\\.3mf" />
-                <data android:pathPattern=".*\\..*\\..*\\.3mf" />
-                <data android:pathPattern=".*\\.3MF" />
-                <data android:pathPattern=".*\\..*\\.3MF" />
-                <data android:pathPattern=".*\\..*\\..*\\.3MF" />
-                <data android:pathPattern=".*\\.stl" />
-                <data android:pathPattern=".*\\..*\\.stl" />
-                <data android:pathPattern=".*\\..*\\..*\\.stl" />
-                <data android:pathPattern=".*\\.STL" />
-                <data android:pathPattern=".*\\..*\\.STL" />
-                <data android:pathPattern=".*\\..*\\..*\\.STL" />
-            </intent-filter>
-
-            <!-- Match explicit 3MF and STL MIME types (regardless of URI path scheme) -->
+            <!-- Match explicit 3MF and STL MIME types over content:// -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
-                <data android:scheme="file" />
                 <data android:mimeType="model/3mf" />
                 <data android:mimeType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml" />
                 <data android:mimeType="application/x-3mf" />

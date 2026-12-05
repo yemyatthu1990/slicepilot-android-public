@@ -17,7 +17,6 @@ internal object NexprintApi {
         token: String? = null,
     ): JSONObject {
         val headers = if (token != null) mapOf("Authorization" to "Bearer $token") else emptyMap()
-        android.util.Log.i("Nexprint", "GET $url (token=${if (token != null) "present" else "none"})")
         val json = getJson(url, headers)
         when (val code = json.optInt("code", -1)) {
             0 -> {
@@ -267,7 +266,7 @@ internal object NexprintApi {
                 ?.takeIf { it.startsWith("http") }
                 ?.let { return it }
         }
-        android.util.Log.w("Nexprint", "presigned no url: " + json.toString().take(300))
+        android.util.Log.w("Nexprint", "presigned response contained no download url (code=${json.optInt("code", -1)})")
         throw IOException("Nexprint returned no download link for this file.")
     }
 }

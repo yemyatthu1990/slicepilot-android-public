@@ -40,3 +40,11 @@
 -dontwarn io.agora.**
 -dontwarn org.jctools.**
 -dontwarn io.reactivex.**
+
+# Strip verbose/debug/info log calls from release builds so diagnostics never leak
+# auth metadata, URLs, or payloads into logcat on production devices.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

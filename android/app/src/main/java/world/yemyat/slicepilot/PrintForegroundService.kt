@@ -244,13 +244,22 @@ class PrintForegroundService : Service() {
             val nm = NotificationManagerCompat.from(context)
             if (!nm.areNotificationsEnabled()) return
             val body = formatBody(st.state.name, st.progress, st.currentLayer, st.totalLayer, st.remainingSec ?: -1, st.isLeveling)
-            val content = Intent(context, MainActivity::class.java)
-                .putExtra("open_device_status", true)
-                .addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            val content =
+                InternalIntentAuth.sign(
+                    Intent(context, MainActivity::class.java)
+                        .putExtra("open_device_status", true)
+                        .addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                        ),
                 )
-            val contentIntent = PendingIntent.getActivity(context, 4301, content, PendingIntent.FLAG_IMMUTABLE)
+            val contentIntent =
+                PendingIntent.getActivity(
+                    context,
+                    4301,
+                    content,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
             val n = NotificationCompat.Builder(context, PROGRESS_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("Printing on $printer")
@@ -269,13 +278,22 @@ class PrintForegroundService : Service() {
                 .edit().putBoolean("pending_device_status", true).apply()
             val nm = NotificationManagerCompat.from(context)
             if (!nm.areNotificationsEnabled()) return
-            val content = Intent(context, MainActivity::class.java)
-                .putExtra("open_device_status", true)
-                .addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            val content =
+                InternalIntentAuth.sign(
+                    Intent(context, MainActivity::class.java)
+                        .putExtra("open_device_status", true)
+                        .addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                        ),
                 )
-            val intent = PendingIntent.getActivity(context, 4302, content, PendingIntent.FLAG_IMMUTABLE)
+            val intent =
+                PendingIntent.getActivity(
+                    context,
+                    4302,
+                    content,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
             val n = NotificationCompat.Builder(context, RESULT_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle(title)
@@ -454,9 +472,11 @@ class PrintForegroundService : Service() {
                 } else {
                     runCatching {
                         startActivity(
-                            Intent(this, MainActivity::class.java)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                .putExtra(EXTRA_PRINT_ACTION, action),
+                            InternalIntentAuth.sign(
+                                Intent(this, MainActivity::class.java)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    .putExtra(EXTRA_PRINT_ACTION, action),
+                            ),
                         )
                     }
                 }
@@ -557,20 +577,23 @@ class PrintForegroundService : Service() {
     }
 
     private fun build(): Notification {
-        val content = Intent(this, MainActivity::class.java)
-            .putExtra("open_device_status", true)
-            .addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    // SINGLE_TOP: after a swipe-kill the task record may survive and a
-                    // plain CLEAR_TOP relaunch drops the extras (the tap opened Home).
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+        val content =
+            InternalIntentAuth.sign(
+                Intent(this, MainActivity::class.java)
+                    .putExtra("open_device_status", true)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            // SINGLE_TOP: after a swipe-kill the task record may survive and a
+                            // plain CLEAR_TOP relaunch drops the extras (the tap opened Home).
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                    ),
             )
         val contentIntent = PendingIntent.getActivity(
             // Unique request code: SliceForegroundService also builds
             // MainActivity PIs with codes 0/1 — sharing a code silently
             // reuses the slice notification's extras (taps landed on the
             // "Slice finished" screen).
-            this, 4301, content, PendingIntent.FLAG_IMMUTABLE,
+            this, 4301, content, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val st = last
         val body = if (st == null) {
@@ -606,15 +629,24 @@ class PrintForegroundService : Service() {
             .edit().putBoolean("pending_device_status", true).apply()
         // A finished job has no monitor to show: land on the device status screen
         // (idle state, camera) instead of the plain home screen.
-        val content = Intent(this, MainActivity::class.java)
-            .putExtra("open_device_status", true)
-            .addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    // SINGLE_TOP: after a swipe-kill the task record may survive and a
-                    // plain CLEAR_TOP relaunch drops the extras (the tap opened Home).
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+        val content =
+            InternalIntentAuth.sign(
+                Intent(this, MainActivity::class.java)
+                    .putExtra("open_device_status", true)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            // SINGLE_TOP: after a swipe-kill the task record may survive and a
+                            // plain CLEAR_TOP relaunch drops the extras (the tap opened Home).
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                    ),
             )
-        val intent = PendingIntent.getActivity(this, 4302, content, PendingIntent.FLAG_IMMUTABLE)
+        val intent =
+            PendingIntent.getActivity(
+                this,
+                4302,
+                content,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
         val n = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title)

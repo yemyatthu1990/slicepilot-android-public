@@ -722,12 +722,14 @@ class SliceForegroundService : Service() {
         modelPath: String? = null,
     ): PendingIntent {
         val intent =
-            Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                putExtra("open_preview", openPreview)
-                if (!gcodePath.isNullOrBlank()) putExtra("gcode_path", gcodePath)
-                if (!modelPath.isNullOrBlank()) putExtra("model_path", modelPath)
-            }
+            InternalIntentAuth.sign(
+                Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    putExtra("open_preview", openPreview)
+                    if (!gcodePath.isNullOrBlank()) putExtra("gcode_path", gcodePath)
+                    if (!modelPath.isNullOrBlank()) putExtra("model_path", modelPath)
+                },
+            )
         return PendingIntent.getActivity(
             this,
             if (openPreview) 1 else 0,

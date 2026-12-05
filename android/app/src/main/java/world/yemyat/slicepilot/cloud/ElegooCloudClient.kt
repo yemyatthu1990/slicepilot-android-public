@@ -623,7 +623,7 @@ class ElegooCloudClient(
         // Every cloud call's answer in one place: the messages the cloud returns are the only
         // record of which field names it wanted, and they are often the difference between a
         // pairing that works and one that says "incorrect" for a code that is printed correctly.
-        android.util.Log.d("ElegooCloud", "${conn.requestMethod} ${conn.url} -> HTTP $code ${text.take(300)}")
+        android.util.Log.d("ElegooCloud", "${conn.requestMethod} ${conn.url.path} -> HTTP $code (${text.length} B)")
         if (code !in 200..299) {
             throw RuntimeException("HTTP $code: ${text.take(200)}")
         }

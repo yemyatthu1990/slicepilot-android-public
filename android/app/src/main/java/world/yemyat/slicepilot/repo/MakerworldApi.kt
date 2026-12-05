@@ -448,14 +448,15 @@ internal object MakerworldApi {
         // try the documented ones in order and report the last error if all fail.
         var lastError = IOException("Bambu sign-in failed.")
         val attempts =
-            listOf(
-                JSONObject().put("account", email).put("password", password),
-                JSONObject().put("account", email).put("password", bambuEncrypt(password)).put("encrypted", true),
-                JSONObject()
-                    .put("account", email)
-                    .put("password", bambuEncrypt(password, "REDACTED_BAMBU_KEY_ALT"))
-                    .put("encrypted", true),
-            )
+            buildList {
+                add(JSONObject().put("account", email).put("password", password))
+                bambuEncrypt(password, world.yemyat.slicepilot.BuildConfig.BAMBU_LOGIN_AES_KEY)?.let { enc ->
+                    add(JSONObject().put("account", email).put("password", enc).put("encrypted", true))
+                }
+                bambuEncrypt(password, world.yemyat.slicepilot.BuildConfig.BAMBU_LOGIN_AES_KEY_ALT)?.let { enc ->
+                    add(JSONObject().put("account", email).put("password", enc).put("encrypted", true))
+                }
+            }
         for (body in attempts) {
             try {
                 return bambuLoginOnce(body)
@@ -484,23 +485,30 @@ internal object MakerworldApi {
         conn.setRequestProperty("Accept", "application/json")
         conn.setRequestProperty("x-bbl-language", "en-US")
         conn.setRequestProperty("x-bbl-region-global", "true")
+        val httpCode: Int
         val text =
             try {
                 conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-                val code = conn.responseCode
-                (if (code in 200..299) conn.inputStream else conn.errorStream)
+                httpCode = conn.responseCode
+                (if (httpCode in 200..299) conn.inputStream else conn.errorStream)
                     ?.bufferedReader()
                     ?.use { it.readText() } ?: ""
             } finally {
                 conn.disconnect()
             }
-        android.util.Log.i("MakerWorld", "bambu login (encrypted=${body.opt("encrypted")}) -> ${text.take(200)}")
         val json =
             try {
                 JSONObject(text)
             } catch (e: org.json.JSONException) {
+                android.util.Log.w("MakerWorld", "bambu login HTTP $httpCode: non-JSON response")
                 throw IOException("Bambu sign-in returned an unexpected response.")
             }
+        val hasAccessToken = json.optString("accessToken", "").isNotBlank()
+        val loginType = json.optString("loginType", "")
+        android.util.Log.i(
+            "MakerWorld",
+            "bambu login HTTP $httpCode (encrypted=${body.optBoolean("encrypted", false)}, token=$hasAccessToken, loginType=$loginType)",
+        )
         json.optString("accessToken", "").takeIf { it.isNotBlank() }?.let { access ->
             return BambuSession(
                 accessToken = access,
@@ -508,7 +516,6 @@ internal object MakerworldApi {
                 uid = json.optString("uidStr", "").ifBlank { json.optString("uid", "") },
             )
         }
-        val loginType = json.optString("loginType", "")
         if (loginType == "verifyCode") {
             throw BambuVerificationRequired("A sign-in code was emailed to your address.")
         }
@@ -517,13 +524,15 @@ internal object MakerworldApi {
         )
     }
 
-    /** AES-128-CBC with the Bambu gateway's fixed key/IV (as used by Bambu Studio). */
+    /** AES-128-CBC with the Bambu gateway's configured key/IV (injected from `secrets/build.properties`). */
     private fun bambuEncrypt(
         password: String,
-        keyStr: String = "REDACTED_BAMBU_KEY",
-    ): String {
+        keyStr: String,
+        ivStr: String = world.yemyat.slicepilot.BuildConfig.BAMBU_LOGIN_AES_IV,
+    ): String? {
+        if (keyStr.isBlank() || ivStr.isBlank()) return null
         val key = javax.crypto.spec.SecretKeySpec(keyStr.toByteArray(Charsets.UTF_8), "AES")
-        val iv = javax.crypto.spec.IvParameterSpec("REDACTED_BAMBU_IV".toByteArray(Charsets.UTF_8))
+        val iv = javax.crypto.spec.IvParameterSpec(ivStr.toByteArray(Charsets.UTF_8))
         val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS7Padding")
         cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key, iv)
         return android.util.Base64.encodeToString(
@@ -537,7 +546,6 @@ internal object MakerworldApi {
         ref: String,
         token: String?,
     ): String {
-        android.util.Log.i("MakerWorld", "presign ref=$ref token=${if (token.isNullOrBlank()) "none" else "len" + token.length}")
         if (token.isNullOrBlank()) {
             throw IOException("Sign in with your Bambu Lab account below to download from MakerWorld.")
         }
@@ -565,7 +573,6 @@ internal object MakerworldApi {
                     throw IOException("Bad MakerWorld file reference.")
                 }
             }
-        android.util.Log.i("MakerWorld", "presign GET $url")
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = "GET"
         conn.connectTimeout = 15_000

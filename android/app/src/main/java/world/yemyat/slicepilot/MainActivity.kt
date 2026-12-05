@@ -94,11 +94,12 @@ class MainActivity : ComponentActivity() {
         TrackingBootstrap.ensure(appContext)
         EventNotifier.trackEvent("app_opened")
         cloud = ElegooCloudClient(appContext)
-        val openPreview = intent?.getBooleanExtra("open_preview", false) == true
+        val internalAuthorized = InternalIntentAuth.isAuthorized(intent)
+        val openPreview = internalAuthorized && intent?.getBooleanExtra("open_preview", false) == true
         // Any print-related notification tap lands on the device status screen.
         // A swipe-killed task discards the tap's extras, so a live print session
         // itself routes there too (covers the icon tap during printing as well).
-        val openPrint = intent?.getBooleanExtra("open_print_monitor", false) == true
+        val openPrint = internalAuthorized && intent?.getBooleanExtra("open_print_monitor", false) == true
         val prefs = appContext.getSharedPreferences("slicer_prefs", Context.MODE_PRIVATE)
         inAppUpdate =
             InAppUpdateCoordinator(
@@ -107,11 +108,37 @@ class MainActivity : ComponentActivity() {
                 launcher = inAppUpdateLauncher,
             )
         val openStatus =
-            intent?.getBooleanExtra("open_device_status", false) == true ||
+            (internalAuthorized && intent?.getBooleanExtra("open_device_status", false) == true) ||
                 prefs.getBoolean("print_session_active", false) ||
                 prefs.getBoolean("pending_device_status", false).also {
                     if (it) prefs.edit().remove("pending_device_status").apply()
                 }
+        val initialGcodePath =
+            if (openPreview) {
+                InternalIntentAuth.sanitizeAppPath(
+                    intent?.getStringExtra("gcode_path"),
+                    appContext.cacheDir,
+                    appContext.filesDir,
+                )
+            } else {
+                null
+            }
+        val initialModelPath =
+            if (openPreview) {
+                InternalIntentAuth.sanitizeAppPath(
+                    intent?.getStringExtra("model_path"),
+                    appContext.cacheDir,
+                    appContext.filesDir,
+                )
+            } else {
+                null
+            }
+        val initialPrintAction =
+            if (internalAuthorized) {
+                intent?.getStringExtra(PrintForegroundService.EXTRA_PRINT_ACTION)
+            } else {
+                null
+            }
         val factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -121,11 +148,11 @@ class MainActivity : ComponentActivity() {
                         cacheDir = appContext.cacheDir,
                         prefs = prefs,
                         context = appContext,
-                        initialOpenPreviewGcodePath = if (openPreview) intent?.getStringExtra("gcode_path") else null,
-                        initialOpenPreviewModelPath = if (openPreview) intent?.getStringExtra("model_path") else null,
+                        initialOpenPreviewGcodePath = initialGcodePath,
+                        initialOpenPreviewModelPath = initialModelPath,
                         initialOpenPrintMonitor = openPrint,
                         initialOpenDeviceStatus = openStatus,
-                        initialPrintAction = intent?.getStringExtra(PrintForegroundService.EXTRA_PRINT_ACTION),
+                        initialPrintAction = initialPrintAction,
                     ) as T
             }
         vm = ViewModelProvider(this, factory)[AppViewModel::class.java]
@@ -169,21 +196,35 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra("open_preview", false)) {
-            if (!vm.openPreviewFromPaths(intent.getStringExtra("gcode_path"), intent.getStringExtra("model_path"))) {
-                vm.openPreviewIfReady()
+        if (InternalIntentAuth.isAuthorized(intent)) {
+            if (intent.getBooleanExtra("open_preview", false)) {
+                val safeGcodePath =
+                    InternalIntentAuth.sanitizeAppPath(
+                        intent.getStringExtra("gcode_path"),
+                        applicationContext.cacheDir,
+                        applicationContext.filesDir,
+                    )
+                val safeModelPath =
+                    InternalIntentAuth.sanitizeAppPath(
+                        intent.getStringExtra("model_path"),
+                        applicationContext.cacheDir,
+                        applicationContext.filesDir,
+                    )
+                if (!vm.openPreviewFromPaths(safeGcodePath, safeModelPath)) {
+                    vm.openPreviewIfReady()
+                }
             }
-        }
-        if (intent.getBooleanExtra("open_print_monitor", false)) {
-            vm.openPrintMonitor()
-        }
-        if (intent.getBooleanExtra("open_device_status", false)) {
-            vm.openDeviceStatus()
-        }
-        when (intent.getStringExtra(PrintForegroundService.EXTRA_PRINT_ACTION)) {
-            PrintForegroundService.ACTION_PAUSE -> vm.pausePrint()
-            PrintForegroundService.ACTION_RESUME -> vm.resumePrint()
-            PrintForegroundService.ACTION_STOP -> vm.stopPrintJob()
+            if (intent.getBooleanExtra("open_print_monitor", false)) {
+                vm.openPrintMonitor()
+            }
+            if (intent.getBooleanExtra("open_device_status", false)) {
+                vm.openDeviceStatus()
+            }
+            when (intent.getStringExtra(PrintForegroundService.EXTRA_PRINT_ACTION)) {
+                PrintForegroundService.ACTION_PAUSE -> vm.pausePrint()
+                PrintForegroundService.ACTION_RESUME -> vm.resumePrint()
+                PrintForegroundService.ACTION_STOP -> vm.stopPrintJob()
+            }
         }
         if (!handleAuthLink(intent)) {
             handleIncomingModel(intent)
@@ -244,15 +285,25 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingModel(intent: android.content.Intent?) {
         if (intent == null) return
-        val openPreview = intent.getBooleanExtra("open_preview", false)
-        val path =
-            if (openPreview) {
-                null
-            } else {
-                intent.getStringExtra("model_path") ?: intent.getStringExtra("model")
+        val internalAuthorized = InternalIntentAuth.isAuthorized(intent)
+        val openPreview = internalAuthorized && intent.getBooleanExtra("open_preview", false)
+        // Raw filesystem path extras are accepted only from internal (nonce-signed) intents
+        // confined to app-owned storage, or in debug builds for local adb testing.
+        val rawPath =
+            when {
+                openPreview -> null
+                internalAuthorized -> {
+                    InternalIntentAuth.sanitizeAppPath(
+                        intent.getStringExtra("model_path"),
+                        applicationContext.cacheDir,
+                        applicationContext.filesDir,
+                    )
+                }
+                BuildConfig.DEBUG -> intent.getStringExtra("model_path") ?: intent.getStringExtra("model")
+                else -> null
             }
-        if (path != null) {
-            val f = File(path)
+        if (rawPath != null) {
+            val f = File(rawPath)
             if (f.exists()) {
                 vm.requestLoadModel(f.absolutePath)
                 return
@@ -913,6 +964,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun maybeRunHeadlessSlice() {
+        if (!BuildConfig.DEBUG) return
         val model = intent.getStringExtra("model") ?: return
         val printer = intent.getStringExtra("printer") ?: return
         val filament = intent.getStringExtra("filament") ?: return

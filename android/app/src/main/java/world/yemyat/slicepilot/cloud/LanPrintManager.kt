@@ -97,9 +97,6 @@ class LanPrintManager {
                 "print_upload_started",
                 mapOf(
                     "transport" to "lan",
-                    "printer" to printer.name,
-                    "ip" to printer.ip,
-                    "file" to gcode.name,
                     "size_bytes" to gcode.length(),
                 ),
             )
@@ -109,9 +106,7 @@ class LanPrintManager {
                     "http_upload_failed",
                     null,
                     mapOf(
-                        "printer" to printer.name,
-                        "ip" to printer.ip,
-                        "file" to gcode.name,
+                        "transport" to "lan",
                         "duration_ms" to (System.currentTimeMillis() - uploadStartedAt),
                         "message" to up.message,
                     ),
@@ -122,9 +117,6 @@ class LanPrintManager {
                 "print_upload_completed",
                 mapOf(
                     "transport" to "lan",
-                    "printer" to printer.name,
-                    "ip" to printer.ip,
-                    "file" to gcode.name,
                     "duration_ms" to (System.currentTimeMillis() - uploadStartedAt),
                 ),
             )
@@ -134,9 +126,6 @@ class LanPrintManager {
                 "print_mqtt_start_sent",
                 mapOf(
                     "transport" to "lan",
-                    "printer" to printer.name,
-                    "ip" to printer.ip,
-                    "file" to gcode.name,
                 ),
             )
             return@withContext startPrintCc2(printer.ip, printer.serial, gcode.name, slots, token, bedLeveling)
@@ -163,9 +152,6 @@ class LanPrintManager {
             "print_upload_started",
             mapOf(
                 "transport" to "lan-cc1",
-                "printer" to printer.name,
-                "ip" to printer.ip,
-                "file" to gcode.name,
                 "size_bytes" to gcode.length(),
             ),
         )
@@ -175,8 +161,7 @@ class LanPrintManager {
                 "http_upload_failed",
                 null,
                 mapOf(
-                    "printer" to printer.name,
-                    "ip" to printer.ip,
+                    "transport" to "lan-cc1",
                     "message" to up.message,
                     "duration_ms" to (System.currentTimeMillis() - uploadStartedAt),
                 ),
@@ -187,7 +172,6 @@ class LanPrintManager {
             "print_upload_completed",
             mapOf(
                 "transport" to "lan-cc1",
-                "printer" to printer.name,
                 "duration_ms" to (System.currentTimeMillis() - uploadStartedAt),
             ),
         )
@@ -207,7 +191,7 @@ class LanPrintManager {
         return if (res.ok) {
             EventNotifier.trackEvent(
                 "lan_cc1_print_started",
-                mapOf("printer" to printer.name, "ip" to printer.ip, "file" to gcode.name),
+                mapOf("transport" to "lan-cc1"),
             )
             CloudResult.Ok(Unit)
         } else {
@@ -216,8 +200,7 @@ class LanPrintManager {
                 "lan_cc1_start_print_failed",
                 null,
                 mapOf(
-                    "printer" to printer.name,
-                    "ip" to printer.ip,
+                    "transport" to "lan-cc1",
                     "file" to gcode.name,
                     "ack" to (res.ack ?: -1),
                     "reason" to res.reason,
@@ -333,10 +316,7 @@ class LanPrintManager {
             "print_upload_started",
             mapOf(
                 "transport" to "lan-moonraker",
-                "printer" to printer.name,
-                "ip" to printer.ip,
                 "port" to port,
-                "file" to gcode.name,
                 "size_bytes" to total,
             ),
         )
@@ -368,8 +348,6 @@ class LanPrintManager {
                         null,
                         mapOf(
                             "transport" to "lan-moonraker",
-                            "printer" to printer.name,
-                            "ip" to printer.ip,
                             "code" to resp.code,
                             "message" to text.take(160),
                             "duration_ms" to (System.currentTimeMillis() - startedAt),
@@ -381,9 +359,6 @@ class LanPrintManager {
                     "print_upload_completed",
                     mapOf(
                         "transport" to "lan-moonraker",
-                        "printer" to printer.name,
-                        "ip" to printer.ip,
-                        "file" to gcode.name,
                         "duration_ms" to (System.currentTimeMillis() - startedAt),
                     ),
                 )
@@ -396,8 +371,6 @@ class LanPrintManager {
                 e,
                 mapOf(
                     "transport" to "lan-moonraker",
-                    "printer" to printer.name,
-                    "ip" to printer.ip,
                     "duration_ms" to (System.currentTimeMillis() - startedAt),
                 ),
             )

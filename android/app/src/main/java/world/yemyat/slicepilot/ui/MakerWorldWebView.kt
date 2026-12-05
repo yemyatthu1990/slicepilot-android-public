@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URI
 import world.yemyat.slicepilot.repo.BambuLoopbackServer
 import world.yemyat.slicepilot.repo.BambuSocialLogin
 import world.yemyat.slicepilot.repo.MakerworldCustomizer
@@ -200,8 +201,64 @@ private const val SLICER_BRIDGE_SHIM_JS =
 """
 
 /**
+ * Origin and navigation policy for the MakerWorld / Bambu Lab WebView.
+ * Only first-party HTTPS MakerWorld and Bambu Lab origins may load in the WebView
+ * or invoke the `window.wx` JavaScript bridge.
+ */
+internal object MakerWorldOriginPolicy {
+    private val TRUSTED_DOMAINS =
+        listOf(
+            "makerworld.com",
+            "bambulab.com",
+            "makerworld.com.cn",
+            "bambulab.cn",
+        )
+
+    /**
+     * Returns the canonical `https://<host>` origin if [rawUrl] is an HTTPS URL on an
+     * allowed MakerWorld / Bambu Lab domain without embedded userinfo or non-default port;
+     * otherwise returns null.
+     */
+    fun trustedOriginOf(rawUrl: String?): String? {
+        if (rawUrl.isNullOrBlank()) return null
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("https", ignoreCase = true)) return null
+        if (uri.userInfo != null) return null
+        if (uri.port != -1 && uri.port != 443) return null
+        val host = uri.host?.lowercase()?.trimEnd('.')?.takeIf { it.isNotBlank() } ?: return null
+        val trusted = TRUSTED_DOMAINS.any { domain -> host == domain || host.endsWith(".$domain") }
+        return if (trusted) "https://$host" else null
+    }
+
+    fun isTrustedUrl(rawUrl: String?): Boolean = trustedOriginOf(rawUrl) != null
+
+    /** Returns true if [rawUrl] is a safe `http://` or `https://` URL to open in a Custom Tab. */
+    fun isSafeExternalHttpUrl(rawUrl: String?): Boolean {
+        if (rawUrl.isNullOrBlank()) return false
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "https" && scheme != "http") return false
+        return !uri.host.isNullOrBlank()
+    }
+
+    /** Strips query parameters and fragments before logging URLs so OAuth tokens never hit logcat. */
+    fun redactedForLog(rawUrl: String?): String {
+        if (rawUrl.isNullOrBlank()) return ""
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return "<unparseable>"
+        val scheme = uri.scheme.orEmpty()
+        val host = uri.host.orEmpty()
+        val path = uri.path.orEmpty()
+        return "$scheme://$host$path"
+    }
+}
+
+/**
  * Named JS bridge exposed as `window.wx` inside MakerWorld's WebView.
  * Kept explicitly from R8 in `proguard-rules.pro` and via `@Keep`.
+ *
+ * Every command is dispatched on the UI thread after verifying [WebView.getUrl] belongs
+ * to a trusted MakerWorld / Bambu Lab HTTPS origin, and all replies target that exact
+ * verified origin rather than `*`.
  */
 @Keep
 internal class MakerWorldJsBridge(
@@ -218,7 +275,36 @@ internal class MakerWorldJsBridge(
     @JavascriptInterface
     fun postMessage(raw: String) {
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return
-        when (obj.optString("command")) {
+        val command = obj.optString("command")
+        val w = webViewProvider() ?: return
+        w.post {
+            val verifiedOrigin = MakerWorldOriginPolicy.trustedOriginOf(w.url)
+            if (verifiedOrigin == null) {
+                Log.w(TAG, "blocked bridge command=$command from untrusted page")
+                return@post
+            }
+            handleTrustedCommand(w, verifiedOrigin, command, obj)
+        }
+    }
+
+    private fun postToOrigin(
+        w: WebView,
+        verifiedOrigin: String,
+        payloadJsExpr: String,
+    ) {
+        w.evaluateJavascript(
+            "window.postMessage($payloadJsExpr, ${JSONObject.quote(verifiedOrigin)})",
+            null,
+        )
+    }
+
+    private fun handleTrustedCommand(
+        w: WebView,
+        verifiedOrigin: String,
+        command: String,
+        obj: JSONObject,
+    ) {
+        when (command) {
             "getSupportedCommands" -> {
                 val reply =
                     JSONObject()
@@ -234,15 +320,7 @@ internal class MakerWorldJsBridge(
                                 .put("user_login"),
                         )
                 Log.i(TAG, "token bridge: replied to getSupportedCommands")
-                val w = webViewProvider() ?: return
-                w.post {
-                    w.evaluateJavascript(
-                        "window.postMessage(" +
-                            JSONObject.quote(reply.toString()) +
-                            ", window.location.origin)",
-                        null,
-                    )
-                }
+                postToOrigin(w, verifiedOrigin, JSONObject.quote(reply.toString()))
             }
 
             "request_user_token_from_app" -> {
@@ -252,15 +330,7 @@ internal class MakerWorldJsBridge(
                         .put("sequence_id", obj.opt("sequence_id"))
                         .put("response", JSONObject(payload))
                 Log.i(TAG, "token bridge: handed app token to MakerWorld page")
-                val w = webViewProvider() ?: return
-                w.post {
-                    w.evaluateJavascript(
-                        "window.postMessage(" +
-                            JSONObject.quote(reply.toString()) +
-                            ", window.location.origin)",
-                        null,
-                    )
-                }
+                postToOrigin(w, verifiedOrigin, JSONObject.quote(reply.toString()))
             }
 
             "get_localhost_url" -> {
@@ -275,17 +345,14 @@ internal class MakerWorldJsBridge(
                                 .put("base_url", baseUrl)
                                 .put("result", "success"),
                         )
-                Log.i(TAG, "slicer bridge: get_localhost_url -> $baseUrl")
-                val w = webViewProvider() ?: return
-                w.post {
-                    w.evaluateJavascript("window.postMessage(${reply}, '*')", null)
-                }
+                Log.i(TAG, "slicer bridge: get_localhost_url")
+                postToOrigin(w, verifiedOrigin, reply.toString())
             }
 
             "thirdparty_login" -> {
                 val url = obj.optJSONObject("data")?.optString("url").orEmpty()
-                if (url.isNotBlank()) {
-                    Log.i(TAG, "slicer bridge: thirdparty_login url=$url")
+                if (MakerWorldOriginPolicy.isSafeExternalHttpUrl(url)) {
+                    Log.i(TAG, "slicer bridge: thirdparty_login ${MakerWorldOriginPolicy.redactedForLog(url)}")
                     onThirdPartyLogin(url)
                 }
             }
@@ -312,15 +379,15 @@ internal class MakerWorldJsBridge(
                             ?.optString("uid")
                             .orEmpty()
                             .ifBlank { data?.optString("uid").orEmpty() }
-                    Log.i(TAG, "slicer bridge: user_login (uid=$uid)")
+                    Log.i(TAG, "slicer bridge: user_login")
                     onDirectLogin(access, refresh, uid)
                 }
             }
 
             "new_webpage" -> {
                 val url = obj.optJSONObject("data")?.optString("url").orEmpty()
-                if (url.startsWith("http")) {
-                    Log.i(TAG, "slicer bridge: new_webpage url=$url")
+                if (MakerWorldOriginPolicy.isSafeExternalHttpUrl(url)) {
+                    Log.i(TAG, "slicer bridge: new_webpage ${MakerWorldOriginPolicy.redactedForLog(url)}")
                     onOpenExternalUrl(url)
                 }
             }
@@ -342,7 +409,7 @@ internal class MakerWorldJsBridge(
             }
 
             else -> {
-                Log.d(TAG, "web command=${obj.optString("command")}")
+                Log.d(TAG, "web command=$command")
             }
         }
     }
@@ -570,6 +637,8 @@ fun MakerWorldWebViewScreen(
                         settings.domStorageEnabled = true
                         settings.useWideViewPort = true
                         settings.loadWithOverviewMode = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
                         val baseUa = settings.userAgentString.replace("; wv", "")
                         settings.userAgentString =
                             if (signInMode) {
@@ -656,9 +725,9 @@ fun MakerWorldWebViewScreen(
                                     url: String?,
                                     favicon: Bitmap?,
                                 ) {
-                                    Log.i(TAG, "page started: ${url.orEmpty()}")
+                                    Log.i(TAG, "page started: ${MakerWorldOriginPolicy.redactedForLog(url)}")
                                     title = view.title.orEmpty()
-                                    if (signInMode) {
+                                    if (signInMode && MakerWorldOriginPolicy.isTrustedUrl(url)) {
                                         view.evaluateJavascript(SLICER_BRIDGE_SHIM_JS, null)
                                     }
                                 }
@@ -668,10 +737,22 @@ fun MakerWorldWebViewScreen(
                                     request: WebResourceRequest,
                                 ): Boolean {
                                     val target = request.url?.toString().orEmpty()
-                                    if (signInMode && target.isNotBlank()) {
-                                        Log.i(TAG, "signIn nav: $target")
+                                    if (!request.isForMainFrame) {
+                                        return false
                                     }
-                                    return false
+                                    if (MakerWorldOriginPolicy.isTrustedUrl(target)) {
+                                        if (signInMode) {
+                                            Log.i(TAG, "signIn nav: ${MakerWorldOriginPolicy.redactedForLog(target)}")
+                                        }
+                                        return false
+                                    }
+                                    if (MakerWorldOriginPolicy.isSafeExternalHttpUrl(target)) {
+                                        Log.i(TAG, "external nav -> Custom Tab: ${MakerWorldOriginPolicy.redactedForLog(target)}")
+                                        launchCustomTab(target)
+                                    } else {
+                                        Log.w(TAG, "blocked non-http nav in MakerWorld WebView")
+                                    }
+                                    return true
                                 }
 
                                 override fun onPageFinished(
@@ -679,6 +760,7 @@ fun MakerWorldWebViewScreen(
                                     url: String?,
                                 ) {
                                     title = view.title.orEmpty()
+                                    if (!MakerWorldOriginPolicy.isTrustedUrl(url)) return
                                     cookiesRef.value(CookieManager.getInstance().getCookie(url).orEmpty())
                                     if (signInMode) {
                                         view.evaluateJavascript(SLICER_BRIDGE_SHIM_JS, null)
@@ -688,7 +770,11 @@ fun MakerWorldWebViewScreen(
                                 }
                             }
                         viewRef.value = this
-                        loadUrl(url)
+                        if (MakerWorldOriginPolicy.isTrustedUrl(url)) {
+                            loadUrl(url)
+                        } else {
+                            Log.w(TAG, "refused initial untrusted URL: ${MakerWorldOriginPolicy.redactedForLog(url)}")
+                        }
                     }
                 },
                 onRelease = { it.destroy() },
@@ -702,6 +788,7 @@ fun MakerWorldWebViewScreen(
         repeat(60) { tick ->
             delay(2000)
             val w = viewRef.value ?: return@LaunchedEffect
+            if (!MakerWorldOriginPolicy.isTrustedUrl(w.url)) return@repeat
             if (!foundSource) {
                 w.evaluateJavascript(EXTRACT_SOURCE_JS) { raw ->
                     val text = raw?.takeIf { it.length > 4 }?.let { unquoteJsString(it) }

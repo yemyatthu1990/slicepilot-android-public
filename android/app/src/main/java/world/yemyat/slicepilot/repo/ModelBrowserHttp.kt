@@ -68,12 +68,10 @@ internal fun postJson(
     try {
         conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
         val code = conn.responseCode
-        android.util.Log.i("Nexprint", "POST $url -> HTTP $code")
         val text =
             (if (code in 200..299) conn.inputStream else conn.errorStream)
                 ?.bufferedReader()
                 ?.use { it.readText() } ?: ""
-        android.util.Log.i("Nexprint", "POST body=" + text.take(300))
         if (code == 401 || code == 403) throw IOException("Access denied (HTTP $code). Sign in again.")
         if (code !in 200..299) throw IOException("HTTP $code from ${URL(url).host}")
         return JSONObject(text)

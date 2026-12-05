@@ -623,7 +623,7 @@ class AppViewModel(
         val resolvedSerial = serial.orEmpty().ifBlank { "moonraker:$ip:$port" }
         EventNotifier.trackEvent(
             "print_monitor_started",
-            mapOf("printer" to sp.name, "ip" to ip, "protocol" to protocol.name),
+            mapOf("protocol" to protocol.name),
         )
         printMonitorJob?.cancel()
         val monitor: world.yemyat.slicepilot.cloud.PrintMonitor =
@@ -2775,8 +2775,6 @@ class AppViewModel(
             EventNotifier.trackEvent(
                 "filament_synced",
                 mapOf(
-                    "serial" to serial.orEmpty(),
-                    "ip" to ip.orEmpty(),
                     "present" to info.present,
                     "name" to info.name,
                     "tray_count" to info.trays.size,
@@ -2986,20 +2984,14 @@ class AppViewModel(
     fun requestAccessCodeEntry() {
         _selectedLanPrinter.value?.let { printer ->
             _accessCodePrompt.value = printer
-            EventNotifier.trackEvent(
-                "lan_access_code_prompted",
-                mapOf("printer" to printer.name, "ip" to printer.ip),
-            )
+            EventNotifier.trackEvent("lan_access_code_prompted")
         }
     }
 
     fun dismissAccessCodePrompt() {
         val current = _accessCodePrompt.value
         if (current != null) {
-            EventNotifier.trackEvent(
-                "lan_access_code_dismissed",
-                mapOf("printer" to current.name, "ip" to current.ip),
-            )
+            EventNotifier.trackEvent("lan_access_code_dismissed")
         }
         _accessCodePrompt.value = null
     }
@@ -3013,13 +3005,7 @@ class AppViewModel(
         world.yemyat.slicepilot.cloud.auth.SecureTokenStore.putString(prefs, accessCodeKey(printer), trimmed)
         _accessCodePrompt.value = null
         _cloudMessage.value = "Access code saved"
-        EventNotifier.trackEvent(
-            "lan_access_code_saved",
-            mapOf(
-                "printer" to printer.name,
-                "ip" to printer.ip,
-            ),
-        )
+        EventNotifier.trackEvent("lan_access_code_saved")
         refreshLanFilament(printer)
 
         // A print was rejected on the printer's code — retry it right away.
@@ -4744,7 +4730,7 @@ class AppViewModel(
                     prefs.edit().putString("last_cloud_auth_method", askedFor).apply()
                     EventNotifier.trackEvent(
                         "cloud_login_success",
-                        mapOf("user" to cloud.auth.nickname, "method" to askedFor),
+                        mapOf("method" to askedFor),
                     )
                     _cloudMessage.value =
                         listOfNotNull("Signed in as ${cloud.auth.nickname.ifBlank { askedFor }}", result.value.setupNote)
@@ -4783,7 +4769,7 @@ class AppViewModel(
                     prefs.edit().putString("last_cloud_auth_method", "password").apply()
                     EventNotifier.trackEvent(
                         "cloud_login_success",
-                        mapOf("user" to cloud.auth.nickname, "method" to "password"),
+                        mapOf("method" to "password"),
                     )
                     _cloudMessage.value = "Signed in as ${cloud.auth.nickname}"
                     refreshPrinters()
@@ -4853,7 +4839,7 @@ class AppViewModel(
                         .apply()
                     EventNotifier.trackEvent(
                         "cloud_login_success",
-                        mapOf("user" to cloud.auth.nickname, "method" to "email_code"),
+                        mapOf("method" to "email_code"),
                     )
                     _cloudMessage.value =
                         listOfNotNull(
@@ -5008,8 +4994,8 @@ class AppViewModel(
             viewModelScope.launch {
                 when (val r = cloud.auth.login(email, password)) {
                     is CloudAuthResult.Ok -> {
-                        android.util.Log.i("AppViewModel", "auto-login succeeded for $email")
-                        EventNotifier.trackEvent("cloud_auto_login", mapOf("user" to cloud.auth.nickname))
+                        android.util.Log.i("AppViewModel", "auto-login succeeded")
+                        EventNotifier.trackEvent("cloud_auto_login")
                         refreshPrinters()
                     }
 
@@ -5038,10 +5024,7 @@ class AppViewModel(
             viewModelScope.launch {
                 when (val r = cloud.validateSession()) {
                     is CloudResult.Ok -> {
-                        EventNotifier.trackEvent(
-                            "cloud_session_validated",
-                            mapOf("user" to r.value.email.orEmpty()),
-                        )
+                        EventNotifier.trackEvent("cloud_session_validated")
                         cloud.auth.saveSession(
                             cloud.auth.accessToken ?: "",
                             cloud.auth.refreshToken,
@@ -5353,9 +5336,7 @@ class AppViewModel(
                     EventNotifier.trackEvent(
                         "lan_printer_found",
                         mapOf(
-                            "name" to p.name,
                             "model" to p.model,
-                            "ip" to p.ip,
                             "lan_mode" to p.lanMode,
                         ),
                     )

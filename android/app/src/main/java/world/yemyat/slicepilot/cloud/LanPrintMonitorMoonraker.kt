@@ -150,7 +150,7 @@ class LanPrintMonitorMoonraker : PrintMonitor {
                     connected = true
                     EventNotifier.trackEvent(
                         "lan_moonraker_monitor_connected",
-                        mapOf("ip" to host, "port" to port),
+                        mapOf("port" to port),
                     )
                     opened.complete(true)
                     sendRpc("printer.objects.list", JSONObject(), "objects_list")
@@ -184,10 +184,10 @@ class LanPrintMonitorMoonraker : PrintMonitor {
                         if (isRoutineDrop) {
                             EventNotifier.trackEvent(
                                 "lan_moonraker_ws_reconnecting",
-                                mapOf("ip" to host, "port" to port, "reason" to t.javaClass.simpleName),
+                                mapOf("port" to port, "reason" to t.javaClass.simpleName),
                             )
                         } else {
-                            EventNotifier.trackError("lan_moonraker_ws_lost", t, mapOf("ip" to host, "port" to port))
+                            EventNotifier.trackError("lan_moonraker_ws_lost", t, mapOf("port" to port))
                         }
                         scheduleReconnect()
                     }
