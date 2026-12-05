@@ -232,7 +232,7 @@ interface PrintMonitor {
 
 class LanPrintMonitor : PrintMonitor {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var client: Mqtt3AsyncClient? = null
+    @Volatile private var client: Mqtt3AsyncClient? = null
     private var heartbeatJob: Job? = null
     private var pollJob: Job? = null
     private var reconnectJob: Job? = null
@@ -245,11 +245,11 @@ class LanPrintMonitor : PrintMonitor {
      */
     private val connectMutex = Mutex()
 
-    private var clientId = ""
-    private var requestId = ""
-    private var serial = ""
-    private var lastIp = ""
-    private var lastAccessCode = ""
+    @Volatile private var clientId = ""
+    @Volatile private var requestId = ""
+    @Volatile private var serial = ""
+    @Volatile private var lastIp = ""
+    @Volatile private var lastAccessCode = ""
 
     private val _status = MutableStateFlow<PrintStatus?>(null)
     override val status: StateFlow<PrintStatus?> = _status.asStateFlow()
