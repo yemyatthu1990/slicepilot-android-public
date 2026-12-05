@@ -1,5 +1,6 @@
 # Play Store listing
 
+**v1.14.0 (66) is on the internal track since 2026-12-06** (Play edit `02208930365335963408`, bundle sha1 `335f9d7ab248ce89996d341d90bee202cdc4beb8`, ProGuard mapping + Play native symbols + Crashlytics NDK symbols uploaded; adds upgraded 3D G-code preview with Line Type & Speed heatmap modes, active-layer travel lines, 1-layer isolation, chronological nozzle path scrubbing, and G-code safety validator; fixes the Centauri Carbon 2 LAN monitor overlapping `start()` race from PR #3 + `@Volatile` cross-thread visibility; and ships comprehensive security hardening across the MakerWorld WebView origin/bridge policy, per-process nonce-gated `MainActivity` extras, R8 `Log.v/d/i` stripping, analytics PII scrubbing, manifest `file://` + `FileProvider` `external-path` removal, and BuildConfig Bambu AES keys).
 **v1.13.2 (65) went to production at 100 % on 2026-12-05** (Play edit `03108897664952337977`, `inAppUpdatePriority: 3` flexible; internal upload edit `13010586077968586457`, bundle sha1 `091cef43f165be815a63060ca7fe1031846fdef7`, AGP 9.0.1, ProGuard mapping + Play native symbols + Crashlytics NDK symbols uploaded; fixes the v1.13.1 AGP 9.0 strict R8 full-mode startup crash where `firebase-components-18.0.0`'s consumer rule omitted `{ <init>(); }` on `ComponentRegistrar`, adds explicit `<init>()` keep rules for `ComponentRegistrar` & `VersionedParcelable`, hardens `TrackingBootstrap.ensure()` with `runCatching`, extends `verifyReleaseDexKeeps` to guard `CrashlyticsRegistrar` & `BarcodeRegistrar`, and verifies release APK startup + Crashlytics init on `pixel_tablet_api36` emulator).
 **v1.13.1 (64) is on the internal track since 2026-12-05** (Play edit `05095249582350996634`, bundle sha1 `0f42286a42ac76800ae9f0e692507c2687da1e10`, ProGuard mapping + Play native symbols + Crashlytics NDK symbols uploaded; adds one-tap "Next plate" continuation after multi-plate 3MF prints finish, tight visible-plate 3D preview & slicing camera framing for multi-plate 3MF files, AGP 9.0.1 / Gradle 9.1.0 / built-in Kotlin 2.2.10 R8 optimization upgrade, and `androidx.activity:1.13.0` Android 15+ `EdgeToEdgeApi35` + theme-synced edge-to-edge on top of v1.13.0).
 **v1.13.0 (63) is on the internal track since 2026-12-04** (Play edit `03494883788273464593`, bundle sha1 `d780e2bc9c2d2876ddc0c6bb859ad9f71f91aaa1`, ProGuard mapping + Play native symbols + Crashlytics NDK symbols uploaded; adds multi-plate 3MF plate picker, Auto-orient / lay flat solver, custom saved slicer presets in Advanced Settings, FileProvider G-code sharing on Preview & G-code shelf, AndroidKeyStore AES-256-GCM token encryption + backup/TLS rules, ViewModel/coroutine/OkHttp lifecycle fixes, Gradle 8.11/AGP 8.9/Kotlin 2.1/Compose BOM 2025.04 upgrade, automated JNI/DEX/16 KB ELF release guards, and androidTest smoke suite).
@@ -82,6 +83,12 @@ DESKTOP-CLASS ON-DEVICE SLICING ENGINE
 - Open STL/3MF files directly from your Files app
 
 SlicePilot is an independent app. SlicePilot is not affiliated with, endorsed by, or sponsored by MakerWorld, Bambu Lab, Printables, Prusa Research, Thingiverse, Nexprint, OpenCentauri, or Elegoo. All trademarks belong to their respective owners.
+
+## What's new (1.14.0)
+• Upgraded 3D G-code preview: Line Type & Speed heatmap modes, active-layer travel lines, 1-layer isolation, and chronological nozzle path scrubbing
+• Pre-print G-code safety checks for build plate bounds, temperatures, and malformed coordinates
+• Fixed Centauri Carbon 2 LAN monitor getting stuck on "Connecting" when reconnects overlap
+• Security hardening across the MakerWorld WebView bridge, app intents, logs, manifest, and analytics privacy
 
 ## What's new (1.13.2)
 • Multi-plate 3MF printing: pick plates on Print setup, zoom-fit each plate cleanly in 3D preview, and jump straight to the next plate in one tap after a print finishes
