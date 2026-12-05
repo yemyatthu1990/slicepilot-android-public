@@ -207,13 +207,15 @@ class ModelPreviewView(
         bedHalfX: Float = 128f,
         bedHalfY: Float = 128f,
         modelColorHex: String? = null,
+        bedCenterX: Float = bedHalfX,
+        bedCenterY: Float = bedHalfY,
     ) {
         if (destroyed) return
         scene.clearGeometry()
         baseMesh = null
         val modelColor = PreviewGeometry.parseColor(modelColorHex) ?: PreviewGeometry.GCODE_DEFAULT_COLOR
         try {
-            scene.plate = PreviewGeometry.plate(bedHalfX, bedHalfY, -0.5f, bedHalfX, bedHalfY)
+            scene.plate = PreviewGeometry.plate(bedCenterX, bedCenterY, -0.5f, bedHalfX, bedHalfY)
             scene.plateColor = PreviewGeometry.DEFAULT_PLATE_COLOR
             val bundle = PreviewGeometry.gcodeRenderBundle(preview, modelColor)
             scene.gcode = bundle.parts

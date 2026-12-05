@@ -354,6 +354,8 @@ fun SlicePreviewScreen(
                     visibleLayers = currentLayer,
                     bedHalfX = bedHalf.first,
                     bedHalfY = bedHalf.second,
+                    bedCenterX = if (printVolume != null) bedHalf.first else preview.centerX,
+                    bedCenterY = if (printVolume != null) bedHalf.second else preview.centerY,
                     modelColorHex = stats?.filamentColor,
                     colorMode = colorMode,
                     hiddenParts = hiddenParts,
@@ -467,6 +469,7 @@ fun SlicePreviewScreen(
                     }
 
                     Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -851,6 +854,8 @@ private fun PreviewModePill(
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
         )
     }
@@ -898,6 +903,8 @@ private fun PreviewTogglePill(
                 text = label,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
                 color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -948,6 +955,8 @@ private fun PreviewFilterChip(
                 text = label,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
                 textDecoration = if (hidden) TextDecoration.LineThrough else TextDecoration.None,
                 color =
                     if (hidden) {

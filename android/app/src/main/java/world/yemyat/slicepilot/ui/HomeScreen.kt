@@ -483,6 +483,8 @@ fun GcodePreviewCanvas(
     visibleLayers: Int,
     bedHalfX: Float = 128f,
     bedHalfY: Float = 128f,
+    bedCenterX: Float = bedHalfX,
+    bedCenterY: Float = bedHalfY,
     modelColorHex: String? = null,
     colorMode: world.yemyat.slicepilot.preview.GcodeColorMode = world.yemyat.slicepilot.preview.GcodeColorMode.FILAMENT,
     hiddenParts: Set<world.yemyat.slicepilot.model.GcodePart> = emptySet(),
@@ -501,8 +503,8 @@ fun GcodePreviewCanvas(
             controller.setSceneBackground(0.914f, 0.937f, 0.973f)
         }
     }
-    LaunchedEffect(preview, bedHalfX, bedHalfY, modelColorHex) {
-        controller.setGcodePreview(preview, bedHalfX, bedHalfY, modelColorHex)
+    LaunchedEffect(preview, bedHalfX, bedHalfY, bedCenterX, bedCenterY, modelColorHex) {
+        controller.setGcodePreview(preview, bedHalfX, bedHalfY, modelColorHex, bedCenterX, bedCenterY)
         controller.setVisibleLayerCount(visibleLayers)
         controller.setGcodeColorMode(colorMode)
         controller.setHiddenGcodeParts(hiddenParts)
