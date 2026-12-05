@@ -287,17 +287,39 @@ fun SlicePreviewScreen(
     val currentLayerData = preview.layers.getOrNull(currentLayer - 1)
     val context = LocalContext.current
     val config by vm.config.collectAsStateWithLifecycle()
+    val historyEntries by vm.gcodeHistory.entries.collectAsStateWithLifecycle()
+    val activePrinterProfile =
+        remember(config.printer, vm.gcodePath, historyEntries) {
+            config.printer?.takeIf { it.isNotBlank() }
+                ?: historyEntries.firstOrNull { it.gcodePath == vm.gcodePath }?.printer?.takeIf { it.isNotBlank() }
+        }
     val printVolume =
-        remember(config.printer) {
-            printVolumeForProfile(context, config.printer ?: "")
+        remember(activePrinterProfile) {
+            printVolumeForProfile(context, activePrinterProfile ?: "")
+        }
+    val standardBedCoords =
+        remember(preview) {
+            preview.minX >= -10f && preview.minY >= -10f && preview.maxX <= 300f && preview.maxY <= 300f
         }
     val bedHalf =
-        remember(printVolume, preview) {
-            if (printVolume != null) {
-                Pair(printVolume.first / 2f, printVolume.second / 2f)
+        remember(printVolume, preview, standardBedCoords) {
+            when {
+                printVolume != null -> Pair(printVolume.first / 2f, printVolume.second / 2f)
+                standardBedCoords -> Pair(128f, 128f)
+                else -> {
+                    val half =
+                        max((preview.maxX - preview.minX) / 2f, (preview.maxY - preview.minY) / 2f)
+                            .coerceAtLeast(10f) * 1.25f
+                    Pair(half, half)
+                }
+            }
+        }
+    val bedCenter =
+        remember(printVolume, bedHalf, preview, standardBedCoords) {
+            if (printVolume != null || standardBedCoords) {
+                Pair(bedHalf.first, bedHalf.second)
             } else {
-                val half = max((preview.maxX - preview.minX) / 2f, (preview.maxY - preview.minY) / 2f).coerceAtLeast(1f)
-                Pair(half, half)
+                Pair(preview.centerX, preview.centerY)
             }
         }
     val presentParts =
@@ -354,8 +376,8 @@ fun SlicePreviewScreen(
                     visibleLayers = currentLayer,
                     bedHalfX = bedHalf.first,
                     bedHalfY = bedHalf.second,
-                    bedCenterX = if (printVolume != null) bedHalf.first else preview.centerX,
-                    bedCenterY = if (printVolume != null) bedHalf.second else preview.centerY,
+                    bedCenterX = bedCenter.first,
+                    bedCenterY = bedCenter.second,
                     modelColorHex = stats?.filamentColor,
                     colorMode = colorMode,
                     hiddenParts = hiddenParts,
