@@ -23,6 +23,13 @@ class PreviewRenderer(
         val layerCount: Int,
     )
 
+    private class GpuOverlay(
+        val geometry: MeshGeometry,
+        val vbo: Int,
+        val ibo: Int,
+        val indexCount: Int,
+    )
+
     private var program = 0
     private var uModel = 0
     private var uViewProj = 0
@@ -45,6 +52,8 @@ class PreviewRenderer(
 
     private var gpuGcode: List<GpuPart> = emptyList()
     private var uploadedGcode: List<GcodePartGeometry>? = null
+
+    private var gpuOverlays: MutableMap<Long, GpuOverlay> = HashMap()
 
     private var nozzleVbo = 0
     private var nozzleVertexCount = 0
@@ -125,6 +134,7 @@ class PreviewRenderer(
         GLES30.glUniformMatrix4fv(uViewProj, 1, false, viewProjection, 0)
 
         drawModel()
+        drawTextOverlays()
         drawGcode()
         drawPlate()
 
@@ -198,6 +208,75 @@ class PreviewRenderer(
                     emptyList()
                 }
             uploadedGcode = gcode
+        }
+
+        val overlays = scene.textOverlays
+        val activeIds = HashSet<Long>(overlays.size)
+        for (ov in overlays) {
+            activeIds.add(ov.id)
+            val existing = gpuOverlays[ov.id]
+            if (existing != null && existing.geometry === ov.geometry) continue
+            if (existing != null) {
+                deleteOverlayBuffers(existing)
+            }
+            try {
+                val vbo = uploadVertices(ov.geometry.vertices)
+                val ibo = uploadIndices(ov.geometry.indices)
+                gpuOverlays[ov.id] = GpuOverlay(ov.geometry, vbo, ibo, ov.geometry.indices.size)
+            } catch (_: OutOfMemoryError) {
+                Log.w(TAG, "OOM uploading text overlay geometry")
+                gpuOverlays.remove(ov.id)
+            }
+        }
+        val iter = gpuOverlays.entries.iterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            if (entry.key !in activeIds) {
+                deleteOverlayBuffers(entry.value)
+                iter.remove()
+            }
+        }
+    }
+
+    private fun deleteOverlayBuffers(ov: GpuOverlay) {
+        if (ov.vbo != 0) {
+            single[0] = ov.vbo
+            GLES30.glDeleteBuffers(1, single, 0)
+        }
+        if (ov.ibo != 0) {
+            single[0] = ov.ibo
+            GLES30.glDeleteBuffers(1, single, 0)
+        }
+    }
+
+    private fun drawTextOverlays() {
+        val overlays = scene.textOverlays
+        if (overlays.isEmpty()) return
+        GLES30.glUniform1f(uRevealZ, revealZ())
+        GLES30.glUniform1f(uPlateEdge, 0f)
+        for (ov in overlays) {
+            val gpu = gpuOverlays[ov.id] ?: continue
+            if (gpu.vbo == 0 || gpu.ibo == 0 || gpu.indexCount == 0) continue
+            bindVertexLayout(gpu.vbo)
+            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, gpu.ibo)
+            GLES30.glUniformMatrix4fv(uModel, 1, false, ov.matrix, 0)
+            setColor(ov.color)
+            GLES30.glUniform1f(uAlpha, ov.alpha)
+            if (ov.polygonOffset) {
+                GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
+                GLES30.glPolygonOffset(-2.0f, -2.0f)
+            }
+            if (ov.alpha < 0.999f) {
+                GLES30.glEnable(GLES30.GL_BLEND)
+                GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            }
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, gpu.indexCount, GLES30.GL_UNSIGNED_INT, 0)
+            if (ov.alpha < 0.999f) {
+                GLES30.glDisable(GLES30.GL_BLEND)
+            }
+            if (ov.polygonOffset) {
+                GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
+            }
         }
     }
 
@@ -550,6 +629,10 @@ class PreviewRenderer(
             single[0] = part.vbo
             GLES30.glDeleteBuffers(1, single, 0)
         }
+        for (ov in gpuOverlays.values) {
+            deleteOverlayBuffers(ov)
+        }
+        gpuOverlays.clear()
         if (nozzleVbo != 0) {
             single[0] = nozzleVbo
             GLES30.glDeleteBuffers(1, single, 0)

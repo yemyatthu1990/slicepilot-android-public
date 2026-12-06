@@ -24,6 +24,14 @@ object NativeLib {
     var isLoaded = false
         private set
 
+    @Volatile
+    private var fontsDirPath: String = ""
+
+    fun fontPathFor(fontId: String): String {
+        val font = world.yemyat.slicepilot.model.TextFont.byId(fontId)
+        return if (fontsDirPath.isNotEmpty()) File(fontsDirPath, font.assetFile).absolutePath else ""
+    }
+
     /**
      * Loads the native engine. Returns false (instead of crashing) when the
      * library is missing, e.g. after a corrupted Play install shows
@@ -45,9 +53,33 @@ object NativeLib {
         val dataDir = context.getDir("slic3r", Context.MODE_PRIVATE).absolutePath
         val resDir = context.applicationInfo.dataDir + "/resources"
         ensureProfilesCopied(context, resDir, dataDir)
+        fontsDirPath = File(resDir, "fonts").absolutePath
+        ensureFontsCopied(context, File(resDir, "fonts"))
         nativeInit(dataDir, resDir)
         initialized = true
         return true
+    }
+
+    private fun ensureFontsCopied(
+        context: Context,
+        dest: File,
+    ) {
+        val version =
+            try {
+                context.packageManager
+                    .getPackageInfo(context.packageName, 0)
+                    .longVersionCode
+                    .toString()
+            } catch (e: Exception) {
+                "0"
+            }
+        val stamp = File(dest, ".fonts-version")
+        val allPresent =
+            world.yemyat.slicepilot.model.TextFont.BUNDLED.all { File(dest, it.assetFile).exists() }
+        if (allPresent && runCatching { stamp.readText() }.getOrNull() == version) return
+        dest.mkdirs()
+        copyAssetDir(context.assets, "fonts", dest)
+        runCatching { stamp.writeText(version) }
     }
 
     private fun ensureProfilesCopied(
@@ -189,6 +221,64 @@ object NativeLib {
         poses: FloatArray?,
         rowCount: Int,
     )
+
+    external fun nativeSetTextModifiers(
+        partIndices: IntArray?,
+        texts: Array<String>?,
+        fontPaths: Array<String>?,
+        sizes: FloatArray?,
+        depths: FloatArray?,
+        engraves: BooleanArray?,
+        extruders: IntArray?,
+        matrices: FloatArray?,
+    )
+
+    private external fun nativeBuildTextMesh(
+        text: String,
+        fontPath: String,
+        sizeMm: Float,
+        depthMm: Float,
+        engrave: Boolean,
+    ): Array<Any>?
+
+    fun buildTextPreviewMesh(
+        text: String,
+        fontId: String,
+        sizeMm: Float,
+        depthMm: Float,
+        engrave: Boolean,
+    ): world.yemyat.slicepilot.model.MeshData? {
+        if (!isLoaded || text.isBlank()) return null
+        val fontPath = fontPathFor(fontId)
+        if (fontPath.isEmpty()) return null
+        val parts =
+            try {
+                nativeBuildTextMesh(text, fontPath, sizeMm, depthMm, engrave)
+            } catch (t: Throwable) {
+                android.util.Log.w("NativeLib", "nativeBuildTextMesh failed", t)
+                null
+            } ?: return null
+        return try {
+            val pos = parts[0] as FloatArray
+            val nrm = parts[1] as FloatArray
+            val idx = parts[2] as IntArray
+            val bb = parts[3] as FloatArray
+            world.yemyat.slicepilot.model.MeshData(
+                pos,
+                nrm,
+                idx,
+                bb[0],
+                bb[1],
+                bb[2],
+                bb[3],
+                bb[4],
+                bb[5],
+            )
+        } catch (t: Throwable) {
+            android.util.Log.e("NativeLib", "nativeBuildTextMesh decode failed", t)
+            null
+        }
+    }
 
     external fun nativeCancel()
 

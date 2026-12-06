@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.PrintDisabled
 import androidx.compose.material.icons.filled.Rotate90DegreesCw
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -141,6 +142,9 @@ fun PrintSetupScreen(vm: AppViewModel) {
     val modelPlates by vm.modelPlates.collectAsStateWithLifecycle()
     val selectedPlateIndex by vm.selectedPlateIndex.collectAsStateWithLifecycle()
     val modelTransform by vm.modelTransform.collectAsStateWithLifecycle()
+    val textStamps by vm.textStamps.collectAsStateWithLifecycle()
+    val textMeshes by vm.textMeshes.collectAsStateWithLifecycle()
+    val selectedTextStampId by vm.selectedTextStampId.collectAsStateWithLifecycle()
     // What the plate has to hold, in mm. A laid-out multi-part file is measured as the pieces
     // it actually puts down: the file's own box is usually far wider than the packed layout
     // (re-arranging exists precisely because of that), and pieces left off the plate must not
@@ -264,6 +268,16 @@ fun PrintSetupScreen(vm: AppViewModel) {
     // and the slicer's answer - while the picture stayed as it was.
     LaunchedEffect(poses, skipped, selectedPart) {
         if (mesh != null) previewController.setPartPoses(poses, skipped, selectedPart)
+    }
+    LaunchedEffect(mesh, textStamps, textMeshes, selectedTextStampId, multiAssignments) {
+        if (mesh != null) {
+            previewController.setTextOverlays(
+                stamps = textStamps,
+                meshes = textMeshes,
+                selectedId = selectedTextStampId,
+                filamentPaletteHex = multiAssignments.map { it.spoolColorHex },
+            )
+        }
     }
     LaunchedEffect(mesh, multiAssignments) {
         if (mesh != null) {
@@ -410,6 +424,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
                     QuickTransformStrip(
                         pose = activePose,
                         isMultiPart = activePartPose != null,
+                        textStampCount = textStamps.size,
                         onSelectTool = { fullscreenTool = it },
                     )
                 }
@@ -786,6 +801,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
 private fun QuickTransformStrip(
     pose: Pose,
     isMultiPart: Boolean,
+    textStampCount: Int = 0,
     onSelectTool: (FullscreenTool) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -838,6 +854,12 @@ private fun QuickTransformStrip(
                 icon = Icons.Filled.Layers,
                 label = "Face",
                 active = isFaceChanged,
+            ),
+            QuickToolItem(
+                tool = FullscreenTool.TEXT,
+                icon = Icons.Filled.TextFields,
+                label = if (textStampCount > 0) "Text \u00b7 $textStampCount" else "Text",
+                active = textStampCount > 0,
             ),
         )
 
@@ -1605,6 +1627,7 @@ private enum class FullscreenTool(val label: String) {
     MIRROR("Mirror"),
     MOVE("Move"),
     FACE("Face"),
+    TEXT("Text"),
 }
 
 @Composable
@@ -1625,6 +1648,15 @@ private fun PrintSetupFullscreen(
     val selected by vm.selectedPart.collectAsStateWithLifecycle()
     val wholeModelTransform by vm.modelTransform.collectAsStateWithLifecycle()
     val darkTheme by vm.themeDark.collectAsStateWithLifecycle()
+    val textStamps by vm.textStamps.collectAsStateWithLifecycle()
+    val selectedTextStampId by vm.selectedTextStampId.collectAsStateWithLifecycle()
+    val amsOverrides by vm.amsSlotOverrides.collectAsStateWithLifecycle()
+    val modelFilamentInfo by vm.modelFilamentInfo.collectAsStateWithLifecycle()
+    val multiColourEnabled by vm.multiColourEnabled.collectAsStateWithLifecycle()
+    val amsColorsHex =
+        remember(amsOverrides, modelFilamentInfo, multiColourEnabled) {
+            vm.activeMultiColourAssignments().map { it.spoolColorHex }
+        }
     val parts = mesh?.partsForRendering.orEmpty()
 
     /**
@@ -1658,6 +1690,40 @@ private fun PrintSetupFullscreen(
         if (error != null) {
             delay(2200)
             error = null
+        }
+    }
+
+    fun suggestedTextSizeMm(): Float {
+        val minSpan = min(activeDimensions[0], activeDimensions[1]).coerceAtLeast(10f)
+        return (minSpan * 0.28f).coerceIn(5f, 18f)
+    }
+
+    // Auto-place an initial text stamp on the top face when entering Text mode with none yet,
+    // and enable tap-to-place surface raycasting only while Text mode is active.
+    LaunchedEffect(activeTool) {
+        if (activeTool == FullscreenTool.TEXT && vm.textStamps.value.isEmpty()) {
+            val preferredPart = if (partPose != null) selected else -1
+            val hit = controller.defaultTopSurfaceHit(preferredPart)
+            if (hit != null) {
+                vm.addTextStampFromHit(hit, defaultText = "TEXT", suggestedSizeMm = suggestedTextSizeMm())
+            }
+        }
+    }
+    DisposableEffect(activeTool, controller) {
+        if (activeTool == FullscreenTool.TEXT) {
+            controller.setOnSurfaceTapListener { hit ->
+                val activeId = vm.selectedTextStampId.value ?: vm.textStamps.value.lastOrNull()?.id
+                if (activeId != null) {
+                    vm.moveTextStampToHit(activeId, hit)
+                } else {
+                    vm.addTextStampFromHit(hit, defaultText = "TEXT", suggestedSizeMm = suggestedTextSizeMm())
+                }
+            }
+        } else {
+            controller.setOnSurfaceTapListener(null)
+        }
+        onDispose {
+            controller.setOnSurfaceTapListener(null)
         }
     }
 
@@ -2076,6 +2142,10 @@ private fun PrintSetupFullscreen(
                     TextButton(
                         onClick = {
                             error = null
+                            if (activeTool == FullscreenTool.TEXT) {
+                                vm.clearTextStamps()
+                                return@TextButton
+                            }
                             val current = partPose
                             if (current != null) {
                                 // Back to where the file authored this piece, not to the plate centre.
@@ -2278,6 +2348,28 @@ private fun PrintSetupFullscreen(
                             }
                             MoveButton(Icons.Filled.ArrowDownward, "Move down") { move(ScreenDirection.DOWN) }
                         }
+                    }
+
+                    FullscreenTool.TEXT -> {
+                        TextEngraveToolPanel(
+                            stamps = textStamps,
+                            selectedId = selectedTextStampId,
+                            amsColorsHex = amsColorsHex,
+                            onSelectStamp = { vm.selectTextStamp(it) },
+                            onAddStamp = {
+                                val preferredPart = if (partPose != null) selected else -1
+                                val hit = controller.defaultTopSurfaceHit(preferredPart)
+                                if (hit != null) {
+                                    vm.addTextStampFromHit(
+                                        hit = hit,
+                                        defaultText = "TEXT",
+                                        suggestedSizeMm = suggestedTextSizeMm(),
+                                    )
+                                }
+                            },
+                            onDeleteStamp = { vm.removeTextStamp(it) },
+                            onUpdateStamp = { id, fn -> vm.updateTextStamp(id, fn) },
+                        )
                     }
                 }
             }

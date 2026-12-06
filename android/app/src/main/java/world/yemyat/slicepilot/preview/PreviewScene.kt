@@ -53,6 +53,16 @@ class MeshDrawGroup(
     val color: FloatArray,
 )
 
+/** One live 3D overlay mesh (text engraving or embossing stamp) rendered on top of the model. */
+class OverlayMeshDraw(
+    val id: Long,
+    val geometry: MeshGeometry,
+    val matrix: FloatArray,
+    val color: FloatArray,
+    val alpha: Float = 1f,
+    val polygonOffset: Boolean = false,
+)
+
 class PreviewScene {
     @Volatile var model: MeshGeometry? = null
 
@@ -67,6 +77,9 @@ class PreviewScene {
      * is what every single-part file (and every file before pieces) does.
      */
     @Volatile var partDraws: List<ModelPartDraw> = emptyList()
+
+    /** Live 3D text engraving/embossing stamp overlays posed on the active model. */
+    @Volatile var textOverlays: List<OverlayMeshDraw> = emptyList()
 
     @Volatile var plate: PlaneGeometry? = null
 
@@ -107,6 +120,7 @@ class PreviewScene {
         model = null
         modelGroups = null
         partDraws = emptyList()
+        textOverlays = emptyList()
         plate = null
         gcode = null
         gcodeLayerRuns = emptyList()

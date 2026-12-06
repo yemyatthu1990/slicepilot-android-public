@@ -93,6 +93,16 @@ class SliceForegroundService : Service() {
         const val EXTRA_PART_POSE_ROWS = "part_pose_rows"
         const val EXTRA_PART_POSE_COUNT = "part_pose_count"
 
+        // Text engraving/embossing modifiers applied during slicing.
+        const val EXTRA_TEXT_PART_INDICES = "text_part_indices"
+        const val EXTRA_TEXT_STRINGS = "text_strings"
+        const val EXTRA_TEXT_FONT_PATHS = "text_font_paths"
+        const val EXTRA_TEXT_SIZES = "text_sizes"
+        const val EXTRA_TEXT_DEPTHS = "text_depths"
+        const val EXTRA_TEXT_ENGRAVES = "text_engraves"
+        const val EXTRA_TEXT_EXTRUDERS = "text_extruders"
+        const val EXTRA_TEXT_MATRICES = "text_matrices"
+
         private const val CHANNEL_PROGRESS = "slice_progress"
         private const val CHANNEL_RESULT = "slice_result"
         private const val GROUP_SLICE = "world.yemyat.slicepilot.slice"
@@ -118,6 +128,7 @@ class SliceForegroundService : Service() {
             transform: SliceTransform,
             partPoseRows: FloatArray? = null,
             partPoseCount: Int = 0,
+            textModifiers: world.yemyat.slicepilot.model.PackedTextModifiers? = null,
         ) {
             val resolvedFilaments =
                 filaments?.filter { it.isNotBlank() }?.toTypedArray()?.takeIf { it.isNotEmpty() }
@@ -149,6 +160,16 @@ class SliceForegroundService : Service() {
                     putExtra(EXTRA_SCALE_Z, transform.scaleZ)
                     putExtra(EXTRA_PART_POSE_ROWS, partPoseRows)
                     putExtra(EXTRA_PART_POSE_COUNT, partPoseCount)
+                    if (textModifiers != null && textModifiers.count > 0) {
+                        putExtra(EXTRA_TEXT_PART_INDICES, textModifiers.partIndices)
+                        putExtra(EXTRA_TEXT_STRINGS, textModifiers.texts)
+                        putExtra(EXTRA_TEXT_FONT_PATHS, textModifiers.fontPaths)
+                        putExtra(EXTRA_TEXT_SIZES, textModifiers.sizes)
+                        putExtra(EXTRA_TEXT_DEPTHS, textModifiers.depths)
+                        putExtra(EXTRA_TEXT_ENGRAVES, textModifiers.engraves)
+                        putExtra(EXTRA_TEXT_EXTRUDERS, textModifiers.extruders)
+                        putExtra(EXTRA_TEXT_MATRICES, textModifiers.matrices)
+                    }
                 }
             // Mark the job active synchronously before the async startForegroundService dispatch so
             // AppViewModel.observeSliceService never sees a stale jobId=0L emission and bounces
@@ -357,6 +378,14 @@ class SliceForegroundService : Service() {
         // single-transform placement of every file the app has no per-piece data for.
         val partPoseRows = intent.getFloatArrayExtra(EXTRA_PART_POSE_ROWS)
         val partPoseCount = intent.getIntExtra(EXTRA_PART_POSE_COUNT, 0)
+        val textPartIndices = intent.getIntArrayExtra(EXTRA_TEXT_PART_INDICES)
+        val textStrings = intent.getStringArrayExtra(EXTRA_TEXT_STRINGS)
+        val textFontPaths = intent.getStringArrayExtra(EXTRA_TEXT_FONT_PATHS)
+        val textSizes = intent.getFloatArrayExtra(EXTRA_TEXT_SIZES)
+        val textDepths = intent.getFloatArrayExtra(EXTRA_TEXT_DEPTHS)
+        val textEngraves = intent.getBooleanArrayExtra(EXTRA_TEXT_ENGRAVES)
+        val textExtruders = intent.getIntArrayExtra(EXTRA_TEXT_EXTRUDERS)
+        val textMatrices = intent.getFloatArrayExtra(EXTRA_TEXT_MATRICES)
 
         if (NativeLib.nativeIsRunning() || (_state.value.isRunning && _state.value.jobId != jobId)) {
             NativeLib.nativeCancel()
@@ -412,6 +441,16 @@ class SliceForegroundService : Service() {
                     transform.scaleZ,
                 )
                 NativeLib.nativeSetPartPoses(partPoseRows, partPoseCount)
+                NativeLib.nativeSetTextModifiers(
+                    textPartIndices,
+                    textStrings,
+                    textFontPaths,
+                    textSizes,
+                    textDepths,
+                    textEngraves,
+                    textExtruders,
+                    textMatrices,
+                )
 
                 val ok =
                     NativeLib.nativeSliceWithOverrides(

@@ -10,7 +10,10 @@ import world.yemyat.slicepilot.model.GcodePart
 import world.yemyat.slicepilot.model.GcodePreview
 import world.yemyat.slicepilot.model.MeshData
 import world.yemyat.slicepilot.model.PartPlacement
+import world.yemyat.slicepilot.model.TextStamp
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 class ModelPreviewView(
@@ -24,6 +27,13 @@ class ModelPreviewView(
     private var baseVertices: FloatArray? = null
     private var modelFilamentColors: List<FloatArray>? = null
     private var transform = ModelTransform()
+
+    private var onSurfaceTap: ((SurfaceHit) -> Unit)? = null
+    private var textStamps: List<TextStamp> = emptyList()
+    private var textMeshes: Map<Long, MeshData> = emptyMap()
+    private var selectedTextStampId: Long? = null
+    private var textFilamentPalette: List<FloatArray> = emptyList()
+    private val cachedTextGeometry = HashMap<Long, Pair<MeshData, MeshGeometry>>()
 
     // Per-piece poses for baseMesh. Null keeps the old behaviour (the whole mesh drawn with
     // [transform]); setting them makes the renderer draw one piece at a time, each with its
@@ -106,6 +116,14 @@ class ModelPreviewView(
                     publishCamera()
                     return true
                 }
+
+                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                    if (destroyed) return false
+                    val listener = onSurfaceTap ?: return false
+                    val hit = raycastTap(e.x, e.y) ?: return false
+                    listener(hit)
+                    return true
+                }
             },
         )
 
@@ -142,6 +160,10 @@ class ModelPreviewView(
         baseMesh = null
         baseVertices = null
         modelFilamentColors = null
+        onSurfaceTap = null
+        textStamps = emptyList()
+        textMeshes = emptyMap()
+        cachedTextGeometry.clear()
         scene.clearGeometry()
     }
 
@@ -375,6 +397,215 @@ class ModelPreviewView(
         if (enabled) startAutoRotate() else stopAutoRotate()
     }
 
+    fun setOnSurfaceTapListener(listener: ((SurfaceHit) -> Unit)?) {
+        onSurfaceTap = listener
+    }
+
+    fun setTextOverlays(
+        stamps: List<TextStamp>,
+        meshes: Map<Long, MeshData>,
+        selectedId: Long?,
+        filamentPaletteHex: List<String> = emptyList(),
+    ) {
+        if (destroyed) return
+        textStamps = stamps
+        textMeshes = meshes
+        selectedTextStampId = selectedId
+        textFilamentPalette =
+            filamentPaletteHex.mapNotNull { PreviewGeometry.parseColor(it) }
+        rebuildTextOverlays()
+        requestRender()
+    }
+
+    /** Compute a sensible initial top-surface hit on the active part (or whole model). */
+    fun defaultTopSurfaceHit(preferredPartIndex: Int = -1): SurfaceHit? {
+        val mesh = baseMesh ?: return null
+        val targets = currentPickTargets(mesh)
+        if (targets.isEmpty()) return null
+        val target =
+            if (preferredPartIndex >= 0) {
+                targets.firstOrNull { it.partIndex == preferredPartIndex } ?: targets.first()
+            } else {
+                targets.first()
+            }
+        val poses = posesForMesh(mesh)
+        val (hx, hy, hz) =
+            if (poses != null && target.partIndex in mesh.parts.indices) {
+                val p = mesh.parts[target.partIndex]
+                Triple(p.halfX, p.halfY, p.halfZ)
+            } else {
+                Triple(halfX, halfY, halfZ)
+            }
+        return MeshRaycaster.defaultTopPlacement(mesh, target, hx, hy, hz)
+    }
+
+    private fun currentPickTargets(mesh: MeshData): List<MeshRaycaster.PickTarget> {
+        val poses = posesForMesh(mesh)
+        if (poses != null) {
+            return buildList {
+                mesh.parts.forEachIndexed { index, part ->
+                    if (index in partsSkipped || part.indexCount <= 0) return@forEachIndexed
+                    val pose = poses[index]
+                    val partCenterZ = (part.minZ + part.maxZ) / 2f
+                    add(
+                        MeshRaycaster.PickTarget(
+                            partIndex = index,
+                            indexOffset = part.indexOffset,
+                            indexCount = part.indexCount,
+                            pivotX = part.centerX,
+                            pivotY = part.centerY,
+                            pivotZ = partCenterZ,
+                            worldMatrix =
+                                pose.worldMatrix(
+                                    part.centerX,
+                                    part.centerY,
+                                    partCenterZ,
+                                    plateCenterX,
+                                    plateCenterY,
+                                    dropZ,
+                                    part.halfX,
+                                    part.halfY,
+                                    part.halfZ,
+                                ),
+                        ),
+                    )
+                }
+            }
+        }
+        return listOf(
+            MeshRaycaster.PickTarget(
+                partIndex = -1,
+                indexOffset = 0,
+                indexCount = mesh.indices.size,
+                pivotX = pivotX,
+                pivotY = pivotY,
+                pivotZ = pivotZ,
+                worldMatrix = scene.transform,
+            ),
+        )
+    }
+
+    private fun raycastTap(
+        screenX: Float,
+        screenY: Float,
+    ): SurfaceHit? {
+        val mesh = baseMesh ?: return null
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 1f || h <= 1f) return null
+        val targets = currentPickTargets(mesh)
+        if (targets.isEmpty()) return null
+
+        val aspect = w / h
+        val radius = effectiveRadius()
+        val near = max(0.05f, radius * 0.01f)
+        val far = (radius + camera.fitMaxRadius * 2f) * 4f + 1000f
+        val projection = Mat4.perspective(FIELD_OF_VIEW_DEGREES, aspect, near, far)
+        val sp = sin(camera.phi)
+        val cp = cos(camera.phi)
+        val eyeX = camera.targetX + radius * sp * cos(camera.theta)
+        val eyeY = camera.targetY + radius * sp * sin(camera.theta)
+        val eyeZ = camera.targetZ + radius * cp
+        val view =
+            Mat4.lookAt(
+                eyeX,
+                eyeY,
+                eyeZ,
+                camera.targetX,
+                camera.targetY,
+                camera.targetZ,
+                0f,
+                0f,
+                1f,
+            )
+        val viewProj = Mat4.multiply(projection, view)
+        return MeshRaycaster.raycastScreenTap(mesh, targets, screenX, screenY, w, h, viewProj)
+    }
+
+    private fun rebuildTextOverlays() {
+        val mesh = baseMesh
+        if (mesh == null || textStamps.isEmpty()) {
+            scene.textOverlays = emptyList()
+            cachedTextGeometry.clear()
+            return
+        }
+        val poses = posesForMesh(mesh)
+        val activeIds = HashSet<Long>(textStamps.size)
+        val draws = ArrayList<OverlayMeshDraw>(textStamps.size)
+
+        for (stamp in textStamps) {
+            val stampMesh = textMeshes[stamp.id] ?: continue
+            activeIds.add(stamp.id)
+            if (poses != null && stamp.partIndex in partsSkipped) continue
+
+            val cached = cachedTextGeometry[stamp.id]
+            val geom =
+                if (cached != null && cached.first === stampMesh) {
+                    cached.second
+                } else {
+                    val g =
+                        MeshGeometry(
+                            PreviewGeometry.interleave(stampMesh.positions, stampMesh.normals),
+                            stampMesh.indices,
+                        )
+                    cachedTextGeometry[stamp.id] = stampMesh to g
+                    g
+                }
+
+            val objWorldAndPivot: Pair<FloatArray, FloatArray> =
+                if (poses != null && stamp.partIndex in mesh.parts.indices) {
+                    val part = mesh.parts[stamp.partIndex]
+                    val pz = (part.minZ + part.maxZ) / 2f
+                    val pose = poses[stamp.partIndex]
+                    val wm =
+                        pose.worldMatrix(
+                            part.centerX,
+                            part.centerY,
+                            pz,
+                            plateCenterX,
+                            plateCenterY,
+                            dropZ,
+                            part.halfX,
+                            part.halfY,
+                            part.halfZ,
+                        )
+                    wm to floatArrayOf(part.centerX, part.centerY, pz)
+                } else {
+                    scene.transform to floatArrayOf(pivotX, pivotY, pivotZ)
+                }
+
+            val (objWorld, objPivot) = objWorldAndPivot
+            val toRaw = Mat4.multiply(Mat4.translation(objPivot[0], objPivot[1], objPivot[2]), stamp.localCenteredMatrix())
+            val worldMatrix = Mat4.multiply(objWorld, toRaw)
+            val isSelected = stamp.id == selectedTextStampId
+            val mc = scene.modelColor
+            val modelLuma = 0.299f * mc[0] + 0.587f * mc[1] + 0.114f * mc[2]
+            val darkModel = modelLuma < 0.25f
+            val color =
+                when {
+                    stamp.isEngrave && darkModel -> ENGRAVE_ON_DARK_COLOR
+                    stamp.isEngrave && isSelected -> ENGRAVE_SELECTED_COLOR
+                    stamp.isEngrave -> ENGRAVE_COLOR
+                    !stamp.isEngrave && stamp.extruder > 0 && stamp.extruder - 1 in textFilamentPalette.indices ->
+                        textFilamentPalette[stamp.extruder - 1]
+                    isSelected -> EMBOSS_SELECTED_COLOR
+                    else -> EMBOSS_COLOR
+                }
+            draws.add(
+                OverlayMeshDraw(
+                    id = stamp.id,
+                    geometry = geom,
+                    matrix = worldMatrix,
+                    color = color,
+                    alpha = if (stamp.isEngrave) 0.92f else 1f,
+                    polygonOffset = stamp.isEngrave,
+                ),
+            )
+        }
+        cachedTextGeometry.keys.retainAll(activeIds)
+        scene.textOverlays = draws
+    }
+
     fun nudgeModel(
         dx: Float,
         dy: Float,
@@ -519,6 +750,9 @@ class ModelPreviewView(
         baseMesh = null
         baseVertices = null
         modelFilamentColors = null
+        textStamps = emptyList()
+        textMeshes = emptyMap()
+        cachedTextGeometry.clear()
         transform = ModelTransform()
         scene.clearGeometry()
         requestRender()
@@ -566,6 +800,7 @@ class ModelPreviewView(
 
     private fun updateTransformMatrix() {
         scene.transform = transform.worldMatrix(pivotX, pivotY, pivotZ, plateCenterX, plateCenterY, dropZ, halfX, halfY, halfZ)
+        rebuildTextOverlays()
         requestRender()
     }
 
@@ -685,6 +920,7 @@ class ModelPreviewView(
                         }
                     }
             }
+            rebuildTextOverlays()
             requestRender()
             return
         }
@@ -717,6 +953,7 @@ class ModelPreviewView(
             }
             scene.modelGroups = null
         }
+        rebuildTextOverlays()
         requestRender()
     }
 
@@ -759,5 +996,10 @@ class ModelPreviewView(
         const val AUTO_ROTATE_STEP = 0.004f
         const val ROTATE_SENSITIVITY = 0.008f
         const val PLATE_EPSILON = 1e-2f
+        val ENGRAVE_COLOR = floatArrayOf(0.18f, 0.20f, 0.24f)
+        val ENGRAVE_SELECTED_COLOR = floatArrayOf(0.10f, 0.11f, 0.14f)
+        val ENGRAVE_ON_DARK_COLOR = floatArrayOf(0.74f, 0.79f, 0.86f)
+        val EMBOSS_COLOR = floatArrayOf(0.95f, 0.96f, 0.98f)
+        val EMBOSS_SELECTED_COLOR = floatArrayOf(0.98f, 0.78f, 0.25f)
     }
 }

@@ -28,6 +28,7 @@
 #include "libslic3r/Format/bbs_3mf.hpp"
 
 #include "preview_parse.h"
+#include "text_emboss.h"
 
 #include <chrono>
 #include <cfloat>
@@ -141,6 +142,9 @@ constexpr int kPartPoseRowSize = 12;
 constexpr size_t kMaxPartPoses = 512;
 std::vector<PartPose> g_part_poses;
 
+constexpr size_t kMaxTextModifiers = 64;
+std::vector<slicepilot::TextModifierSpec> g_text_modifiers;
+
 std::unique_ptr<AppConfig>     g_app_config;
 std::unique_ptr<PresetBundle> g_preset_bundle;
 // Serialise access to g_preset_bundle across UI threads (printer/process listing &
@@ -240,11 +244,70 @@ Eigen::Matrix3d build_pose_linear(float rotX, float rotY, float rotZ,
     return mirror * rot * scale;
 }
 
+Transform3d matrix_from_column_major(const float m[16]) {
+    Transform3d out = Transform3d::Identity();
+    for (int c = 0; c < 4; ++c) {
+        for (int r = 0; r < 4; ++r) {
+            const float v = m[c * 4 + r];
+            out.matrix()(r, c) = std::isfinite(v) ? static_cast<double>(v) : (r == c ? 1.0 : 0.0);
+        }
+    }
+    return out;
+}
+
+void attach_text_volumes_for_object(ModelObject *obj,
+                                    int object_index,
+                                    bool single_object_fallback,
+                                    const Eigen::Matrix3d &lin,
+                                    const Vec3d &centered_offset,
+                                    const std::vector<slicepilot::TextModifierSpec> &modifiers) {
+    if (!obj || modifiers.empty()) return;
+    int attached = 0;
+    for (const slicepilot::TextModifierSpec &spec : modifiers) {
+        const bool match =
+            (spec.part_index >= 0 && spec.part_index == object_index) ||
+            (spec.part_index < 0 && (object_index == 0 || (single_object_fallback && spec.engrave)));
+        if (!match) continue;
+
+        const float d = std::clamp(std::isfinite(spec.depth_mm) ? spec.depth_mm : 1.0f, 0.2f, 20.0f);
+        const float z_min = spec.engrave ? -d : -slicepilot::kTextSurfaceOverlapMm;
+        const float z_max = spec.engrave ? slicepilot::kTextSurfaceOverlapMm : d;
+
+        indexed_triangle_set its;
+        std::string err;
+        if (!slicepilot::build_text_mesh(spec.text, spec.font_path, spec.size_mm, z_min, z_max, its, err)) {
+            LOGE("Skipping text modifier \"%s\": %s", spec.text.c_str(), err.c_str());
+            continue;
+        }
+        const ModelVolumeType vol_type =
+            spec.engrave ? ModelVolumeType::NEGATIVE_VOLUME : ModelVolumeType::MODEL_PART;
+        ModelVolume *vol = obj->add_volume(TriangleMesh(std::move(its)), vol_type, /*modify_to_center_geometry=*/false);
+        if (!vol) continue;
+
+        Transform3d pose_lin = Transform3d::Identity();
+        pose_lin.linear() = lin;
+        pose_lin.translation() = centered_offset;
+        const Transform3d local_mat = matrix_from_column_major(spec.matrix);
+        vol->set_transformation(pose_lin * local_mat);
+        vol->name = spec.engrave ? ("engrave_" + std::to_string(attached + 1))
+                                 : ("emboss_" + std::to_string(attached + 1));
+        if (!spec.engrave && spec.extruder > 0) {
+            vol->config.set_key_value("extruder", new ConfigOptionInt(spec.extruder));
+        }
+        ++attached;
+    }
+    if (attached > 0) {
+        obj->invalidate_bounding_box();
+        LOGI("Attached %d text volume(s) to object #%d (%s)", attached, object_index, obj->name.c_str());
+    }
+}
+
 // Place every object with the pose the app gave that piece: scale, turn and mirror its own
 // mesh around its own centre, then park its instances where the pose says. It is what
 // apply_model_transform does to the whole model, done one object at a time - which is what
 // lets a 3MF holding two models print only one of them, or resize/slide them to fit the plate.
-void apply_part_poses(Model &model, const Vec3d &bedCenter) {
+void apply_part_poses(Model &model, const Vec3d &bedCenter,
+                      const std::vector<slicepilot::TextModifierSpec> &text_modifiers) {
     std::vector<size_t> dropped;
     for (size_t i = 0; i < model.objects.size(); ++i) {
         ModelObject *obj = model.objects[i];
@@ -266,6 +329,7 @@ void apply_part_poses(Model &model, const Vec3d &bedCenter) {
         for (ModelVolume *vol : obj->volumes) {
             vol->set_transformation(pose_mat * vol->get_matrix());
         }
+        attach_text_volumes_for_object(obj, static_cast<int>(i), false, lin, Vec3d::Zero(), text_modifiers);
         obj->invalidate_bounding_box();
         // Shift each instance from its actual world-space box so the piece's centre
         // lands at (bed centre + offset) and its lowest point sits on Z = 0, whether
@@ -289,9 +353,10 @@ void apply_part_poses(Model &model, const Vec3d &bedCenter) {
          dropped.size());
 }
 
-void apply_model_transform(Model &model, const Vec3d &bedCenter) {
+void apply_model_transform(Model &model, const Vec3d &bedCenter,
+                           const std::vector<slicepilot::TextModifierSpec> &text_modifiers) {
     if (!g_part_poses.empty() && g_part_poses.size() == model.objects.size()) {
-        apply_part_poses(model, bedCenter);
+        apply_part_poses(model, bedCenter, text_modifiers);
         return;
     }
     const ModelTransform t = g_model_transform;
@@ -312,7 +377,8 @@ void apply_model_transform(Model &model, const Vec3d &bedCenter) {
 
     // Center each object's mesh on its local origin, then apply scale/rotation/mirror.
     // (Meshes are frequently authored away from the origin.)
-    for (ModelObject *obj : model.objects) {
+    for (size_t obj_idx = 0; obj_idx < model.objects.size(); ++obj_idx) {
+        ModelObject *obj = model.objects[obj_idx];
         BoundingBoxf3 bb = obj->raw_mesh_bounding_box();
         if (!bb.defined) continue;
         const Vec3d pivot = bb.center();
@@ -330,6 +396,17 @@ void apply_model_transform(Model &model, const Vec3d &bedCenter) {
         for (ModelVolume *vol : obj->volumes) {
             vol->set_transformation(pose_mat * vol->get_matrix());
         }
+        Vec3d centered_offset = Vec3d::Zero();
+        if (model.objects.size() > 1 && orig_global_bb.defined && !orig_inst_centers.empty()) {
+            centered_offset = lin * (orig_global_bb.center() - orig_inst_centers[0]);
+        }
+        attach_text_volumes_for_object(
+            obj,
+            static_cast<int>(obj_idx),
+            model.objects.size() > 1,
+            lin,
+            centered_offset,
+            text_modifiers);
         obj->invalidate_bounding_box();
         if (model.objects.size() > 1 && orig_global_bb.defined) {
             const Vec3d global_center = orig_global_bb.center();
@@ -1294,7 +1371,12 @@ void run_slice(std::string model_path, DynamicPrintConfig config, std::string ov
         clamp_filament_selection(config, static_cast<int>(n_active), multi_colour);
         Vec3d bedCenter = bed_center_from_config(config);
         LOGI("Bed center: x=%.3f y=%.3f", bedCenter.x(), bedCenter.y());
-        apply_model_transform(model, bedCenter);
+        std::vector<slicepilot::TextModifierSpec> text_modifiers;
+        {
+            std::lock_guard<std::mutex> lock(g_state.mutex);
+            text_modifiers = g_text_modifiers;
+        }
+        apply_model_transform(model, bedCenter, text_modifiers);
         place_wipe_tower_on_bed(config, model);
 
         {
@@ -1819,6 +1901,133 @@ Java_world_yemyat_slicepilot_NativeLib_nativeSetPartPoses(JNIEnv *env, jclass, j
         g_part_poses.swap(parsed);
     }
     LOGI("Part poses set: %zu pieces", g_part_poses.size());
+}
+
+// Configure text engraving/embossing modifiers applied during the next slice.
+// Null or empty arrays clear all active text modifiers.
+JNIEXPORT void JNICALL
+Java_world_yemyat_slicepilot_NativeLib_nativeSetTextModifiers(
+    JNIEnv *env,
+    jclass,
+    jintArray partIndices,
+    jobjectArray texts,
+    jobjectArray fontPaths,
+    jfloatArray sizes,
+    jfloatArray depths,
+    jbooleanArray engraves,
+    jintArray extruders,
+    jfloatArray matrices)
+{
+    std::vector<slicepilot::TextModifierSpec> parsed;
+    const jsize count = partIndices ? env->GetArrayLength(partIndices) : 0;
+    if (count > 0 && static_cast<size_t>(count) <= kMaxTextModifiers &&
+        texts && fontPaths && sizes && depths && engraves && extruders && matrices &&
+        env->GetArrayLength(texts) == count &&
+        env->GetArrayLength(fontPaths) == count &&
+        env->GetArrayLength(sizes) == count &&
+        env->GetArrayLength(depths) == count &&
+        env->GetArrayLength(engraves) == count &&
+        env->GetArrayLength(extruders) == count &&
+        env->GetArrayLength(matrices) == count * 16)
+    {
+        jint *parts_ptr = env->GetIntArrayElements(partIndices, nullptr);
+        jfloat *sizes_ptr = env->GetFloatArrayElements(sizes, nullptr);
+        jfloat *depths_ptr = env->GetFloatArrayElements(depths, nullptr);
+        jboolean *engraves_ptr = env->GetBooleanArrayElements(engraves, nullptr);
+        jint *extruders_ptr = env->GetIntArrayElements(extruders, nullptr);
+        jfloat *matrices_ptr = env->GetFloatArrayElements(matrices, nullptr);
+
+        if (parts_ptr && sizes_ptr && depths_ptr && engraves_ptr && extruders_ptr && matrices_ptr) {
+            parsed.reserve(static_cast<size_t>(count));
+            for (jsize i = 0; i < count; ++i) {
+                jstring jtext = static_cast<jstring>(env->GetObjectArrayElement(texts, i));
+                jstring jfont = static_cast<jstring>(env->GetObjectArrayElement(fontPaths, i));
+                slicepilot::TextModifierSpec spec;
+                spec.part_index = parts_ptr[i];
+                spec.text = jstring_to_string(env, jtext);
+                spec.font_path = jstring_to_string(env, jfont);
+                spec.size_mm = sizes_ptr[i];
+                spec.depth_mm = depths_ptr[i];
+                spec.engrave = engraves_ptr[i] == JNI_TRUE;
+                spec.extruder = extruders_ptr[i];
+                for (int k = 0; k < 16; ++k) spec.matrix[k] = matrices_ptr[i * 16 + k];
+                if (jtext) env->DeleteLocalRef(jtext);
+                if (jfont) env->DeleteLocalRef(jfont);
+                if (!spec.text.empty() && !spec.font_path.empty()) {
+                    parsed.push_back(std::move(spec));
+                }
+            }
+        }
+
+        if (parts_ptr) env->ReleaseIntArrayElements(partIndices, parts_ptr, JNI_ABORT);
+        if (sizes_ptr) env->ReleaseFloatArrayElements(sizes, sizes_ptr, JNI_ABORT);
+        if (depths_ptr) env->ReleaseFloatArrayElements(depths, depths_ptr, JNI_ABORT);
+        if (engraves_ptr) env->ReleaseBooleanArrayElements(engraves, engraves_ptr, JNI_ABORT);
+        if (extruders_ptr) env->ReleaseIntArrayElements(extruders, extruders_ptr, JNI_ABORT);
+        if (matrices_ptr) env->ReleaseFloatArrayElements(matrices, matrices_ptr, JNI_ABORT);
+    }
+
+    size_t final_count = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_state.mutex);
+        g_text_modifiers.swap(parsed);
+        final_count = g_text_modifiers.size();
+    }
+    LOGI("Text modifiers set: %zu stamp(s)", final_count);
+}
+
+// Build flat-shaded 3D preview mesh for a text stamp: returns {positions, normals, indices, bbox[6]} or null.
+JNIEXPORT jobjectArray JNICALL
+Java_world_yemyat_slicepilot_NativeLib_nativeBuildTextMesh(
+    JNIEnv *env,
+    jclass,
+    jstring jtext,
+    jstring jfontPath,
+    jfloat sizeMm,
+    jfloat depthMm,
+    jboolean engrave)
+{
+    const std::string text = jstring_to_string(env, jtext);
+    const std::string font_path = jstring_to_string(env, jfontPath);
+    try {
+        std::vector<float> positions;
+        std::vector<float> normals;
+        std::vector<int> indices;
+        float bbox[6] = {0};
+        std::string err;
+        if (!slicepilot::build_text_preview_arrays(
+                text, font_path, sizeMm, depthMm, engrave == JNI_TRUE,
+                positions, normals, indices, bbox, err))
+        {
+            LOGE("nativeBuildTextMesh failed: %s", err.c_str());
+            return nullptr;
+        }
+
+        jfloatArray jpos = env->NewFloatArray(static_cast<jsize>(positions.size()));
+        env->SetFloatArrayRegion(jpos, 0, static_cast<jsize>(positions.size()), positions.data());
+        jfloatArray jnrm = env->NewFloatArray(static_cast<jsize>(normals.size()));
+        env->SetFloatArrayRegion(jnrm, 0, static_cast<jsize>(normals.size()), normals.data());
+        jintArray jidx = env->NewIntArray(static_cast<jsize>(indices.size()));
+        env->SetIntArrayRegion(jidx, 0, static_cast<jsize>(indices.size()), indices.data());
+        jfloatArray jbb = env->NewFloatArray(6);
+        env->SetFloatArrayRegion(jbb, 0, 6, bbox);
+
+        jclass obj_cls = env->FindClass("java/lang/Object");
+        jobjectArray out = env->NewObjectArray(4, obj_cls, nullptr);
+        env->SetObjectArrayElement(out, 0, jpos);
+        env->SetObjectArrayElement(out, 1, jnrm);
+        env->SetObjectArrayElement(out, 2, jidx);
+        env->SetObjectArrayElement(out, 3, jbb);
+        env->DeleteLocalRef(obj_cls);
+        env->DeleteLocalRef(jpos);
+        env->DeleteLocalRef(jnrm);
+        env->DeleteLocalRef(jidx);
+        env->DeleteLocalRef(jbb);
+        return out;
+    } catch (const std::exception &e) {
+        LOGE("nativeBuildTextMesh crashed: %s", e.what());
+        return nullptr;
+    }
 }
 
 JNIEXPORT void JNICALL

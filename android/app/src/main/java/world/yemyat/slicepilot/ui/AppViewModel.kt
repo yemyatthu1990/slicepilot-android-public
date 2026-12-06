@@ -39,11 +39,16 @@ import world.yemyat.slicepilot.model.MeshDecimator
 import world.yemyat.slicepilot.model.ModelParser
 import world.yemyat.slicepilot.model.NextPlateAction
 import world.yemyat.slicepilot.model.NextPlateStore
+import world.yemyat.slicepilot.model.PackedTextModifiers
 import world.yemyat.slicepilot.model.ProjectPrintSettings
 import world.yemyat.slicepilot.model.ProjectSettingsReader
 import world.yemyat.slicepilot.model.StlParser
+import world.yemyat.slicepilot.model.TextFont
+import world.yemyat.slicepilot.model.TextStamp
+import world.yemyat.slicepilot.model.TextStampMode
 import world.yemyat.slicepilot.model.ThreeMFPlate
 import world.yemyat.slicepilot.model.ThreeMFPlateReader
+import world.yemyat.slicepilot.preview.SurfaceHit
 import world.yemyat.slicepilot.repo.CustomSlicePreset
 import world.yemyat.slicepilot.repo.CustomSlicePresetStore
 import world.yemyat.slicepilot.repo.GcodeHistoryEntry
@@ -336,6 +341,152 @@ class AppViewModel(
 
     private val _selectedPart = MutableStateFlow(0)
     val selectedPart: StateFlow<Int> = _selectedPart.asStateFlow()
+
+    // Active 3D text engraving/embossing stamps anchored to the loaded model.
+    private val _textStamps = MutableStateFlow<List<TextStamp>>(emptyList())
+    val textStamps: StateFlow<List<TextStamp>> = _textStamps.asStateFlow()
+
+    private val _textMeshes = MutableStateFlow<Map<Long, MeshData>>(emptyMap())
+    val textMeshes: StateFlow<Map<Long, MeshData>> = _textMeshes.asStateFlow()
+
+    private val _selectedTextStampId = MutableStateFlow<Long?>(null)
+    val selectedTextStampId: StateFlow<Long?> = _selectedTextStampId.asStateFlow()
+
+    private var nextTextStampId = 1L
+    private val textMeshJobs = mutableMapOf<Long, Job>()
+
+    fun addTextStampFromHit(
+        hit: SurfaceHit,
+        defaultText: String = "TEXT",
+        suggestedSizeMm: Float = 10f,
+    ): TextStamp {
+        val clampedSize = suggestedSizeMm.coerceIn(TextStamp.MIN_SIZE_MM, 28f)
+        val stamp =
+            TextStamp(
+                id = nextTextStampId++,
+                partIndex = hit.partIndex,
+                text = defaultText,
+                fontId = TextFont.DEFAULT_ID,
+                sizeMm = clampedSize,
+                depthMm = 1.0f,
+                mode = TextStampMode.ENGRAVE,
+                originX = hit.originX,
+                originY = hit.originY,
+                originZ = hit.originZ,
+                rightX = hit.rightX,
+                rightY = hit.rightY,
+                rightZ = hit.rightZ,
+                upX = hit.upX,
+                upY = hit.upY,
+                upZ = hit.upZ,
+                normalX = hit.normalX,
+                normalY = hit.normalY,
+                normalZ = hit.normalZ,
+            )
+        _textStamps.value = _textStamps.value + stamp
+        _selectedTextStampId.value = stamp.id
+        rebuildTextStampMesh(stamp, debounceMs = 0L)
+        return stamp
+    }
+
+    fun moveTextStampToHit(
+        id: Long,
+        hit: SurfaceHit,
+    ) {
+        updateTextStamp(id) {
+            it.copy(
+                partIndex = hit.partIndex,
+                originX = hit.originX,
+                originY = hit.originY,
+                originZ = hit.originZ,
+                rightX = hit.rightX,
+                rightY = hit.rightY,
+                rightZ = hit.rightZ,
+                upX = hit.upX,
+                upY = hit.upY,
+                upZ = hit.upZ,
+                normalX = hit.normalX,
+                normalY = hit.normalY,
+                normalZ = hit.normalZ,
+                shiftU = 0f,
+                shiftV = 0f,
+            )
+        }
+    }
+
+    fun updateTextStamp(
+        id: Long,
+        transform: (TextStamp) -> TextStamp,
+    ) {
+        val prev = _textStamps.value.firstOrNull { it.id == id } ?: return
+        val next = transform(prev)
+        if (next == prev) return
+        _textStamps.value = _textStamps.value.map { if (it.id == id) next else it }
+        val geometryChanged =
+            prev.text != next.text ||
+                prev.fontId != next.fontId ||
+                prev.sizeMm != next.sizeMm ||
+                prev.depthMm != next.depthMm ||
+                prev.mode != next.mode
+        if (geometryChanged) {
+            rebuildTextStampMesh(next, debounceMs = 45L)
+        }
+    }
+
+    fun selectTextStamp(id: Long?) {
+        _selectedTextStampId.value = id
+    }
+
+    fun removeTextStamp(id: Long) {
+        textMeshJobs.remove(id)?.cancel()
+        val remaining = _textStamps.value.filterNot { it.id == id }
+        _textStamps.value = remaining
+        _textMeshes.value = _textMeshes.value - id
+        if (_selectedTextStampId.value == id) {
+            _selectedTextStampId.value = remaining.lastOrNull()?.id
+        }
+    }
+
+    fun clearTextStamps() {
+        textMeshJobs.values.forEach { it.cancel() }
+        textMeshJobs.clear()
+        _textStamps.value = emptyList()
+        _textMeshes.value = emptyMap()
+        _selectedTextStampId.value = null
+    }
+
+    private fun rebuildTextStampMesh(
+        stamp: TextStamp,
+        debounceMs: Long,
+    ) {
+        textMeshJobs.remove(stamp.id)?.cancel()
+        if (stamp.text.isBlank()) {
+            _textMeshes.value = _textMeshes.value - stamp.id
+            return
+        }
+        val job =
+            viewModelScope.launch(Dispatchers.Default) {
+                if (debounceMs > 0L) delay(debounceMs)
+                NativeLib.init(context)
+                val built =
+                    NativeLib.buildTextPreviewMesh(
+                        text = stamp.text,
+                        fontId = stamp.fontId,
+                        sizeMm = stamp.sizeMm,
+                        depthMm = stamp.depthMm,
+                        engrave = stamp.isEngrave,
+                    )
+                if (_textStamps.value.any { it.id == stamp.id }) {
+                    _textMeshes.value =
+                        if (built != null) {
+                            _textMeshes.value + (stamp.id to built)
+                        } else {
+                            _textMeshes.value - stamp.id
+                        }
+                }
+            }
+        textMeshJobs[stamp.id] = job
+    }
 
     /** Plates defined in a multi-plate `.3mf` (empty for STL or single-plate 3MF). */
     private val _modelPlates = MutableStateFlow<List<ThreeMFPlate>>(emptyList())
@@ -3896,6 +4047,7 @@ class AppViewModel(
     private fun selectModel(file: File) {
         abandonSlice()
         resetModelTransform()
+        clearTextStamps()
         _modelError.value = null
         _modelFilamentInfo.value = null
         clearModelPlates()
@@ -4053,6 +4205,7 @@ class AppViewModel(
         _gcodeStats.value = null
         gcodePath = null
         resetModelTransform()
+        clearTextStamps()
         if (discardFiles) {
             prefs
                 .edit()
@@ -4338,6 +4491,10 @@ class AppViewModel(
                     ),
                 partPoseRows = partPoseRows(),
                 partPoseCount = _partPoses.value?.size ?: 0,
+                textModifiers =
+                    PackedTextModifiers.from(_textStamps.value) { fontId ->
+                        NativeLib.fontPathFor(fontId)
+                    },
             )
         } catch (e: Exception) {
             if (activeSliceJobId == jobId) activeSliceJobId = 0L
