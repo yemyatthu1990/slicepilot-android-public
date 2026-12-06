@@ -145,6 +145,8 @@ fun PrintSetupScreen(vm: AppViewModel) {
     val textStamps by vm.textStamps.collectAsStateWithLifecycle()
     val textMeshes by vm.textMeshes.collectAsStateWithLifecycle()
     val selectedTextStampId by vm.selectedTextStampId.collectAsStateWithLifecycle()
+    val proState by vm.proState.collectAsStateWithLifecycle()
+    var paywallTrigger by remember { mutableStateOf<String?>(null) }
     // What the plate has to hold, in mm. A laid-out multi-part file is measured as the pieces
     // it actually puts down: the file's own box is usually far wider than the packed layout
     // (re-arranging exists precisely because of that), and pieces left off the plate must not
@@ -425,6 +427,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
                         pose = activePose,
                         isMultiPart = activePartPose != null,
                         textStampCount = textStamps.size,
+                        showTextProBadge = !proState.isPro,
                         onSelectTool = { fullscreenTool = it },
                     )
                 }
@@ -641,7 +644,13 @@ fun PrintSetupScreen(vm: AppViewModel) {
             }
             BrandButton(
                 text = "Slice",
-                onClick = { vm.sliceFromSetup() },
+                onClick = {
+                    if (vm.requiresProToSlice()) {
+                        paywallTrigger = "slice_text"
+                    } else {
+                        vm.sliceFromSetup()
+                    }
+                },
                 enabled = reason == null,
                 icon = { Icon(Icons.Filled.ContentCut, null, tint = Color.White) },
                 modifier = Modifier.fillMaxWidth(),
@@ -790,6 +799,34 @@ fun PrintSetupScreen(vm: AppViewModel) {
                 onClose = { fullscreenTool = null },
             )
         }
+
+        val activePaywallTrigger = paywallTrigger
+        if (activePaywallTrigger != null) {
+            val fromSliceGate = activePaywallTrigger == "slice_text"
+            ProPaywallSheet(
+                trigger = activePaywallTrigger,
+                fromSliceGate = fromSliceGate,
+                stampCount = textStamps.count { it.text.isNotBlank() },
+                onUnlockFreeEarlyAccess = {
+                    vm.claimProEarlyAccess(activePaywallTrigger)
+                    paywallTrigger = null
+                    if (fromSliceGate) {
+                        vm.sliceFromSetup()
+                    }
+                },
+                onSliceWithoutText =
+                    if (fromSliceGate) {
+                        {
+                            vm.clearTextStamps()
+                            paywallTrigger = null
+                            vm.sliceFromSetup()
+                        }
+                    } else {
+                        null
+                    },
+                onDismiss = { paywallTrigger = null },
+            )
+        }
     }
 }
 
@@ -802,6 +839,7 @@ private fun QuickTransformStrip(
     pose: Pose,
     isMultiPart: Boolean,
     textStampCount: Int = 0,
+    showTextProBadge: Boolean = false,
     onSelectTool: (FullscreenTool) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -821,6 +859,7 @@ private fun QuickTransformStrip(
         val icon: ImageVector,
         val label: String,
         val active: Boolean,
+        val badge: String? = null,
     )
 
     val items =
@@ -860,6 +899,7 @@ private fun QuickTransformStrip(
                 icon = Icons.Filled.TextFields,
                 label = if (textStampCount > 0) "Text \u00b7 $textStampCount" else "Text",
                 active = textStampCount > 0,
+                badge = if (showTextProBadge) "PRO" else null,
             ),
         )
 
@@ -909,6 +949,25 @@ private fun QuickTransformStrip(
                         fontWeight = if (item.active) FontWeight.Bold else FontWeight.SemiBold,
                         maxLines = 1,
                     )
+                    if (item.badge != null) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(LanternGold.copy(alpha = 0.24f))
+                                    .border(0.75.dp, LanternGold.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                        ) {
+                            Text(
+                                text = item.badge,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = scheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
                 }
             }
         }

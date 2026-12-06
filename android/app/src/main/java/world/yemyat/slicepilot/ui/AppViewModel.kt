@@ -25,6 +25,9 @@ import world.yemyat.slicepilot.NativeLib
 import world.yemyat.slicepilot.PrintForegroundService
 import world.yemyat.slicepilot.SliceForegroundService
 import world.yemyat.slicepilot.SliceTransform
+import world.yemyat.slicepilot.billing.EarlyAccessProEntitlementManager
+import world.yemyat.slicepilot.billing.ProEntitlementManager
+import world.yemyat.slicepilot.billing.ProState
 import world.yemyat.slicepilot.cloud.CloudPrinter
 import world.yemyat.slicepilot.cloud.CloudResult
 import world.yemyat.slicepilot.cloud.ElegooCloudClient
@@ -341,6 +344,20 @@ class AppViewModel(
 
     private val _selectedPart = MutableStateFlow(0)
     val selectedPart: StateFlow<Int> = _selectedPart.asStateFlow()
+
+    private val proEntitlementManager: ProEntitlementManager = EarlyAccessProEntitlementManager(prefs)
+    val proState: StateFlow<ProState> = proEntitlementManager.state
+
+    fun claimProEarlyAccess(trigger: String) {
+        val activeStamps = _textStamps.value.count { it.text.isNotBlank() }
+        proEntitlementManager.claimEarlyAccess(trigger, activeStamps)
+    }
+
+    fun resetProEarlyAccess() {
+        proEntitlementManager.resetEarlyAccess()
+    }
+
+    fun requiresProToSlice(): Boolean = _textStamps.value.any { it.text.isNotBlank() } && !proState.value.isPro
 
     // Active 3D text engraving/embossing stamps anchored to the loaded model.
     private val _textStamps = MutableStateFlow<List<TextStamp>>(emptyList())
@@ -4494,6 +4511,16 @@ class AppViewModel(
                 textModifiers =
                     PackedTextModifiers.from(_textStamps.value) { fontId ->
                         NativeLib.fontPathFor(fontId)
+                    }?.also { packed ->
+                        EventNotifier.trackEvent(
+                            "slice_with_text",
+                            mapOf(
+                                "stamp_count" to packed.count.toString(),
+                                "has_engrave" to packed.engraves.any { it }.toString(),
+                                "has_emboss" to packed.engraves.any { !it }.toString(),
+                                "pro_mode" to proState.value.mode.name,
+                            ),
+                        )
                     },
             )
         } catch (e: Exception) {
