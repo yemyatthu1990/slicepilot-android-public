@@ -60,6 +60,37 @@ struct SliceState {
 
 SliceState g_state;
 
+// Safely destroy a Print without letting Print::~Print() -> Print::clear() ->
+// invalidate_all_steps() invoke a throwing cancel callback out of the noexcept
+// destructor (which calls std::terminate() / SIGABRT).
+void destroy_print(std::unique_ptr<Print> p) noexcept {
+    if (!p) return;
+    p->set_cancel_callback([] {});
+    p->set_status_callback([](const PrintBase::SlicingStatus &) {});
+    p.reset();
+}
+
+// Arm a throwing cancel callback only while Print::apply() is executing (apply()
+// checks call_cancel_callback() rather than throw_if_canceled()), and always
+// disarm it on scope exit so process(), export_gcode(), and ~Print() can never
+// throw through m_cancel_callback.
+struct ScopedApplyCancelCallback {
+    Print *print;
+    explicit ScopedApplyCancelCallback(Print *p) : print(p) {
+        if (print) {
+            print->set_cancel_callback([] {
+                if (g_state.cancel_requested.load(std::memory_order_acquire))
+                    throw CanceledException();
+            });
+        }
+    }
+    ~ScopedApplyCancelCallback() {
+        if (print) print->set_cancel_callback([] {});
+    }
+    ScopedApplyCancelCallback(const ScopedApplyCancelCallback &) = delete;
+    ScopedApplyCancelCallback &operator=(const ScopedApplyCancelCallback &) = delete;
+};
+
 // Automatically detaches any native worker thread (such as a TBB worker calling
 // PrintBase::set_status) from the JVM before the thread exits.
 struct ThreadJvmDetacher {
@@ -757,7 +788,10 @@ void ensure_generated_wipe_tower_on_bed(Print *print, DynamicPrintConfig &config
     config.set_key_value("wipe_tower_x", new ConfigOptionFloats{best_x});
     config.set_key_value("wipe_tower_y", new ConfigOptionFloats{best_y});
     config.set_key_value("wipe_tower_rotation_angle", new ConfigOptionFloat(0.0));
-    print->apply(model, config);
+    {
+        ScopedApplyCancelCallback apply_cancel_guard(print);
+        print->apply(model, config);
+    }
     print->process();
 }
 
@@ -975,6 +1009,8 @@ void run_slice(std::string model_path, DynamicPrintConfig config, std::string ov
                     nullptr, nullptr, nullptr, nullptr, on_import);
             }
         }
+        if (g_state.cancel_requested.load(std::memory_order_acquire))
+            throw CanceledException();
         LOGI("Model loaded: %zu objects, embedded config keys=%zu in %lld ms",
             model.objects.size(), embedded.keys().size(),
             (long long) std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1115,6 +1151,8 @@ void run_slice(std::string model_path, DynamicPrintConfig config, std::string ov
             std::lock_guard<std::mutex> status_lock(g_state.status_mutex);
             g_state.last_status_text.clear();
         }
+        if (g_state.cancel_requested.load(std::memory_order_acquire))
+            throw CanceledException();
         auto print = std::make_unique<Print>();
         print->set_status_callback([](const PrintBase::SlicingStatus &status) {
             bool changed = false;
@@ -1130,21 +1168,28 @@ void run_slice(std::string model_path, DynamicPrintConfig config, std::string ov
             }
             report_progress(0, status.text, status.percent);
         });
-        // Abort promptly on cancel: libslic3r calls this callback at its internal
-        // checkpoints (every slicing step, support layer, seam pass, model prep
-        // section), so a cancel lands within seconds even during "apply".
-        print->set_cancel_callback([] {
-            if (g_state.cancel_requested.load(std::memory_order_relaxed))
-                throw CanceledException();
-        });
+        std::unique_ptr<Print> prev_print;
+        bool already_cancelled = false;
         {
             std::lock_guard<std::mutex> lock(g_state.mutex);
+            prev_print = std::move(g_state.print);
             g_state.print = std::move(print);
             g_state.print_raw = g_state.print.get();
+            already_cancelled = g_state.cancel_requested.load(std::memory_order_acquire);
+            if (already_cancelled) {
+                g_state.print_raw->cancel();
+            }
+        }
+        destroy_print(std::move(prev_print));
+        if (already_cancelled) {
+            throw CanceledException();
         }
 
         const auto t_apply0 = std::chrono::steady_clock::now();
-        g_state.print_raw->apply(model, config);
+        {
+            ScopedApplyCancelCallback apply_cancel_guard(g_state.print_raw);
+            g_state.print_raw->apply(model, config);
+        }
         g_state.print_raw->process();
         ensure_generated_wipe_tower_on_bed(g_state.print_raw, config, model);
         const auto t_process0 = std::chrono::steady_clock::now();
@@ -1187,6 +1232,13 @@ void run_slice(std::string model_path, DynamicPrintConfig config, std::string ov
         std::lock_guard<std::mutex> lock(g_state.mutex);
         g_state.error = e.what();
     }
+    std::unique_ptr<Print> done_print;
+    {
+        std::lock_guard<std::mutex> lock(g_state.mutex);
+        g_state.print_raw = nullptr;
+        done_print = std::move(g_state.print);
+    }
+    destroy_print(std::move(done_print));
     g_state.running = false;
 }
 
@@ -1621,7 +1673,7 @@ Java_world_yemyat_slicepilot_NativeLib_nativeSetPartPoses(JNIEnv *env, jclass, j
 
 JNIEXPORT void JNICALL
 Java_world_yemyat_slicepilot_NativeLib_nativeCancel(JNIEnv *, jclass) {
-    g_state.cancel_requested.store(true, std::memory_order_relaxed);
+    g_state.cancel_requested.store(true, std::memory_order_release);
     std::lock_guard<std::mutex> lock(g_state.mutex);
     if (g_state.print_raw) g_state.print_raw->cancel();
 }
