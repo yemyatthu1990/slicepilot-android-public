@@ -271,12 +271,12 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                     val result =
                         when {
                             !done.await(10, TimeUnit.SECONDS) -> CloudResult.Err("publish timed out")
-                            err != null -> CloudResult.Err(err!!)
+                            err != null -> CloudResult.Err(friendlyRtmError(err!!))
                             else -> CloudResult.Ok(Unit)
                         }
                     if (result is CloudResult.Ok) return@withContext result
-                    if (attempt == 0) {
-                        Log.w(TAG, "publishRaw failed (${(result as CloudResult.Err).message}), reconnecting RTM")
+                    if (attempt == 0 && !isPrinterOfflineError((result as CloudResult.Err).message)) {
+                        Log.w(TAG, "publishRaw failed (${result.message}), reconnecting RTM")
                         cachedCred = null
                         continue
                     }
@@ -307,7 +307,8 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
         }
     }
 
-    private fun isRtmTransportError(msg: String): Boolean {
+    internal fun isRtmTransportError(msg: String): Boolean {
+        if (isPrinterOfflineError(msg)) return false
         val m = msg.lowercase()
         return m.contains("timed out") ||
             m.contains("not connected") ||
@@ -357,7 +358,7 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
         }
         publishError?.let {
             pending.remove(id)
-            return Res(false, it)
+            return Res(false, friendlyRtmError(it))
         }
         val got = try {
             pendingRequest.latch.await(timeoutMs, TimeUnit.MILLISECONDS)
@@ -537,14 +538,28 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                 else -> "printer error code $code"
             }
 
+        internal fun friendlyRtmError(raw: String): String =
+            if (isPrinterOfflineError(raw)) {
+                "Printer is offline — check that it's powered on and connected to Wi-Fi"
+            } else {
+                raw
+            }
+
+        internal fun isPrinterOfflineError(message: String): Boolean {
+            val m = message.lowercase()
+            return m.contains("channel_receiver_offline") ||
+                m.contains("user now is offline") ||
+                m.contains("printer is offline")
+        }
+
         /**
          * True when the printer explicitly rejected a command due to its current state (e.g.
-         * busy / invalid state) rather than a transient RTM transport failure; resending the same
-         * command immediately will only trigger the same rejection again.
+         * busy / invalid state) or is offline on RTM; resending the same command immediately
+         * will only trigger the same rejection again.
          */
         internal fun isNonRetryablePrinterError(message: String): Boolean {
             val m = message.lowercase()
-            return m.contains("code 1009") || m.contains("code 1010")
+            return m.contains("code 1009") || m.contains("code 1010") || isPrinterOfflineError(message)
         }
 
         internal fun buildSlotMapJson(slots: List<PrintSlot>): org.json.JSONArray =

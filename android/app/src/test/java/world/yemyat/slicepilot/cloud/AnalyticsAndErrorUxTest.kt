@@ -1,6 +1,7 @@
 package world.yemyat.slicepilot.cloud
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import world.yemyat.slicepilot.repo.modelProviderIdFor
@@ -46,6 +47,19 @@ class AnalyticsAndErrorUxTest {
         assertTrue(CloudPrintManager.isNonRetryablePrinterError(invalidState))
 
         assertEquals("printer error code 9999", CloudPrintManager.friendlyErrorCode(9999))
+    }
+
+    @Test
+    fun cloudPrintMapsOfflineRtmErrorAsNonRetryable() {
+        val raw = "RTM ERROR: publish failed, error code: CHANNEL_RECEIVER_OFFLINE, reason: Publish a message to user now is offline."
+        val friendly = CloudPrintManager.friendlyRtmError(raw)
+        assertTrue(friendly.contains("offline", ignoreCase = true))
+        assertFalse(friendly.contains("CHANNEL_RECEIVER_OFFLINE"))
+        assertTrue(CloudPrintManager.isPrinterOfflineError(raw))
+        assertTrue(CloudPrintManager.isPrinterOfflineError(friendly))
+        assertTrue(CloudPrintManager.isNonRetryablePrinterError(friendly))
+        assertEquals("publish timed out", CloudPrintManager.friendlyRtmError("publish timed out"))
+        assertFalse(CloudPrintManager.isPrinterOfflineError("publish timed out"))
     }
 
     @Test

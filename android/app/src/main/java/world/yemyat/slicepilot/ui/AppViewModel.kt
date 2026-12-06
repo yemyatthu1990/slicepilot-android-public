@@ -788,15 +788,24 @@ class AppViewModel(
                 // so one tap is enough (mirrors LanPrintMonitor.resendUntilConfirmed).
                 var lastErr: String? = null
                 var confirmed = false
+                fun isAlreadyConfirmed(): Boolean {
+                    val mqttState = mqtt.printStatuses.value[cp.id]?.state
+                    val uiState = _printStatus.value?.state
+                    return (mqttState != null && confirm(mqttState)) || (uiState != null && confirm(uiState))
+                }
                 for (attempt in 1..3) {
+                    if (isAlreadyConfirmed()) {
+                        confirmed = true
+                        break
+                    }
                     val r = cloudPrint.control(cp, method)
                     if (r is CloudResult.Err) {
                         lastErr = r.message
                         android.util.Log.w("AppViewModel", "cloud print control $method failed (attempt $attempt): ${r.message}")
                         if (world.yemyat.slicepilot.cloud.CloudPrintManager.isNonRetryablePrinterError(r.message)) {
-                            // Printer explicitly rejected the command for its current state (e.g. code 1010).
-                            // Check briefly whether the desired state was already reached, then stop retrying.
-                            confirmed = mqtt.printStatuses.value[cp.id]?.let { confirm(it.state) } == true
+                            // Printer explicitly rejected the command for its current state (e.g. code 1010)
+                            // or is offline. Check whether the desired state was already reached, then stop retrying.
+                            confirmed = isAlreadyConfirmed()
                             if (!confirmed) {
                                 _cloudMessage.value = r.message
                             }
@@ -815,7 +824,9 @@ class AppViewModel(
                     if (confirmed) break
                     android.util.Log.i("AppViewModel", "cloud control $method unconfirmed (attempt $attempt), resending")
                 }
-                if (!confirmed && lastErr != null) {
+                if (!confirmed && lastErr != null &&
+                    !world.yemyat.slicepilot.cloud.CloudPrintManager.isPrinterOfflineError(lastErr)
+                ) {
                     EventNotifier.trackError(
                         "print_control_failed",
                         null,
@@ -865,6 +876,15 @@ class AppViewModel(
     }
 
     fun pausePrint() {
+        val curState = _printStatus.value?.state
+        if (curState != null &&
+            (curState.isPaused || curState.isTerminal ||
+                curState == world.yemyat.slicepilot.cloud.PrintJobState.PAUSING ||
+                curState == world.yemyat.slicepilot.cloud.PrintJobState.STOPPING ||
+                curState == world.yemyat.slicepilot.cloud.PrintJobState.IDLE)
+        ) {
+            return
+        }
         EventNotifier.trackEvent("print_paused")
         if (_demoMode.value) {
             _printStatus.update { it?.copy(state = world.yemyat.slicepilot.cloud.PrintJobState.PAUSED) }
@@ -878,6 +898,16 @@ class AppViewModel(
     }
 
     fun resumePrint() {
+        val curState = _printStatus.value?.state
+        if (curState != null &&
+            (curState.isTerminal ||
+                curState == world.yemyat.slicepilot.cloud.PrintJobState.PRINTING ||
+                curState == world.yemyat.slicepilot.cloud.PrintJobState.RESUMING ||
+                curState == world.yemyat.slicepilot.cloud.PrintJobState.STOPPING ||
+                curState == world.yemyat.slicepilot.cloud.PrintJobState.IDLE)
+        ) {
+            return
+        }
         EventNotifier.trackEvent("print_resumed")
         if (_demoMode.value) {
             _printStatus.update { it?.copy(state = world.yemyat.slicepilot.cloud.PrintJobState.PRINTING) }
@@ -891,6 +921,14 @@ class AppViewModel(
     }
 
     fun stopPrintJob() {
+        val curState = _printStatus.value?.state
+        if (curState != null &&
+            (curState.isTerminal ||
+                curState == world.yemyat.slicepilot.cloud.PrintJobState.STOPPING ||
+                curState == world.yemyat.slicepilot.cloud.PrintJobState.IDLE)
+        ) {
+            return
+        }
         EventNotifier.trackEvent("print_stopped")
         if (_demoMode.value) {
             _printStatus.update { it?.copy(state = world.yemyat.slicepilot.cloud.PrintJobState.STOPPED) }
@@ -901,7 +939,8 @@ class AppViewModel(
                 1022,
                 {
                     it == world.yemyat.slicepilot.cloud.PrintJobState.STOPPED ||
-                        it == world.yemyat.slicepilot.cloud.PrintJobState.COMPLETED
+                        it == world.yemyat.slicepilot.cloud.PrintJobState.COMPLETED ||
+                        it == world.yemyat.slicepilot.cloud.PrintJobState.IDLE
                 },
             ) {
                 it.copy(state = world.yemyat.slicepilot.cloud.PrintJobState.STOPPING)
@@ -946,6 +985,8 @@ class AppViewModel(
         demoMonitorJob = null
         cloudMonitorJob?.cancel()
         cloudMonitorJob = null
+        cloudControlRetryJob?.cancel()
+        cloudControlRetryJob = null
         monitoredCloudSerial = null
         lanPrintMonitor.shutdown()
         lanPrintMonitorCc1.shutdown()

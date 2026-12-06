@@ -294,7 +294,9 @@ class LanPrintMonitorCC1 : PrintMonitor {
 
     override fun stopPrint() {
         sendControl(CMD_STOP) { it.copy(state = PrintJobState.STOPPING) }
-        resendUntilConfirmed(CMD_STOP) { it == PrintJobState.STOPPED || it == PrintJobState.COMPLETED }
+        resendUntilConfirmed(CMD_STOP) {
+            it == PrintJobState.STOPPED || it == PrintJobState.COMPLETED || it == PrintJobState.IDLE
+        }
     }
 
     /** Cmd 403 with TempTarget* keys (fan/temp variant, confirmed working on CC firmware). */

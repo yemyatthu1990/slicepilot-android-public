@@ -810,6 +810,17 @@ fun DeviceStatusScreen(
                                 MonitorInfo("Remaining", deviceFmtRemaining(status.remainingSec), Modifier.weight(1f))
                                 MonitorInfo("Elapsed", deviceFmtRemaining(status.elapsedSec), Modifier.weight(1f))
                             }
+                            val transitioning =
+                                status.state == PrintJobState.PAUSING ||
+                                    status.state == PrintJobState.RESUMING ||
+                                    status.state == PrintJobState.STOPPING
+                            val pauseLabel =
+                                when (status.state) {
+                                    PrintJobState.PAUSING -> "Pausing…"
+                                    PrintJobState.RESUMING -> "Resuming…"
+                                    else -> if (status.state.isPaused) "Resume" else "Pause"
+                                }
+                            val stopLabel = if (status.state == PrintJobState.STOPPING) "Stopping…" else "Stop"
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -818,30 +829,32 @@ fun DeviceStatusScreen(
                                     onClick = {
                                         if (status.state.isPaused) vm.resumePrint() else confirmPause = true
                                     },
+                                    enabled = !transitioning,
                                     modifier =
                                         Modifier
                                             .weight(1f)
                                             .height(48.dp),
                                     shape = RoundedCornerShape(Radius.md),
-                                    border = BorderStroke(1.dp, accent),
+                                    border = BorderStroke(1.dp, accent.copy(alpha = if (transitioning) 0.4f else 1f)),
                                 ) {
                                     Icon(
                                         if (status.state.isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                                         contentDescription = null,
-                                        tint = accent,
+                                        tint = accent.copy(alpha = if (transitioning) 0.4f else 1f),
                                         modifier = Modifier.size(20.dp),
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        if (status.state.isPaused) "Resume" else "Pause",
+                                        pauseLabel,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = accent,
+                                        color = accent.copy(alpha = if (transitioning) 0.4f else 1f),
                                     )
                                 }
                                 BrandButton(
-                                    text = "Stop",
+                                    text = stopLabel,
                                     onClick = { confirmStop = true },
+                                    enabled = !transitioning,
                                     role = ButtonRole.Destructive,
                                     icon = {
                                         Icon(

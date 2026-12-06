@@ -275,13 +275,25 @@ fun PrinterJobActions(
     // Both actions used to be plain M3 buttons with hand-picked container
     // colours; they now ask for their role, so "resume" and "stop" look the way
     // they look everywhere else in the app.
+    val transitioning =
+        status.state == PrintJobState.PAUSING ||
+            status.state == PrintJobState.RESUMING ||
+            status.state == PrintJobState.STOPPING
+    val pauseLabel =
+        when (status.state) {
+            PrintJobState.PAUSING -> "Pausing…"
+            PrintJobState.RESUMING -> "Resuming…"
+            else -> if (paused) "Resume" else "Pause"
+        }
+    val stopLabel = if (status.state == PrintJobState.STOPPING) "Stopping…" else "Stop"
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             BrandButton(
-                text = if (paused) "Resume" else "Pause",
+                text = pauseLabel,
                 onClick = {
                     if (paused) vm.resumePrint() else confirmPause = true
                 },
+                enabled = !transitioning,
                 modifier = Modifier.weight(1f),
                 role = if (paused) ButtonRole.Primary else ButtonRole.Tonal,
                 icon = {
@@ -294,8 +306,9 @@ fun PrinterJobActions(
                 height = ButtonSize.Small,
             )
             BrandButton(
-                text = "Stop",
+                text = stopLabel,
                 onClick = { confirmStop = true },
+                enabled = !transitioning,
                 modifier = Modifier.weight(1f),
                 role = ButtonRole.Destructive,
                 icon = { Icon(Icons.Filled.Stop, null, modifier = Modifier.size(16.dp)) },

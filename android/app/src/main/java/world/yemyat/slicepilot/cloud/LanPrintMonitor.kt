@@ -467,7 +467,9 @@ class LanPrintMonitor : PrintMonitor {
 
     override fun stopPrint() {
         sendControl(1022) { it.copy(state = PrintJobState.STOPPING) }
-        resendUntilConfirmed(1022) { it == PrintJobState.STOPPED || it == PrintJobState.COMPLETED }
+        resendUntilConfirmed(1022) {
+            it == PrintJobState.STOPPED || it == PrintJobState.COMPLETED || it == PrintJobState.IDLE
+        }
     }
 
     private fun sendControl(

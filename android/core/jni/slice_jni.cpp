@@ -374,7 +374,40 @@ void apply_model_transform(Model &model, const Vec3d &bedCenter) {
 // keys are left to the selected Elegoo presets (so a Bambu 3MF never overwrites
 // printer G-code, nozzle geometry, limits, or the user's mapped spool temperatures).
 // In multi-colour mode, per-feature filament IDs from the project are preserved.
-void merge_embedded_print_settings(DynamicPrintConfig &config, const DynamicPrintConfig &embedded, bool multi) {
+double active_min_nozzle_diameter(const DynamicPrintConfig &config) {
+    double d = 0.4;
+    if (const auto *nd = config.option<ConfigOptionFloats>("nozzle_diameter")) {
+        double m = DBL_MAX;
+        for (double v : nd->values) {
+            if (std::isfinite(v) && v > 0.05) m = std::min(m, v);
+        }
+        if (m < DBL_MAX) d = m;
+    }
+    return d;
+}
+
+const std::set<std::string> &nozzle_dependent_print_keys() {
+    static const std::set<std::string> keys = {
+        "layer_height",
+        "initial_layer_print_height",
+        "initial_layer_height",
+        "line_width",
+        "initial_layer_line_width",
+        "inner_wall_line_width",
+        "outer_wall_line_width",
+        "sparse_infill_line_width",
+        "internal_solid_infill_line_width",
+        "skin_infill_line_width",
+        "skeleton_infill_line_width",
+        "top_surface_line_width",
+        "support_line_width",
+        "bridge_line_width",
+        "infill_combination_max_layer_height",
+    };
+    return keys;
+}
+
+void merge_embedded_print_settings(DynamicPrintConfig &config, const DynamicPrintConfig &embedded, Model &model, bool multi) {
     if (embedded.empty()) return;
     static const std::set<std::string> always_skip = {
         "support_filament",
@@ -398,16 +431,132 @@ void merge_embedded_print_settings(DynamicPrintConfig &config, const DynamicPrin
         "bottom_surface_filament_id",
         "wipe_tower_filament",
     };
+    const double active_nozzle = active_min_nozzle_diameter(config);
+    double embedded_nozzle = 0.0;
+    if (const auto *nd = embedded.option<ConfigOptionFloats>("nozzle_diameter")) {
+        for (double v : nd->values) {
+            if (std::isfinite(v) && v > 0.05) {
+                embedded_nozzle = (embedded_nozzle == 0.0) ? v : std::min(embedded_nozzle, v);
+            }
+        }
+    }
+    double embedded_lh = 0.0;
+    for (const char *lh_key : {"layer_height", "initial_layer_print_height", "initial_layer_height"}) {
+        if (const auto *opt = embedded.option<ConfigOptionFloat>(lh_key)) {
+            if (std::isfinite(opt->value) && opt->value > embedded_lh) embedded_lh = opt->value;
+        }
+    }
+    const bool nozzle_mismatch =
+        (embedded_nozzle > 0.0 && std::abs(embedded_nozzle - active_nozzle) > 0.05) ||
+        (embedded_nozzle == 0.0 && embedded_lh > active_nozzle * 0.80);
+
+    const auto &nozzle_keys = nozzle_dependent_print_keys();
     int applied = 0;
+    int skipped_nozzle = 0;
     for (const std::string &key : Preset::print_options()) {
         if (always_skip.count(key) > 0) continue;
         if (!multi && single_only_skip.count(key) > 0) continue;
+        if (nozzle_mismatch && nozzle_keys.count(key) > 0) {
+            if (embedded.has(key)) ++skipped_nozzle;
+            continue;
+        }
         if (const ConfigOption *opt = embedded.option(key)) {
             config.set_key_value(key, opt->clone());
             ++applied;
         }
     }
+    if (nozzle_mismatch) {
+        int cleared_obj = 0;
+        for (ModelObject *obj : model.objects) {
+            for (const std::string &key : nozzle_keys) {
+                if (obj->config.erase(key)) ++cleared_obj;
+            }
+        }
+        LOGI("Skipped %d embedded (and %d per-object) nozzle-dependent layer/width keys (embedded nozzle=%.2f lh=%.3f, active nozzle=%.2f)",
+             skipped_nozzle, cleared_obj, embedded_nozzle, embedded_lh, active_nozzle);
+    }
     LOGI("Applied %d print settings embedded in the model file (multi=%d)", applied, int(multi));
+}
+
+// Clamp layer heights and extrusion widths against the active nozzle diameter so
+// incompatible 3MF or manual settings cannot violate Flow::with_spacing()'s
+// out.m_width >= out.m_height invariant (notably on 0.2 mm nozzles).
+void sanitize_nozzle_flow_bounds(DynamicPrintConfig &config, Model &model) {
+    const double nozzle = active_min_nozzle_diameter(config);
+    double max_lh = nozzle * 0.80;
+    if (const auto *opt = config.option<ConfigOptionFloats>("max_layer_height")) {
+        for (double v : opt->values) {
+            if (std::isfinite(v) && v > 0.02) max_lh = std::min(max_lh, v);
+        }
+    }
+    max_lh = std::max(0.06, max_lh);
+
+    double min_lh = 0.02;
+    if (const auto *opt = config.option<ConfigOptionFloats>("min_layer_height")) {
+        for (double v : opt->values) {
+            if (std::isfinite(v) && v > 0.01) min_lh = std::max(min_lh, v);
+        }
+    }
+    min_lh = std::clamp(min_lh, 0.02, max_lh);
+
+    double effective_max_lh = 0.0;
+    for (const char *lh_key : {"layer_height", "initial_layer_print_height", "initial_layer_height"}) {
+        if (auto *opt = config.option<ConfigOptionFloat>(lh_key, false)) {
+            if (!std::isfinite(opt->value) || opt->value <= 0.0) continue;
+            const double clamped = std::clamp(opt->value, min_lh, max_lh);
+            if (std::abs(clamped - opt->value) > 1e-6) {
+                LOGI("Clamped %s from %.3f to %.3f for %.2f mm nozzle", lh_key, opt->value, clamped, nozzle);
+                opt->value = clamped;
+            }
+            effective_max_lh = std::max(effective_max_lh, opt->value);
+        }
+    }
+    if (effective_max_lh <= 0.0) effective_max_lh = nozzle * 0.5;
+
+    const double min_safe_width = std::max(nozzle * 0.75, effective_max_lh * 1.15);
+    const double fallback_width = std::max(nozzle * 1.05, effective_max_lh * 1.25);
+    static const char *kWidthKeys[] = {
+        "line_width",
+        "initial_layer_line_width",
+        "inner_wall_line_width",
+        "outer_wall_line_width",
+        "sparse_infill_line_width",
+        "internal_solid_infill_line_width",
+        "skin_infill_line_width",
+        "skeleton_infill_line_width",
+        "top_surface_line_width",
+        "support_line_width",
+    };
+    for (const char *w_key : kWidthKeys) {
+        if (auto *opt = config.option<ConfigOptionFloatOrPercent>(w_key, false)) {
+            if (!std::isfinite(opt->value) || opt->value <= 0.0) continue;
+            const double eff_mm = opt->get_abs_value(nozzle);
+            if (eff_mm < min_safe_width) {
+                LOGI("Raised %s from %.3f%s (%.3f mm) to %.3f mm for %.2f mm nozzle (lh=%.3f)",
+                     w_key, opt->value, opt->percent ? "%" : "mm", eff_mm, fallback_width, nozzle, effective_max_lh);
+                opt->value = fallback_width;
+                opt->percent = false;
+            }
+        }
+    }
+    for (ModelObject *obj : model.objects) {
+        if (const auto *opt = obj->config.get().option<ConfigOptionFloat>("layer_height")) {
+            if (std::isfinite(opt->value) && opt->value > max_lh) {
+                LOGI("Clamped per-object layer_height from %.3f to %.3f for %.2f mm nozzle", opt->value, max_lh, nozzle);
+                obj->config.set_key_value("layer_height", new ConfigOptionFloat(max_lh));
+            }
+        }
+        for (const char *w_key : kWidthKeys) {
+            if (const auto *opt = obj->config.get().option<ConfigOptionFloatOrPercent>(w_key)) {
+                if (!std::isfinite(opt->value) || opt->value <= 0.0) continue;
+                const double eff_mm = opt->get_abs_value(nozzle);
+                if (eff_mm < min_safe_width) {
+                    LOGI("Raised per-object %s from %.3f mm to %.3f mm for %.2f mm nozzle", w_key, eff_mm, fallback_width, nozzle);
+                    obj->config.set_key_value(w_key, new ConfigOptionFloatOrPercent(fallback_width, false));
+                }
+            }
+        }
+    }
 }
 
 size_t embedded_filament_count(const DynamicPrintConfig &embedded) {
@@ -1015,7 +1164,7 @@ void run_slice(std::string model_path, DynamicPrintConfig config, std::string ov
             model.objects.size(), embedded.keys().size(),
             (long long) std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - t_model0).count());
-        merge_embedded_print_settings(config, embedded, multi_colour);
+        merge_embedded_print_settings(config, embedded, model, multi_colour);
         if (!overrides_ini.empty()) {
             try {
                 config.load_from_ini_string(overrides_ini, ForwardCompatibilitySubstitutionRule::EnableSilent);
@@ -1038,6 +1187,7 @@ void run_slice(std::string model_path, DynamicPrintConfig config, std::string ov
                 LOGE("Failed to apply overrides: %s", e.what());
             }
         }
+        sanitize_nozzle_flow_bounds(config, model);
         // Enforce multi-filament / multi-extruder vector invariants after embedded 3MF
         // settings and INI overrides: ToolOrdering and WipeTower derive filament_nums from
         // filament_colour.values.size() and index flush_volumes_matrix as
