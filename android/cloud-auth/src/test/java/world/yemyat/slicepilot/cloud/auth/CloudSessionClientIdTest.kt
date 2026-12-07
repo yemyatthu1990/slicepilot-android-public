@@ -58,6 +58,16 @@ class CloudSessionClientIdTest {
     }
 
     @Test
+    fun `sanitizeClientId accepts safe overrides and rejects blank or unsafe values`() {
+        assertEquals("Nexprint", CloudSessionClientId.sanitizeClientId("  Nexprint  ", "account"))
+        assertEquals("account", CloudSessionClientId.sanitizeClientId(null, "account"))
+        assertEquals("account", CloudSessionClientId.sanitizeClientId("   ", "account"))
+        assertEquals("account", CloudSessionClientId.sanitizeClientId("bad value!", "account"))
+        assertEquals("account", CloudSessionClientId.sanitizeClientId("a/b?c=1", "account"))
+        assertEquals("account", CloudSessionClientId.sanitizeClientId("x".repeat(65), "account"))
+    }
+
+    @Test
     fun `fallbackForRefresh returns current clientId only when attempted differs`() {
         assertEquals(
             "account",

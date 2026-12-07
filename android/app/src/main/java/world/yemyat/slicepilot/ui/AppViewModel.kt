@@ -29,6 +29,7 @@ import world.yemyat.slicepilot.billing.EarlyAccessProEntitlementManager
 import world.yemyat.slicepilot.billing.ProEntitlementManager
 import world.yemyat.slicepilot.billing.ProState
 import world.yemyat.slicepilot.cloud.CloudPrinter
+import world.yemyat.slicepilot.cloud.CloudRemoteConfig
 import world.yemyat.slicepilot.cloud.CloudResult
 import world.yemyat.slicepilot.cloud.ElegooCloudClient
 import world.yemyat.slicepilot.cloud.PairingCode
@@ -5244,6 +5245,7 @@ class AppViewModel(
     }
 
     private fun handleCloudSessionEvicted(wasLoggedIn: Boolean) {
+        CloudRemoteConfig.refreshSoon()
         if (wasLoggedIn && savedCloudEmail.isNotBlank() && savedCloudPassword.isNotBlank()) {
             // Silently recover saved email/password sessions when Elegoo evicts the token.
             handleCloudSignedOut(null)

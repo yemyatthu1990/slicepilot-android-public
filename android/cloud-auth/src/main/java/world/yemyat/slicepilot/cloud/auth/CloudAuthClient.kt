@@ -23,6 +23,7 @@ import javax.crypto.spec.SecretKeySpec
 
 class CloudAuthClient(
     context: Context,
+    private val clientIdOverrideProvider: () -> String? = { null },
 ) {
     private val prefs: SharedPreferences =
         (context.applicationContext ?: context).getSharedPreferences("elegoo_cloud", Context.MODE_PRIVATE)
@@ -40,7 +41,12 @@ class CloudAuthClient(
             }
 
     private val accountApi = "/api/v1/account-center-server"
-    private val clientId = BuildConfig.CLOUD_CLIENT_ID
+    private val clientId: String
+        get() =
+            CloudSessionClientId.sanitizeClientId(
+                override = runCatching { clientIdOverrideProvider() }.getOrNull(),
+                fallback = BuildConfig.CLOUD_CLIENT_ID,
+            )
     private val legacyClientId = BuildConfig.CLOUD_LEGACY_CLIENT_ID
 
     private companion object {

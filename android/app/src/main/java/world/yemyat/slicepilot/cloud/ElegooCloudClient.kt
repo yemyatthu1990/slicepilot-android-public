@@ -41,7 +41,11 @@ sealed class CloudResult<out T> {
 
 class ElegooCloudClient(
     context: Context,
-    val auth: CloudAuthClient = CloudAuthClient(context.applicationContext ?: context),
+    val auth: CloudAuthClient =
+        CloudAuthClient(
+            context = context.applicationContext ?: context,
+            clientIdOverrideProvider = { CloudRemoteConfig.rawElegooClientId() },
+        ),
 ) {
     private val gateway: String
         get() =
@@ -292,7 +296,26 @@ class ElegooCloudClient(
          * so SlicePilot does not collide with the Matrix mobile app (`elegooapp...`) or desktop
          * ElegooSlicer (`elegooslicer_win/mac/linux_...`) on the cloud MQTT broker.
          */
-        internal fun buildCloudMqttClientId(userId: String): String = "elegooslicer_android_${userId.trim()}"
+        internal fun buildCloudMqttClientId(
+            userId: String,
+            prefix: String = CloudRemoteConfig.elegooMqttPrefix(),
+        ): String = "${CloudRemoteConfig.resolveMqttPrefix(prefix)}${userId.trim()}"
+
+        /**
+         * Builds the Agora token endpoint path. Supports Remote Config `elegoo_cloud_agora_source`
+         * (`slicer` by default, or `none` to omit the `source` query parameter).
+         */
+        internal fun buildAgoraTokenPath(
+            deviceApi: String,
+            source: String = CloudRemoteConfig.elegooAgoraSource(),
+        ): String {
+            val resolved = CloudRemoteConfig.resolveAgoraSource(source)
+            return if (resolved.equals("none", ignoreCase = true)) {
+                "$deviceApi/device/list/agora-token"
+            } else {
+                "$deviceApi/device/list/agora-token?source=${URLEncoder.encode(resolved, "UTF-8")}"
+            }
+        }
     }
 
     suspend fun getMqttConfig(): CloudResult<MqttConfig> =
@@ -685,18 +708,19 @@ class ElegooCloudClient(
         withContext(Dispatchers.IO) {
             if (!auth.tokenUsable()) auth.refreshTokens()
             try {
+                val agoraUrl = gateway + buildAgoraTokenPath(deviceApi)
                 var json =
                     try {
-                        getRaw(gateway + deviceApi + "/device/list/agora-token?source=slicer", authed = true)
+                        getRaw(agoraUrl, authed = true)
                     } catch (e: Exception) {
                         if (auth.isAuthFailure(e.message.orEmpty()) && auth.refreshTokens()) {
-                            getRaw(gateway + deviceApi + "/device/list/agora-token?source=slicer", authed = true)
+                            getRaw(agoraUrl, authed = true)
                         } else {
                             throw e
                         }
                     }
                 if (!isSuccess(json) && auth.refreshTokens()) {
-                    json = getRaw(gateway + deviceApi + "/device/list/agora-token?source=slicer", authed = true)
+                    json = getRaw(agoraUrl, authed = true)
                 }
                 if (!isSuccess(json)) {
                     val msg =

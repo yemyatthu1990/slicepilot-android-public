@@ -39,6 +39,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import world.yemyat.slicepilot.cloud.CloudRemoteConfig
 import world.yemyat.slicepilot.cloud.ElegooCloudClient
 import world.yemyat.slicepilot.model.ModelParser
 import world.yemyat.slicepilot.tracking.EventNotifier
@@ -92,6 +93,7 @@ class MainActivity : ComponentActivity() {
         val appContext = applicationContext
         NativeLib.init(appContext)
         TrackingBootstrap.ensure(appContext)
+        CloudRemoteConfig.ensure(BuildConfig.DEBUG)
         EventNotifier.trackEvent("app_opened")
         cloud = ElegooCloudClient(appContext)
         val internalAuthorized = InternalIntentAuth.isAuthorized(intent)

@@ -10,6 +10,23 @@ package world.yemyat.slicepilot.cloud.auth
  * every new sign-in uses [currentClientId].
  */
 object CloudSessionClientId {
+    private val SAFE_CLIENT_ID_REGEX = Regex("^[A-Za-z0-9._-]{1,64}$")
+
+    /**
+     * Validates an optional remote override for `clientId`, falling back to [fallback] whenever
+     * the override is null, blank, or contains unexpected characters.
+     */
+    fun sanitizeClientId(
+        override: String?,
+        fallback: String,
+    ): String {
+        val candidate = override?.trim().orEmpty()
+        if (candidate.isNotEmpty() && SAFE_CLIENT_ID_REGEX.matches(candidate)) {
+            return candidate
+        }
+        return fallback.trim()
+    }
+
     fun resolveForRefresh(
         storedClientId: String?,
         currentClientId: String,
