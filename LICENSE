@@ -30,6 +30,8 @@ licenses, most notably:
 - `src/libslic3r/`, `src/slic3r/` — Slic3r / libslic3r, GNU AGPL v3
 - `deps_src/` — various open-source libraries (Boost, OpenSSL, libpng, etc.),
   each under its own license
+- `android/app/src/main/assets/fonts/` — DejaVu Fonts, Bitstream Vera / DejaVu
+  permissive license
 
 Those components retain their original licenses; where they are copyleft
 (e.g. AGPL), the combined work is distributed under the terms of those
