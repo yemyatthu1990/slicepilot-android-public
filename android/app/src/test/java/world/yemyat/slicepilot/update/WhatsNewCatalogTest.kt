@@ -1,0 +1,85 @@
+package world.yemyat.slicepilot.update
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WhatsNewCatalogTest {
+    @Test
+    fun freshInstallReturnsNull() {
+        val result =
+            WhatsNewCatalog.resolve(
+                currentVersionCode = 69,
+                currentVersionName = "1.15.0-android",
+                previousVersionCode = -1,
+                previousVersionName = null,
+                isUpgradedFromUntrackedVersion = false,
+            )
+        assertNull(result)
+    }
+
+    @Test
+    fun upgradeFromUntrackedOldVersionShowsRecentHighlights() {
+        val result =
+            WhatsNewCatalog.resolve(
+                currentVersionCode = 69,
+                currentVersionName = "1.15.0-android",
+                previousVersionCode = -1,
+                previousVersionName = null,
+                isUpgradedFromUntrackedVersion = true,
+            )
+        assertNotNull(result)
+        assertEquals("1.15.0", result!!.currentVersionName)
+        assertNull(result.previousVersionName)
+        assertTrue(result.isRecentHighlightsFallback)
+        assertEquals(WhatsNewCatalog.RECENT_HIGHLIGHTS_LIMIT, result.entries.size)
+        assertEquals(69, result.entries.first().versionCode)
+    }
+
+    @Test
+    fun upgradeFromTrackedPreviousVersionShowsOnlyDelta() {
+        val result =
+            WhatsNewCatalog.resolve(
+                currentVersionCode = 69,
+                currentVersionName = "1.15.0-android",
+                previousVersionCode = 68,
+                previousVersionName = "1.14.2-android",
+                isUpgradedFromUntrackedVersion = false,
+            )
+        assertNotNull(result)
+        assertEquals("1.15.0", result!!.currentVersionName)
+        assertEquals("1.14.2", result.previousVersionName)
+        assertFalse(result.isRecentHighlightsFallback)
+        assertEquals(listOf(69), result.entries.map { it.versionCode })
+    }
+
+    @Test
+    fun multiVersionJumpIncludesAllIntermediateFeatures() {
+        val result =
+            WhatsNewCatalog.resolve(
+                currentVersionCode = 69,
+                currentVersionName = "1.15.0-android",
+                previousVersionCode = 62,
+                previousVersionName = "1.12.2-android",
+                isUpgradedFromUntrackedVersion = false,
+            )
+        assertNotNull(result)
+        assertEquals(listOf(69, 66, 63), result!!.entries.map { it.versionCode })
+    }
+
+    @Test
+    fun sameOrOlderVersionShowsNothing() {
+        val result =
+            WhatsNewCatalog.resolve(
+                currentVersionCode = 69,
+                currentVersionName = "1.15.0-android",
+                previousVersionCode = 69,
+                previousVersionName = "1.15.0",
+                isUpgradedFromUntrackedVersion = false,
+            )
+        assertNull(result)
+    }
+}

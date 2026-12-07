@@ -391,6 +391,21 @@ class MainActivity : ComponentActivity() {
         var pairingPincode by remember { mutableStateOf("") }
         var pairingVia by remember { mutableStateOf("pin") }
         var showNotifRationale by remember { mutableStateOf(needsNotificationRationale()) }
+        val whatsNewStore =
+            remember {
+                world.yemyat.slicepilot.update.WhatsNewStore(
+                    applicationContext.getSharedPreferences("slicer_prefs", Context.MODE_PRIVATE),
+                )
+            }
+        var whatsNewPresentation by remember {
+            mutableStateOf(
+                whatsNewStore.checkForLaunch(
+                    context = applicationContext,
+                    currentVersionCode = BuildConfig.VERSION_CODE,
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                ),
+            )
+        }
         val favorites =
             remember {
                 world.yemyat.slicepilot.repo
@@ -744,6 +759,27 @@ class MainActivity : ComponentActivity() {
                 expandedSource = null
                 browser.closeDetail()
             }
+        }
+
+        // Show What's New dialog on Home once per version upgrade without colliding with
+        // connect/notification/pairing dialogs.
+        val pendingWhatsNew = whatsNewPresentation
+        if (pendingWhatsNew != null &&
+            screen == Screen.Home &&
+            !showNotifRationale &&
+            !showConnect &&
+            !showAddPrinter &&
+            !showQrScanner &&
+            askPrinterForModel == null &&
+            accessCodePrompt == null
+        ) {
+            WhatsNewDialog(
+                presentation = pendingWhatsNew,
+                onDismiss = {
+                    whatsNewStore.markSeen(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+                    whatsNewPresentation = null
+                },
+            )
         }
 
         // A model is loaded but nothing is connected to print it on: ask before the setup

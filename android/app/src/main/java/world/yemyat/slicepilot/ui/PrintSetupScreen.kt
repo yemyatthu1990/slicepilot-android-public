@@ -346,7 +346,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
                     if (mesh != null && !fullscreen) {
                         Spacer(Modifier.width(Space.sm))
                         Surface(
-                            onClick = { fullscreenTool = FullscreenTool.SCALE },
+                            onClick = { fullscreenTool = FullscreenTool.TEXT },
                             shape = RoundedCornerShape(999.dp),
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -865,6 +865,13 @@ private fun QuickTransformStrip(
     val items =
         listOf(
             QuickToolItem(
+                tool = FullscreenTool.TEXT,
+                icon = Icons.Filled.TextFields,
+                label = if (textStampCount > 0) "Text \u00b7 $textStampCount" else "Text",
+                active = textStampCount > 0,
+                badge = if (showTextProBadge && textStampCount == 0) "PRO" else null,
+            ),
+            QuickToolItem(
                 tool = FullscreenTool.SCALE,
                 icon = Icons.Filled.AspectRatio,
                 label = if (scaleBadge != null) "Scale \u00b7 $scaleBadge" else "Scale",
@@ -894,78 +901,92 @@ private fun QuickTransformStrip(
                 label = "Face",
                 active = isFaceChanged,
             ),
-            QuickToolItem(
-                tool = FullscreenTool.TEXT,
-                icon = Icons.Filled.TextFields,
-                label = if (textStampCount > 0) "Text \u00b7 $textStampCount" else "Text",
-                active = textStampCount > 0,
-                badge = if (showTextProBadge) "PRO" else null,
-            ),
         )
 
-    LazyRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        itemsIndexed(items) { _, item ->
-            val containerColor =
-                if (item.active) {
-                    scheme.primaryContainer
-                } else {
-                    scheme.surfaceVariant.copy(alpha = 0.55f)
-                }
-            val contentColor =
-                if (item.active) {
-                    scheme.onPrimaryContainer
-                } else {
-                    scheme.onSurface
-                }
-            val borderColor =
-                if (item.active) {
-                    LanternGold.copy(alpha = 0.55f)
-                } else {
-                    scheme.outline.copy(alpha = 0.22f)
-                }
-            Surface(
-                onClick = { onSelectTool(item.tool) },
-                shape = RoundedCornerShape(10.dp),
-                color = containerColor,
-                contentColor = contentColor,
-                border = BorderStroke(1.dp, borderColor),
-            ) {
+    // Keep all 6 tools visible without horizontal scrolling: 6-across on wide tablets/foldables,
+    // 2 rows of 3 equal-width buttons on phones.
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val rows = if (maxWidth >= 560.dp) listOf(items) else items.chunked(3)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            rows.forEach { rowItems ->
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        item.icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        item.label,
-                        fontSize = 12.sp,
-                        fontWeight = if (item.active) FontWeight.Bold else FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                    if (item.badge != null) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(LanternGold.copy(alpha = 0.24f))
-                                    .border(0.75.dp, LanternGold.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                    rowItems.forEach { item ->
+                        val containerColor =
+                            if (item.active) {
+                                scheme.primaryContainer
+                            } else {
+                                scheme.surfaceVariant.copy(alpha = 0.55f)
+                            }
+                        val contentColor =
+                            if (item.active) {
+                                scheme.onPrimaryContainer
+                            } else {
+                                scheme.onSurface
+                            }
+                        val borderColor =
+                            if (item.active) {
+                                LanternGold.copy(alpha = 0.55f)
+                            } else {
+                                scheme.outline.copy(alpha = 0.22f)
+                            }
+                        Surface(
+                            onClick = { onSelectTool(item.tool) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = containerColor,
+                            contentColor = contentColor,
+                            border = BorderStroke(1.dp, borderColor),
+                            modifier = Modifier.weight(1f),
                         ) {
-                            Text(
-                                text = item.badge,
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = scheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 36.dp)
+                                        .padding(horizontal = 6.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    item.icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    item.label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (item.active) FontWeight.Bold else FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (item.badge != null) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(LanternGold.copy(alpha = 0.24f))
+                                                .border(0.75.dp, LanternGold.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                                                .padding(horizontal = 3.5.dp, vertical = 1.dp),
+                                    ) {
+                                        Text(
+                                            text = item.badge,
+                                            fontSize = 7.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = scheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1681,12 +1702,12 @@ private typealias Pose = world.yemyat.slicepilot.preview.ModelTransform
 private typealias Face = world.yemyat.slicepilot.preview.ModelTransform.Face
 
 private enum class FullscreenTool(val label: String) {
+    TEXT("Text"),
     SCALE("Scale"),
     ROTATE("Rotate"),
     MIRROR("Mirror"),
     MOVE("Move"),
     FACE("Face"),
-    TEXT("Text"),
 }
 
 @Composable
