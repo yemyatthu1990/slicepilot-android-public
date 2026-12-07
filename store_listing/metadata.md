@@ -1,5 +1,6 @@
 # Play Store listing
 
+**v1.15.2 (71) is on the internal track since 2026-12-07** (Play edit `17694960905167929886`, bundle sha1 `160e3b73eb686fc14c6da69a00fb715f743c5c16`, ProGuard mapping + Play native symbols + Crashlytics NDK symbols uploaded; switches Elegoo Cloud auth to the web `account` session slot with legacy token refresh migration and updates cloud MQTT to `elegooslicer_android_<uid>` so signing into SlicePilot no longer logs users out of the Elegoo Matrix app, and adds a quick "Use Wi-Fi" Local Network tip in Connect, on top of v1.15.1).
 **v1.15.1 (70) is on the internal track since 2026-12-07** (Play edit `09534725350224185520`, bundle sha1 `beeb6dfae97e23e5c8a5e1a4100a7a4f2348be49`, ProGuard mapping + Play native symbols + Crashlytics NDK symbols uploaded; adds the version-aware "What's new" upgrade dialog covering all 7 main features from v1.12 onward with exact delta detection for tracked upgrades and v1.12+ highlights fallback for older installs; moves 3D Text Engraving to slot #1 on Print setup and Edit 3D; and replaces the scrolling transform strip with an all-6-visible responsive layout: 3×2 grid on phones and 6-across row on wide screens, on top of v1.15.0).
 **v1.15.0 (69) is on the internal track since 2026-12-07** (Play edit `14459526464898987224`, bundle sha1 `22457ad81cd80ad13b7f23dde3b14147c4a4a9b3`, ProGuard mapping + Play native symbols + Crashlytics NDK symbols uploaded; adds on-device 3D Text Engraving & Embossing in Edit 3D powered by `libslic3r::Emboss` (`NEGATIVE_VOLUME` / `MODEL_PART`) with 4 bundled DejaVu fonts, tap-to-place surface raycasting, high-contrast OpenGL overlay preview, Size/Depth/Angle/nudge controls, and optional AMS filament slot assignment; and adds the custom SlicePilot Pro Early Access paywall with 1-tap free Early Access unlock and demand analytics ahead of live RevenueCat billing).
 **v1.14.2 (68) went to production at 100 % on 2026-12-06** (Play edit `17329333957935431408`, `inAppUpdatePriority: 3` flexible; internal upload edit `09077945434831917152`, bundle sha1 `05f9560c8b8d787e8dbaab1330a0e4e67a0e1be4`, ProGuard mapping + Play native symbols + Crashlytics NDK symbols uploaded; fixes `SIGABRT std::terminate()` in `Slic3r::Print::~Print()` when cancelling a slice during model loading by disarming cancel/status callbacks before destruction and scoping the throwing cancel callback strictly to `Print::apply()`; guards 0.2 mm nozzle slicing against embedded 3MF `Flow::with_spacing()` failures via nozzle-mismatch filtering and flow-bound clamping; and fixes Pause/Resume/Stop print control retries, `code 1010` after stop, transitioning button states, and `CHANNEL_RECEIVER_OFFLINE` offline messaging).
@@ -87,6 +88,11 @@ DESKTOP-CLASS ON-DEVICE SLICING ENGINE
 - Open STL/3MF files directly from your Files app
 
 SlicePilot is an independent app. SlicePilot is not affiliated with, endorsed by, or sponsored by MakerWorld, Bambu Lab, Printables, Prusa Research, Thingiverse, Nexprint, OpenCentauri, or Elegoo. All trademarks belong to their respective owners.
+
+## What's new (1.15.2)
+• Fixed Elegoo Cloud sign-in logging users out of the Elegoo Matrix app by using a separate web session slot and Android MQTT client ID
+• Added a quick "Use Wi-Fi" tip in Connect for no-login Local Network printing
+• Includes 3D Text Engraving & Embossing (with free Early Access unlock) and the new "What's new" upgrade dialog
 
 ## What's new (1.15.1)
 • New 3D Text Engraving & Embossing in Edit 3D (placed first, with all 6 tools visible at once — no scrolling)
