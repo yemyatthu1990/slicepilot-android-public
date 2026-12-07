@@ -6,10 +6,11 @@ import android.content.SharedPreferences
 enum class WhatsNewIcon {
     TEXT_ENGRAVE,
     GCODE_PREVIEW,
+    SAFETY_CHECK,
     MULTI_PLATE,
-    RESIZE_LEVEL,
-    COSMOS_KLIPPER,
-    AMS_CUSTOMIZER,
+    AUTO_ORIENT_PRESETS,
+    MODEL_RESIZE,
+    BED_LEVELING,
 }
 
 data class WhatsNewEntry(
@@ -29,15 +30,16 @@ data class WhatsNewPresentation(
 )
 
 /**
- * Curated changelog entries ordered newest-first.
+ * Curated changelog entries ordered newest-first, covering main features starting from v1.12.
  *
  * When a user upgrades from a tracked version (`whats_new_last_version_code`), SlicePilot shows
  * every feature added strictly between their previous version and the current build. When a user
- * upgrades from an older version before tracking existed, we show the top [RECENT_HIGHLIGHTS_LIMIT]
- * recent highlights instead so they still discover major additions without seeing ancient history.
+ * upgrades from an older version before tracking existed, we show the main features from v1.12
+ * onward ([MIN_HIGHLIGHT_VERSION_CODE]) so they discover everything major they may have missed.
  */
 object WhatsNewCatalog {
-    const val RECENT_HIGHLIGHTS_LIMIT = 4
+    /** Earliest versionCode included in the recent-highlights fallback (v1.12.0). */
+    const val MIN_HIGHLIGHT_VERSION_CODE = 60
 
     val ENTRIES: List<WhatsNewEntry> =
         listOf(
@@ -57,44 +59,53 @@ object WhatsNewCatalog {
                 title = "Upgraded 3D G-code Preview",
                 description =
                     "Inspect Line Type & Speed heatmaps, active-layer travel lines, 1-layer isolation, " +
-                        "nozzle path scrubbing, and pre-print safety checks.",
+                        "and chronological nozzle path scrubbing.",
                 icon = WhatsNewIcon.GCODE_PREVIEW,
+            ),
+            WhatsNewEntry(
+                versionCode = 66,
+                versionLabel = "v1.14",
+                title = "Pre-Print G-code Safety Checks",
+                description =
+                    "Automatic checks for build plate bounds, nozzle/bed temperatures, and malformed " +
+                        "coordinates before sending a print.",
+                icon = WhatsNewIcon.SAFETY_CHECK,
             ),
             WhatsNewEntry(
                 versionCode = 63,
                 versionLabel = "v1.13",
-                title = "Multi-Plate 3MF, Auto-Orient & Presets",
+                title = "Multi-Plate 3MF & Next Plate",
                 description =
-                    "Switch plates inside multi-plate 3MF projects, auto-orient for the best flat base, " +
-                        "save custom slicer presets, and share G-code files.",
+                    "Pick plates inside multi-plate 3MF projects, auto-fit each plate in 3D preview, " +
+                        "and jump straight to the next plate in one tap after printing finishes.",
                 icon = WhatsNewIcon.MULTI_PLATE,
+            ),
+            WhatsNewEntry(
+                versionCode = 63,
+                versionLabel = "v1.13",
+                title = "Auto-Orient, Custom Presets & Sharing",
+                description =
+                    "Lay models flat on their best base in one tap, save custom slicer presets in " +
+                        "Advanced settings, and share sliced G-code from Preview or Files.",
+                icon = WhatsNewIcon.AUTO_ORIENT_PRESETS,
             ),
             WhatsNewEntry(
                 versionCode = 60,
                 versionLabel = "v1.12",
-                title = "Model Resizing & Bed Leveling",
+                title = "Model & Part Resizing",
                 description =
-                    "Scale uniformly or per axis in millimeters with Fit to plate, and run pre-print " +
-                        "or standalone bed leveling right from the app.",
-                icon = WhatsNewIcon.RESIZE_LEVEL,
+                    "Scale whole models or individual 3MF parts uniformly or per axis (X/Y/Z in mm or %) " +
+                        "with aspect-ratio lock and one-tap Fit to plate.",
+                icon = WhatsNewIcon.MODEL_RESIZE,
             ),
             WhatsNewEntry(
-                versionCode = 53,
-                versionLabel = "v1.11",
-                title = "OpenCentauri COSMOS & Klipper",
+                versionCode = 60,
+                versionLabel = "v1.12",
+                title = "Bed Leveling & Live Calibration Status",
                 description =
-                    "Print over local Wi-Fi to Moonraker/COSMOS printers with live telemetry, MJPEG camera, " +
-                        "and mid-print Skip Part (exclude_object).",
-                icon = WhatsNewIcon.COSMOS_KLIPPER,
-            ),
-            WhatsNewEntry(
-                versionCode = 49,
-                versionLabel = "v1.10",
-                title = "Multi-Colour AMS & Parametric Customizer",
-                description =
-                    "Map multi-colour 3MF models to Centauri Carbon 2 AMS spools and customize MakerWorld " +
-                        "parametric models directly on your phone.",
-                icon = WhatsNewIcon.AMS_CUSTOMIZER,
+                    "Pre-print bed leveling toggle for Centauri Carbon 1 & 2, standalone Level bed for " +
+                        "COSMOS/Moonraker, and live leveling status during prints.",
+                icon = WhatsNewIcon.BED_LEVELING,
             ),
         )
 
@@ -106,8 +117,8 @@ object WhatsNewCatalog {
      *
      * - Known previous version (`previousVersionCode > 0`): returns all entries with
      *   `versionCode in (previousVersionCode + 1)..currentVersionCode`, or null if none.
-     * - Unknown previous version (`previousVersionCode <= 0`) on an upgraded install: returns up to
-     *   [RECENT_HIGHLIGHTS_LIMIT] recent highlights with `versionCode <= currentVersionCode`.
+     * - Unknown previous version (`previousVersionCode <= 0`) on an upgraded install: returns all
+     *   main highlights from v1.12 ([MIN_HIGHLIGHT_VERSION_CODE]) up to [currentVersionCode].
      * - Brand-new fresh install: returns null (caller persists current version so future upgrades work).
      */
     fun resolve(
@@ -135,9 +146,7 @@ object WhatsNewCatalog {
 
         if (!isUpgradedFromUntrackedVersion) return null
         val highlights =
-            catalog
-                .filter { it.versionCode <= currentVersionCode }
-                .take(RECENT_HIGHLIGHTS_LIMIT)
+            catalog.filter { it.versionCode in MIN_HIGHLIGHT_VERSION_CODE..currentVersionCode }
         if (highlights.isEmpty()) return null
         return WhatsNewPresentation(
             currentVersionName = currentClean,

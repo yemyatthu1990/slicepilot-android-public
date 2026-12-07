@@ -23,9 +23,10 @@ import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -288,8 +289,9 @@ private fun WhatsNewIcon.toVector(): ImageVector =
     when (this) {
         WhatsNewIcon.TEXT_ENGRAVE -> Icons.Filled.TextFields
         WhatsNewIcon.GCODE_PREVIEW -> Icons.Filled.Layers
+        WhatsNewIcon.SAFETY_CHECK -> Icons.Filled.VerifiedUser
         WhatsNewIcon.MULTI_PLATE -> Icons.Filled.GridView
-        WhatsNewIcon.RESIZE_LEVEL -> Icons.Filled.AspectRatio
-        WhatsNewIcon.COSMOS_KLIPPER -> Icons.Filled.Router
-        WhatsNewIcon.AMS_CUSTOMIZER -> Icons.Filled.Palette
+        WhatsNewIcon.AUTO_ORIENT_PRESETS -> Icons.Filled.Tune
+        WhatsNewIcon.MODEL_RESIZE -> Icons.Filled.AspectRatio
+        WhatsNewIcon.BED_LEVELING -> Icons.Filled.Straighten
     }

@@ -35,8 +35,9 @@ class WhatsNewCatalogTest {
         assertEquals("1.15.0", result!!.currentVersionName)
         assertNull(result.previousVersionName)
         assertTrue(result.isRecentHighlightsFallback)
-        assertEquals(WhatsNewCatalog.RECENT_HIGHLIGHTS_LIMIT, result.entries.size)
+        assertEquals(7, result.entries.size)
         assertEquals(69, result.entries.first().versionCode)
+        assertEquals(60, result.entries.last().versionCode)
     }
 
     @Test
@@ -67,7 +68,7 @@ class WhatsNewCatalogTest {
                 isUpgradedFromUntrackedVersion = false,
             )
         assertNotNull(result)
-        assertEquals(listOf(69, 66, 63), result!!.entries.map { it.versionCode })
+        assertEquals(listOf(69, 66, 66, 63, 63), result!!.entries.map { it.versionCode })
     }
 
     @Test
