@@ -230,6 +230,7 @@ fun ConnectSheet(
                             filaments = filaments,
                             selectedPrinter = selectedPrinter,
                             onAddPrinter = onAddPrinter,
+                            onSwitchToLocalNetwork = { selectedTab = 1 },
                         )
                     } else {
                         LocalNetworkSection(
@@ -538,6 +539,7 @@ private fun CloudSection(
     filaments: Map<String, world.yemyat.slicepilot.cloud.FilamentInfo>,
     selectedPrinter: ConnectedPrinter?,
     onAddPrinter: () -> Unit = {},
+    onSwitchToLocalNetwork: () -> Unit = {},
 ) {
     val demoMode by vm.demoModeState.collectAsStateWithLifecycle()
     if (!vm.cloudLoggedIn) {
@@ -637,6 +639,36 @@ private fun CloudSection(
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Surface(
+            shape = RoundedCornerShape(Radius.md),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    Icons.Filled.Wifi,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    "On home Wi-Fi? Print over Local Network without signing in.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onSwitchToLocalNetwork,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text("Use Wi-Fi", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
         if (vm.socialSignInAvailable) {
             // Elegoo's own Google flow, opened in a browser tab: the token comes back on the
             // world.yemyat.slicepilot://social/google link (MainActivity → vm.completeSocialSignIn).

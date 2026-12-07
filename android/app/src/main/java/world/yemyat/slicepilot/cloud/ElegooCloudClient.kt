@@ -286,13 +286,22 @@ class ElegooCloudClient(
         val extraTopicFilters: List<String> = emptyList(),
     )
 
+    companion object {
+        /**
+         * Uses the ElegooSlicer platform MQTT client ID convention (`elegooslicer_<platform>_<uid>`)
+         * so SlicePilot does not collide with the Matrix mobile app (`elegooapp...`) or desktop
+         * ElegooSlicer (`elegooslicer_win/mac/linux_...`) on the cloud MQTT broker.
+         */
+        internal fun buildCloudMqttClientId(userId: String): String = "elegooslicer_android_${userId.trim()}"
+    }
+
     suspend fun getMqttConfig(): CloudResult<MqttConfig> =
         withContext(Dispatchers.IO) {
             if (!auth.tokenUsable()) auth.refreshTokens()
             try {
                 val userId = auth.userId
                 if (userId.isBlank()) return@withContext CloudResult.Err("mqtt: no userId")
-                val clientId = "elegooapp$userId-${System.currentTimeMillis()}"
+                val clientId = buildCloudMqttClientId(userId)
                 val json =
                     getRaw(
                         gateway + deviceApi + "/mqtt-link/mqtt-client?mqttClientId=$clientId",

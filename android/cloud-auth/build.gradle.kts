@@ -20,6 +20,12 @@ fun secret(key: String): String =
         ?: buildSecrets.getProperty(key)
         ?: error("Missing build secret '$key'. Provide it via secrets/build.properties, -P$key, or env $key.")
 
+fun optionalSecret(key: String): String =
+    providers.gradleProperty(key).orNull
+        ?: System.getenv(key)
+        ?: buildSecrets.getProperty(key)
+        ?: ""
+
 fun ktLiteral(v: String): String =
     "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
 
@@ -37,6 +43,7 @@ android {
         buildConfigField("String", "CLOUD_LOGIN_URL_CHINA", ktLiteral(secret("CLOUD_LOGIN_URL_CHINA")))
         buildConfigField("String", "CLOUD_COOKIE_DOMAINS", ktLiteral(secret("CLOUD_COOKIE_DOMAINS")))
         buildConfigField("String", "CLOUD_CLIENT_ID", ktLiteral(secret("CLOUD_CLIENT_ID")))
+        buildConfigField("String", "CLOUD_LEGACY_CLIENT_ID", ktLiteral(optionalSecret("CLOUD_LEGACY_CLIENT_ID")))
         buildConfigField("String", "CLOUD_OAUTH_CLIENT_ID", ktLiteral(secret("CLOUD_OAUTH_CLIENT_ID")))
         buildConfigField("String", "CLOUD_RSA_PUBLIC_KEY", ktLiteral(secret("CLOUD_RSA_PUBLIC_KEY")))
     }

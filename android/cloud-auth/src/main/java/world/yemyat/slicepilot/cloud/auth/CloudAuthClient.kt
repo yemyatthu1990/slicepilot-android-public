@@ -41,6 +41,7 @@ class CloudAuthClient(
 
     private val accountApi = "/api/v1/account-center-server"
     private val clientId = BuildConfig.CLOUD_CLIENT_ID
+    private val legacyClientId = BuildConfig.CLOUD_LEGACY_CLIENT_ID
 
     private companion object {
         val FALLBACK_PUBLIC_KEY = BuildConfig.CLOUD_RSA_PUBLIC_KEY
@@ -67,6 +68,15 @@ class CloudAuthClient(
     var refreshToken: String?
         get() = SecureTokenStore.getString(prefs, "refresh_token")
         private set(v) = SecureTokenStore.putString(prefs, "refresh_token", v)
+
+    var tokenClientId: String?
+        get() = prefs.getString("token_client_id", null)
+        private set(v) =
+            if (v.isNullOrBlank()) {
+                prefs.edit().remove("token_client_id").apply()
+            } else {
+                prefs.edit().putString("token_client_id", v).apply()
+            }
 
     var userId: String
         get() = prefs.getString("user_id", "") ?: ""
@@ -333,6 +343,7 @@ class CloudAuthClient(
     ) {
         accessToken = data.token
         refreshToken = data.refreshToken.ifBlank { null }
+        tokenClientId = clientId
         accessTokenExpire = data.accessTokenExpireTime
         email = data.email.ifBlank { emailIfBlank }.ifBlank { email }
         nickname = data.nickname.ifBlank { nicknameIfBlank }.ifBlank { nickname }
@@ -345,25 +356,46 @@ class CloudAuthClient(
             refreshMutex.withLock {
                 if (tokenUsable()) return@withLock true
                 val rt = refreshToken ?: return@withLock false
-                try {
-                    val resp =
-                        apiPost(
-                            accountApi + "/account-auth/token/refresh",
-                            JSONObject().put("refreshToken", rt).put("clientId", clientId),
-                            authed = false,
-                        )
-                    if (!isSuccess(resp)) return@withLock false
-                    val data = resp.optJSONObject("data") ?: return@withLock false
-                    val token = data.optString("accessToken", "")
-                    if (token.isBlank()) return@withLock false
-                    accessToken = token
-                    data.optString("refreshToken").takeIf { it.isNotBlank() }?.let { refreshToken = it }
-                    accessTokenExpire = data.optLong("accessTokenExpireTime", 0L)
-                    true
-                } catch (e: Exception) {
+                val primaryClientId =
+                    CloudSessionClientId.resolveForRefresh(
+                        storedClientId = tokenClientId,
+                        currentClientId = clientId,
+                        legacyClientId = legacyClientId,
+                    )
+                if (attemptRefresh(rt, primaryClientId)) return@withLock true
+                val fallbackClientId = CloudSessionClientId.fallbackForRefresh(primaryClientId, clientId)
+                if (fallbackClientId != null && attemptRefresh(rt, fallbackClientId)) return@withLock true
+                false
+            }
+        }
+
+    private suspend fun attemptRefresh(
+        rt: String,
+        refreshClientId: String,
+    ): Boolean =
+        try {
+            val resp =
+                apiPost(
+                    accountApi + "/account-auth/token/refresh",
+                    JSONObject().put("refreshToken", rt).put("clientId", refreshClientId),
+                    authed = false,
+                )
+            if (!isSuccess(resp)) {
+                false
+            } else {
+                val parsed = CloudLoginData.from(resp)
+                if (parsed == null || parsed.token.isBlank()) {
                     false
+                } else {
+                    accessToken = parsed.token
+                    parsed.refreshToken.takeIf { it.isNotBlank() }?.let { refreshToken = it }
+                    tokenClientId = refreshClientId
+                    accessTokenExpire = parsed.accessTokenExpireTime
+                    true
                 }
             }
+        } catch (e: Exception) {
+            false
         }
 
     suspend fun checkSession(): CloudAuthResult<CloudAuthUser> =

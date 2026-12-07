@@ -44,6 +44,14 @@ def repo_root() -> Path:
     return Path(out)
 
 
+PUBLIC_CLIENT_ID_VALUES = {
+    "account",
+    "slicer",
+    "nexprint",
+    "satellite",
+}
+
+
 def load_local_secrets(root: Path) -> list[tuple[str, str]]:
     """Loads non-URL secret values from secrets/build.properties if present locally."""
     props_path = root / "secrets" / "build.properties"
@@ -60,6 +68,8 @@ def load_local_secrets(root: Path) -> list[tuple[str, str]]:
         if not value or len(value) < 4:
             continue
         if value.startswith("http://") or value.startswith("https://"):
+            continue
+        if key in {"CLOUD_CLIENT_ID", "CLOUD_OAUTH_CLIENT_ID"} and value.lower() in PUBLIC_CLIENT_ID_VALUES:
             continue
         if "BEGIN PUBLIC KEY" in value:
             # Check inner base64 chunks so single-line or multi-line PEM blocks are caught.
