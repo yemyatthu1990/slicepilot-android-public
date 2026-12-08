@@ -55,13 +55,17 @@ public struct GcodeSegment: Hashable, Sendable {
     public let part: GcodePart
     public let tool: UInt8
     public let speedMmS: Float
+    public let width: Float
+    public let height: Float
 
     public init(
         x0: Float, y0: Float, z0: Float,
         x1: Float, y1: Float, z1: Float,
         part: GcodePart,
         tool: UInt8 = 0,
-        speedMmS: Float = 0
+        speedMmS: Float = 0,
+        width: Float = 0.45,
+        height: Float = 0.20
     ) {
         self.x0 = x0
         self.y0 = y0
@@ -72,6 +76,8 @@ public struct GcodeSegment: Hashable, Sendable {
         self.part = part
         self.tool = tool
         self.speedMmS = speedMmS
+        self.width = width
+        self.height = height
     }
 }
 
@@ -156,20 +162,22 @@ public struct GcodeToolpath: Hashable, Sendable {
 }
 
 public enum GcodeToolpathParser {
-    private static let maxTotalSegments = 300_000
-    private static let maxTravelPerLayer = 600
+    private static let maxTotalSegments = 200_000
+    private static let maxTravelPerLayer = 800
 
-    /// Parses a sliced `.gcode` file into per-layer 3D extruded segments, travel moves,
-    /// feedrate speed ranges, present feature types, and thermal/bounds safety metrics.
-    public static func parse(url: URL) -> GcodeToolpath {
+    /// Parses a sliced `.gcode` file into per-layer 3D extruded segments (carrying real line
+    /// width and layer height for solid 3D ribbon rendering), travel moves, feedrate speed
+    /// ranges, present feature types, and thermal/bounds safety metrics.
+    public static func parse(url: URL, defaultWidth: Float = 0.45) -> GcodeToolpath {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
             return GcodeToolpath(layers: [], minX: 0, minY: 0, maxX: 0, maxY: 0, maxZ: 0)
         }
 
         let byteCount = text.utf8.count
-        let minSegLenSq: Float = byteCount > 10_000_000 ? 1.2 : (byteCount > 4_000_000 ? 0.45 : (byteCount > 1_500_000 ? 0.16 : 0.04))
-        let dropInfill = byteCount > 6_000_000
-        let outerWallsOnly = byteCount > 16_000_000
+        var minSegLenSq: Float = byteCount > 20_000_000 ? 1.69 : (byteCount > 10_000_000 ? 0.72 : (byteCount > 4_000_000 ? 0.20 : 0.0625))
+        var dropInfill = byteCount > 4_000_000
+        var dropInnerWall = byteCount > 10_000_000
+        var layerStride = byteCount > 20_000_000 ? 2 : 1
 
         var x: Float = 0
         var y: Float = 0
@@ -177,6 +185,10 @@ public enum GcodeToolpathParser {
         var e: Float = 0
         var feedMmS: Float = 60
         var layerZ: Float = 0
+        var prevLayerZ: Float = 0
+        var currentWidth: Float = defaultWidth
+        var currentThickness: Float = 0.20
+        var sawExplicitThickness = false
         var relativePos = false
         var relativeExt = false
         var currentPart: GcodePart = .outerWall
@@ -187,6 +199,9 @@ public enum GcodeToolpathParser {
         var curSegments: [GcodeSegment] = []
         var curTravels: [GcodeTravelSegment] = []
         var totalSegments = 0
+        var rawLayerIndex = 0
+        var sawExtrusionInLayer = false
+        var seenLayerMarker = false
         var inCustomStartEnd = false
 
         var minX = Float.greatestFiniteMagnitude
@@ -213,20 +228,66 @@ public enum GcodeToolpathParser {
         var penZ: Float = 0
         var hasPositioned = false
 
-        func flushLayer() {
+        func clearPreLayerPurge() {
             penDown = false
-            guard !curSegments.isEmpty else {
-                curTravels.removeAll(keepingCapacity: true)
-                return
-            }
-            layers.append(GcodeLayerToolpath(
-                index: layers.count + 1,
-                z: layerZ,
-                segments: curSegments,
-                travelSegments: curTravels
-            ))
             curSegments.removeAll(keepingCapacity: true)
             curTravels.removeAll(keepingCapacity: true)
+            totalSegments = 0
+            sawExtrusionInLayer = false
+            minX = Float.greatestFiniteMagnitude
+            minY = Float.greatestFiniteMagnitude
+            maxX = -Float.greatestFiniteMagnitude
+            maxY = -Float.greatestFiniteMagnitude
+            maxZ = 0
+            minSpeed = Float.greatestFiniteMagnitude
+            maxSpeed = 0
+            presentParts.removeAll(keepingCapacity: true)
+        }
+
+        func flushLayer() {
+            penDown = false
+            let hadExtrusion = sawExtrusionInLayer
+            sawExtrusionInLayer = false
+            if !curSegments.isEmpty {
+                layers.append(GcodeLayerToolpath(
+                    index: layers.count + 1,
+                    z: layerZ,
+                    segments: curSegments,
+                    travelSegments: curTravels
+                ))
+                curSegments.removeAll(keepingCapacity: true)
+                curTravels.removeAll(keepingCapacity: true)
+                if layerZ > prevLayerZ {
+                    if !sawExplicitThickness && prevLayerZ > 0.01 {
+                        let dz = layerZ - prevLayerZ
+                        if dz >= 0.05 && dz <= 0.65 {
+                            currentThickness = dz
+                        }
+                    }
+                    prevLayerZ = layerZ
+                }
+            } else {
+                curTravels.removeAll(keepingCapacity: true)
+            }
+            if hadExtrusion {
+                rawLayerIndex += 1
+                // Dynamically adapt LOD if a dense file nears the ribbon vertex budget so
+                // 100% of upper layers still render solidly without blowing GPU memory.
+                if totalSegments > 155_000 {
+                    dropInfill = true
+                    dropInnerWall = true
+                    minSegLenSq = max(minSegLenSq, 1.96)
+                    layerStride = max(layerStride, 3)
+                } else if totalSegments > 115_000 {
+                    dropInfill = true
+                    dropInnerWall = true
+                    minSegLenSq = max(minSegLenSq, 1.21)
+                    layerStride = max(layerStride, 2)
+                } else if totalSegments > 75_000 {
+                    dropInfill = true
+                    minSegLenSq = max(minSegLenSq, 0.49)
+                }
+            }
         }
 
         func addSegment(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float) {
@@ -237,28 +298,31 @@ public enum GcodeToolpathParser {
             if y0 > maxY { maxY = y0 }; if y1 > maxY { maxY = y1 }
             if z1 > maxZ { maxZ = z1 }
 
+            sawExtrusionInLayer = true
+            if rawLayerIndex % layerStride != 0 { penDown = false; return }
             if dropInfill && currentPart == .infill { penDown = false; return }
-            if outerWallsOnly && currentPart == .innerWall { penDown = false; return }
+            if dropInnerWall && currentPart == .innerWall { penDown = false; return }
+            if totalSegments >= maxTotalSegments { return }
             if !penDown || abs(x0 - penX) > 0.05 || abs(y0 - penY) > 0.05 || abs(z0 - penZ) > 0.05 {
                 penX = x0; penY = y0; penZ = z0; penDown = true
             }
             let dx = x1 - penX
             let dy = y1 - penY
             let dz = z1 - penZ
-            let adaptiveMinLenSq: Float = totalSegments > 220_000 ? max(minSegLenSq, 1.8) : minSegLenSq
-            if dx * dx + dy * dy + dz * dz < adaptiveMinLenSq { return }
-            // Keep upper layers visible by skipping only infill/innerWall near the cap instead of stopping all layers.
-            if totalSegments >= maxTotalSegments && (currentPart == .infill || currentPart == .innerWall) {
-                return
-            }
+            // Slightly coarser coalescing on organic/tree supports when LOD is elevated.
+            let thresholdSq = (currentPart == .support && layerStride > 1) ? minSegLenSq * 1.6 : minSegLenSq
+            if dx * dx + dy * dy + dz * dz < thresholdSq { return }
             let clampedSpeed = feedMmS.isFinite && feedMmS > 0 ? feedMmS : 60
+            let wallHeight = min(2.0, max(0.05, currentThickness * Float(layerStride)))
             curSegments.append(
                 GcodeSegment(
                     x0: penX, y0: penY, z0: penZ,
                     x1: x1, y1: y1, z1: z1,
                     part: currentPart,
                     tool: currentTool,
-                    speedMmS: clampedSpeed
+                    speedMmS: clampedSpeed,
+                    width: currentWidth,
+                    height: wallHeight
                 )
             )
             presentParts.insert(currentPart)
@@ -269,11 +333,11 @@ public enum GcodeToolpathParser {
         }
 
         func addTravel(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float) {
-            guard hasPositioned, !inCustomStartEnd, z1 > 0.001, curTravels.count < maxTravelPerLayer else { return }
+            guard hasPositioned, !inCustomStartEnd, z1 > 0.001, rawLayerIndex % layerStride == 0, curTravels.count < maxTravelPerLayer else { return }
             let dx = x1 - x0
             let dy = y1 - y0
             let dz = z1 - z0
-            if dx * dx + dy * dy + dz * dz < 0.25 { return }
+            if dx * dx + dy * dy + dz * dz < 0.0625 { return }
             curTravels.append(GcodeTravelSegment(x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1))
         }
 
@@ -282,26 +346,56 @@ public enum GcodeToolpathParser {
             guard !trimmed.isEmpty else { return }
 
             if trimmed.hasPrefix(";") {
-                let comment = trimmed.drop(while: { $0 == ";" || $0 == " " })
-                if comment.hasPrefix("LAYER_CHANGE") {
+                let comment = trimmed.drop(while: { $0 == ";" || $0 == " " || $0 == "\t" })
+                let upper = comment.uppercased()
+                if upper.hasPrefix("HEIGHT:") {
+                    if let v = Float(comment.dropFirst(7).trimmingCharacters(in: .whitespaces)), v.isFinite, (0.02...2.0).contains(v) {
+                        currentThickness = v
+                        sawExplicitThickness = true
+                    }
+                } else if upper.hasPrefix("LAYER_HEIGHT:") {
+                    if let v = Float(comment.dropFirst(13).trimmingCharacters(in: .whitespaces)), v.isFinite, (0.02...2.0).contains(v) {
+                        currentThickness = v
+                        sawExplicitThickness = true
+                    }
+                } else if upper.hasPrefix("LAYER_HEIGHT"), let eq = comment.firstIndex(of: "=") {
+                    if let v = Float(comment[comment.index(after: eq)...].trimmingCharacters(in: .whitespaces)), v.isFinite, (0.02...2.0).contains(v) {
+                        currentThickness = v
+                        sawExplicitThickness = true
+                    }
+                } else if upper.hasPrefix("WIDTH:") {
+                    if let v = Float(comment.dropFirst(6).trimmingCharacters(in: .whitespaces)), v.isFinite, (0.05...3.0).contains(v) {
+                        currentWidth = v
+                    }
+                } else if upper.hasPrefix("LINE_WIDTH:") {
+                    if let v = Float(comment.dropFirst(11).trimmingCharacters(in: .whitespaces)), v.isFinite, (0.05...3.0).contains(v) {
+                        currentWidth = v
+                    }
+                } else if isLayerChangeComment(upper) {
+                    if !seenLayerMarker && layers.isEmpty && isPreLayerZeroPurge(upper, inCustomFeature: inCustomStartEnd) {
+                        clearPreLayerPurge()
+                    } else {
+                        flushLayer()
+                    }
+                    seenLayerMarker = true
                     inCustomStartEnd = false
-                    flushLayer()
-                } else if comment.hasPrefix("Z:") {
+                } else if upper.hasPrefix("Z:") {
                     if let val = Float(comment.dropFirst(2).trimmingCharacters(in: .whitespaces)), val.isFinite {
                         layerZ = val
                     }
-                } else if comment.hasPrefix("TYPE:") {
-                    let kind = comment.dropFirst(5).trimmingCharacters(in: .whitespaces).lowercased()
+                } else if upper.hasPrefix("TYPE:") || upper.hasPrefix("FEATURE:") {
+                    penDown = false
+                    let colon = comment.firstIndex(of: ":")!
+                    let kind = comment[comment.index(after: colon)...].trimmingCharacters(in: .whitespaces).lowercased()
                     inCustomStartEnd = kind.contains("custom")
                     currentPart = classifyFeature(kind)
-                } else if comment.hasPrefix("filament_colour"), filamentColors.isEmpty {
-                    if let eq = comment.firstIndex(of: "=") {
-                        let rhs = comment[comment.index(after: eq)...]
-                        filamentColors = rhs
-                            .split(whereSeparator: { $0 == ";" || $0 == "|" || $0 == "," })
-                            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"")) }
-                            .filter { !$0.isEmpty }
-                    }
+                } else if (upper.hasPrefix("FILAMENT_COLOUR") || upper.hasPrefix("FILAMENT_COLOR")), let eq = comment.firstIndex(of: "=") {
+                    let rhs = comment[comment.index(after: eq)...]
+                    let parsed = rhs
+                        .split(whereSeparator: { $0 == ";" || $0 == "|" || $0 == "," })
+                        .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " \"")) }
+                        .filter { !$0.isEmpty }
+                    if !parsed.isEmpty { filamentColors = parsed }
                 }
                 return
             }
@@ -457,6 +551,7 @@ public enum GcodeToolpathParser {
 
             default:
                 if upperFirst.hasPrefix("T"), let t = UInt8(upperFirst.dropFirst()) {
+                    penDown = false
                     currentTool = t
                 }
             }
@@ -496,6 +591,25 @@ public enum GcodeToolpathParser {
             presentParts: presentParts,
             safety: safety
         )
+    }
+
+    private static func isLayerChangeComment(_ upper: String) -> Bool {
+        if upper.contains("LAYER_CHANGE") || upper.contains("CHANGE_LAYER") { return true }
+        if upper.hasPrefix("LAYER:") || upper.hasPrefix("LAYER ") {
+            let rest = upper.dropFirst(6).trimmingCharacters(in: .whitespaces)
+            if let first = rest.first, first.isNumber || first == "-" {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isPreLayerZeroPurge(_ upper: String, inCustomFeature: Bool) -> Bool {
+        if inCustomFeature { return true }
+        if upper.hasPrefix("LAYER:") || upper.hasPrefix("LAYER ") {
+            return upper.dropFirst(6).trimmingCharacters(in: .whitespaces) == "0"
+        }
+        return false
     }
 
     private static func classifyFeature(_ kind: String) -> GcodePart {

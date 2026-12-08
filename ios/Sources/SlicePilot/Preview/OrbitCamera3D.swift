@@ -13,13 +13,18 @@ struct OrbitCamera3D {
     var distance: Float = 260
     var azimuth: Float = -0.68      // radians around Z (front-right 3/4 view)
     var elevation: Float = 0.50     // radians above XY bed plane
-    var minDistance: Float = 28
+    var minDistance: Float = 12
     var maxDistance: Float = 1200
 
-    mutating func frame(center: SIMD3<Float>, radius: Float) {
+    mutating func frame(center: SIMD3<Float>, radius: Float, aspect: Float = 1.0) {
         target = center
-        let r = max(radius, 12)
-        distance = min(maxDistance, max(minDistance, r * 3.1))
+        let r = max(radius, 10)
+        let fovV: Float = .pi / 4.2
+        let safeAspect = max(aspect, 0.35)
+        let fovH = 2.0 * atan(tan(fovV * 0.5) * safeAspect)
+        let fovFit = min(fovV, fovH)
+        let fitDist = (r / max(sin(fovFit * 0.5), 0.1)) * 1.22
+        distance = min(maxDistance, max(minDistance, fitDist))
         azimuth = -0.68
         elevation = 0.48
     }
@@ -57,7 +62,7 @@ struct OrbitCamera3D {
 
     func projectionMatrix(aspect: Float, fovYRadians: Float = .pi / 4.2) -> simd_float4x4 {
         let safeAspect = max(aspect, 0.1)
-        let near = max(0.5, distance * 0.01)
+        let near = max(0.15, distance * 0.008)
         let far = max(1600, distance * 8)
         return Self.perspectiveMetal(fovY: fovYRadians, aspect: safeAspect, near: near, far: far)
     }

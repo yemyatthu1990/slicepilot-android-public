@@ -521,6 +521,7 @@ struct SliceFlowView: View {
                 isolateLayer: vm.isolateLayer,
                 pathProgress: Float(vm.pathProgress),
                 plateColorHex: setup.plateColorHex(for: setup.setupPlate),
+                defaultFilamentColorHex: setup.config.filamentColor ?? "#D94F3D",
                 darkBackground: darkViewport
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)

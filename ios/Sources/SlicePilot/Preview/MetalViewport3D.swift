@@ -84,6 +84,7 @@ struct GcodePreview3DView: View {
     var isolateLayer: Bool = false
     var pathProgress: Float = 1.0
     var plateColorHex: String = "#2A2F38"
+    var defaultFilamentColorHex: String = "#D94F3D"
     var darkBackground: Bool = false
 
     @State private var metalUnavailable = false
@@ -101,6 +102,7 @@ struct GcodePreview3DView: View {
                     isolateLayer: isolateLayer,
                     pathProgress: pathProgress,
                     plateColorHex: plateColorHex,
+                    defaultFilamentColorHex: defaultFilamentColorHex,
                     darkBackground: darkBackground,
                     onUnavailable: { metalUnavailable = true }
                 )
@@ -134,15 +136,35 @@ private struct LineVertex {
     var color: SIMD4<Float>
 }
 
+private struct RibbonVertex {
+    var x: Float
+    var y: Float
+    var z: Float
+    var r: UInt8
+    var g: UInt8
+    var b: UInt8
+    var a: UInt8
+}
+
 private struct MeshUniforms {
     var model: simd_float4x4
     var viewProj: simd_float4x4
     var color: SIMD4<Float>
     var plateMinMax: SIMD4<Float> // (minX, minY, maxX, maxY)
+    var cameraPos: SIMD4<Float> = .zero
     var plateEdge: Float
     var revealZ: Float = 1.0e9
     var _pad1: Float = 0
     var _pad2: Float = 0
+}
+
+private struct RibbonUniforms {
+    var viewProj: simd_float4x4
+    var cameraPos: SIMD4<Float>
+    var dimFactor: Float = 0
+    var _pad1: Float = 0
+    var _pad2: Float = 0
+    var _pad3: Float = 0
 }
 
 private struct LineUniforms {
@@ -163,18 +185,19 @@ enum ViewportColors {
     }
 
     static func lineTypeColor(_ part: GcodePart) -> SIMD4<Float> {
+        // Matches Android `GcodePreviewParser.lineTypeColor` high-contrast slicer palette.
         switch part {
-        case .outerWall: return SIMD4<Float>(0.90, 0.34, 0.24, 1.0)       // Vermillion
-        case .innerWall: return SIMD4<Float>(0.95, 0.64, 0.24, 0.95)      // Warm amber
-        case .topShell: return SIMD4<Float>(0.91, 0.78, 0.29, 1.0)        // LanternGold
-        case .bottomShell: return SIMD4<Float>(0.18, 0.56, 0.52, 1.0)     // RiverTeal
-        case .infill: return SIMD4<Float>(0.76, 0.44, 0.24, 0.85)         // Terracotta
-        case .overhang: return SIMD4<Float>(0.22, 0.52, 0.92, 1.0)        // Cobalt blue
-        case .bridge: return SIMD4<Float>(0.22, 0.78, 0.88, 1.0)          // Bright cyan
-        case .support: return SIMD4<Float>(0.56, 0.42, 0.66, 0.85)        // PlumMist
-        case .supportInterface: return SIMD4<Float>(0.42, 0.68, 0.44, 0.9)// MossGreen
-        case .brim: return SIMD4<Float>(0.36, 0.74, 0.48, 0.90)           // Mint green
-        case .other: return SIMD4<Float>(0.65, 0.68, 0.74, 0.90)
+        case .outerWall: return SIMD4<Float>(0.95, 0.49, 0.14, 1.0)        // Vivid orange
+        case .innerWall: return SIMD4<Float>(0.91, 0.72, 0.29, 1.0)        // Warm gold
+        case .topShell: return SIMD4<Float>(0.55, 0.36, 0.96, 1.0)         // Purple
+        case .bottomShell: return SIMD4<Float>(0.08, 0.72, 0.65, 1.0)      // Teal
+        case .infill: return SIMD4<Float>(0.85, 0.27, 0.24, 1.0)           // Brick red
+        case .overhang: return SIMD4<Float>(0.15, 0.39, 0.92, 1.0)         // Royal blue
+        case .bridge: return SIMD4<Float>(0.02, 0.71, 0.83, 1.0)           // Bright cyan
+        case .support: return SIMD4<Float>(0.18, 0.72, 0.35, 1.0)          // Emerald green
+        case .supportInterface: return SIMD4<Float>(0.95, 0.55, 0.15, 1.0) // Amber
+        case .brim: return SIMD4<Float>(0.36, 0.74, 0.48, 1.0)             // Mint green
+        case .other: return SIMD4<Float>(0.45, 0.52, 0.62, 1.0)            // Slate
         }
     }
 
@@ -209,7 +232,8 @@ enum ViewportColors {
     static func toolpathColor(
         segment: GcodeSegment,
         mode: GcodeColorMode,
-        toolpath: GcodeToolpath
+        toolpath: GcodeToolpath,
+        defaultFilamentRGB: SIMD3<Float> = SIMD3<Float>(0.85, 0.31, 0.24)
     ) -> SIMD4<Float> {
         switch mode {
         case .lineType:
@@ -217,13 +241,22 @@ enum ViewportColors {
         case .speed:
             return speedColor(segment.speedMmS, minSpeed: toolpath.minSpeedMmS, maxSpeed: toolpath.maxSpeedMmS)
         case .filament:
+            // Matches Android `PreviewGeometry.colorFor`: supports stay distinctly tinted even in Filament mode.
+            if segment.part == .support {
+                return SIMD4<Float>(0.18, 0.72, 0.35, 1.0)
+            }
+            if segment.part == .supportInterface {
+                return SIMD4<Float>(0.95, 0.55, 0.15, 1.0)
+            }
+            let c: SIMD3<Float>
             if !toolpath.filamentColors.isEmpty {
                 let idx = min(Int(segment.tool), toolpath.filamentColors.count - 1)
-                let c = rgb(hex: toolpath.filamentColors[idx], fallback: SIMD3<Float>(0.85, 0.31, 0.24))
-                let shade: Float = segment.part == .support ? 0.72 : (segment.part == .infill ? 0.86 : 1.0)
-                return SIMD4<Float>(c.x * shade, c.y * shade, c.z * shade, 1.0)
+                c = rgb(hex: toolpath.filamentColors[idx], fallback: defaultFilamentRGB)
+            } else {
+                c = defaultFilamentRGB
             }
-            return lineTypeColor(segment.part)
+            let shade: Float = segment.part == .infill ? 0.86 : 1.0
+            return SIMD4<Float>(c.x * shade, c.y * shade, c.z * shade, 1.0)
         }
     }
 
@@ -246,14 +279,19 @@ private final class MetalPipelineCache {
     static let shared = MetalPipelineCache()
 
     static var isAvailable: Bool {
-        shared.device != nil && shared.meshPipeline != nil && shared.linePipeline != nil
+        shared.device != nil
+            && shared.meshPipeline != nil
+            && shared.ribbonPipeline != nil
+            && shared.linePipeline != nil
     }
 
     let device: MTLDevice?
     let commandQueue: MTLCommandQueue?
     let meshPipeline: MTLRenderPipelineState?
+    let ribbonPipeline: MTLRenderPipelineState?
     let linePipeline: MTLRenderPipelineState?
     let depthState: MTLDepthStencilState?
+    let sampleCount: Int
 
     private static let shaderSource = """
     #include <metal_stdlib>
@@ -269,6 +307,7 @@ private final class MetalPipelineCache {
         float4x4 viewProj;
         float4 color;
         float4 plateMinMax;
+        float4 cameraPos;
         float plateEdge;
         float revealZ;
         float pad1;
@@ -310,6 +349,7 @@ private final class MetalPipelineCache {
         if (in.worldPos.z > u.revealZ) {
             discard_fragment();
         }
+        float3 viewDir = normalize(u.cameraPos.xyz - in.worldPos);
         float3 n = in.worldNormal;
         if (dot(n, n) > 0.0001) {
             n = normalize(n);
@@ -317,9 +357,11 @@ private final class MetalPipelineCache {
             bool flip = mirrored ? frontFacing : !frontFacing;
             if (flip) { n = -n; }
         } else {
-            float3 fn = cross(dfdx(in.worldPos), dfdy(in.worldPos));
+            // Metal screen-Y runs top-to-bottom, so dfdy x dfdx faces outward toward the viewer.
+            float3 fn = cross(dfdy(in.worldPos), dfdx(in.worldPos));
             float len2 = dot(fn, fn);
             n = len2 > 1e-12 ? fn * rsqrt(len2) : float3(0.0, 0.0, 1.0);
+            if (dot(n, viewDir) < 0.0) { n = -n; }
         }
         float3 keyDir = normalize(float3(0.55, 0.20, 0.85));
         float3 fillDir = normalize(float3(-0.45, -0.55, 0.40));
@@ -327,6 +369,12 @@ private final class MetalPipelineCache {
         float fill = max(dot(n, fillDir), 0.0);
         float hemi = 0.38 + 0.20 * (0.5 * n.z + 0.5);
         float3 lit = u.color.rgb * (hemi + key * 0.62 + fill * 0.25);
+
+        if (u.plateEdge <= 0.0) {
+            float3 halfVec = normalize(keyDir + viewDir);
+            float spec = pow(max(dot(n, halfVec), 0.0), 28.0) * 0.10;
+            lit += float3(spec);
+        }
 
         if (u.revealZ < 1.0e8) {
             float band = smoothstep(u.revealZ - 1.2, u.revealZ, in.worldPos.z);
@@ -339,6 +387,67 @@ private final class MetalPipelineCache {
             lit = mix(lit, float3(0.84, 0.87, 0.93), border * 0.85);
         }
         return float4(min(lit, float3(1.0)), u.color.a);
+    }
+
+    // 3D shaded G-code extrusion ribbons: 16-byte vertex (packed_float3 + uchar4 color),
+    // deriving crisp per-face prism normals in the fragment shader via dfdy/dfdx.
+    struct RibbonVertexIn {
+        packed_float3 position;
+        uchar4 color;
+    };
+
+    struct RibbonUniforms {
+        float4x4 viewProj;
+        float4 cameraPos;
+        float dimFactor;
+        float pad1;
+        float pad2;
+        float pad3;
+    };
+
+    struct RibbonVertexOut {
+        float4 clipPos [[position]];
+        float3 worldPos;
+        float4 color;
+    };
+
+    vertex RibbonVertexOut gcode_vertex(
+        const device RibbonVertexIn* verts [[buffer(0)]],
+        constant RibbonUniforms& u         [[buffer(1)]],
+        uint vid                           [[vertex_id]]
+    ) {
+        float3 wp = float3(verts[vid].position);
+        RibbonVertexOut out;
+        out.clipPos = u.viewProj * float4(wp, 1.0);
+        out.worldPos = wp;
+        out.color = float4(verts[vid].color) / 255.0;
+        return out;
+    }
+
+    fragment float4 gcode_fragment(
+        RibbonVertexOut in [[stage_in]],
+        constant RibbonUniforms& u [[buffer(0)]]
+    ) {
+        float3 viewDir = normalize(u.cameraPos.xyz - in.worldPos);
+        float3 fn = cross(dfdy(in.worldPos), dfdx(in.worldPos));
+        float len2 = dot(fn, fn);
+        float3 n = len2 > 1e-12 ? fn * rsqrt(len2) : float3(0.0, 0.0, 1.0);
+        if (dot(n, viewDir) < 0.0) { n = -n; }
+
+        float3 keyDir = normalize(float3(0.55, 0.20, 0.85));
+        float3 fillDir = normalize(float3(-0.45, -0.55, 0.40));
+        float key = max(dot(n, keyDir), 0.0);
+        float fill = max(dot(n, fillDir), 0.0);
+        float hemi = 0.38 + 0.20 * (0.5 * n.z + 0.5);
+
+        float3 base = mix(in.color.rgb, in.color.rgb * 0.45 + float3(0.16), u.dimFactor);
+        float3 lit = base * (hemi + key * 0.62 + fill * 0.25);
+
+        float3 halfVec = normalize(keyDir + viewDir);
+        float spec = pow(max(dot(n, halfVec), 0.0), 24.0) * (0.12 * (1.0 - 0.7 * u.dimFactor));
+        lit += float3(spec);
+
+        return float4(min(lit, float3(1.0)), in.color.a);
     }
 
     struct LineVertexIn {
@@ -377,20 +486,27 @@ private final class MetalPipelineCache {
               let lib = try? dev.makeLibrary(source: Self.shaderSource, options: nil),
               let mv = lib.makeFunction(name: "mesh_vertex"),
               let mf = lib.makeFunction(name: "mesh_fragment"),
+              let gv = lib.makeFunction(name: "gcode_vertex"),
+              let gf = lib.makeFunction(name: "gcode_fragment"),
               let lv = lib.makeFunction(name: "line_vertex"),
               let lf = lib.makeFunction(name: "line_fragment")
         else {
             self.device = nil
             self.commandQueue = nil
             self.meshPipeline = nil
+            self.ribbonPipeline = nil
             self.linePipeline = nil
             self.depthState = nil
+            self.sampleCount = 1
             return
         }
+
+        let msaa = dev.supportsTextureSampleCount(4) ? 4 : 1
 
         let meshDesc = MTLRenderPipelineDescriptor()
         meshDesc.vertexFunction = mv
         meshDesc.fragmentFunction = mf
+        meshDesc.rasterSampleCount = msaa
         meshDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
         meshDesc.colorAttachments[0].isBlendingEnabled = true
         meshDesc.colorAttachments[0].rgbBlendOperation = .add
@@ -401,9 +517,18 @@ private final class MetalPipelineCache {
         meshDesc.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
         meshDesc.depthAttachmentPixelFormat = .depth32Float
 
+        let ribbonDesc = MTLRenderPipelineDescriptor()
+        ribbonDesc.vertexFunction = gv
+        ribbonDesc.fragmentFunction = gf
+        ribbonDesc.rasterSampleCount = msaa
+        ribbonDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
+        ribbonDesc.colorAttachments[0].isBlendingEnabled = false
+        ribbonDesc.depthAttachmentPixelFormat = .depth32Float
+
         let lineDesc = MTLRenderPipelineDescriptor()
         lineDesc.vertexFunction = lv
         lineDesc.fragmentFunction = lf
+        lineDesc.rasterSampleCount = msaa
         lineDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
         lineDesc.colorAttachments[0].isBlendingEnabled = true
         lineDesc.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
@@ -416,7 +541,9 @@ private final class MetalPipelineCache {
 
         self.device = dev
         self.commandQueue = queue
+        self.sampleCount = msaa
         self.meshPipeline = try? dev.makeRenderPipelineState(descriptor: meshDesc)
+        self.ribbonPipeline = try? dev.makeRenderPipelineState(descriptor: ribbonDesc)
         self.linePipeline = try? dev.makeRenderPipelineState(descriptor: lineDesc)
         self.depthState = dev.makeDepthStencilState(descriptor: dsDesc)
     }
@@ -486,6 +613,7 @@ private struct MetalModelRepresentable: UIViewRepresentable {
         let view = MTKView(frame: .zero, device: MetalPipelineCache.shared.device)
         view.colorPixelFormat = .bgra8Unorm
         view.depthStencilPixelFormat = .depth32Float
+        view.sampleCount = MetalPipelineCache.shared.sampleCount
         view.clearColor = ViewportColors.clearColor(darkBackground: darkBackground)
         view.preferredFramesPerSecond = 60
         view.enableSetNeedsDisplay = !autoRotate
@@ -562,6 +690,7 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
     private var gridVertCount: Int = 0
     private var cachedMeshId: Int = 0
     private var cachedVolume: PrintVolume?
+    private var needsInitialFrame: Bool = true
     private weak var mtkView: MTKView?
     private var lastPanPoint: CGPoint = .zero
 
@@ -671,11 +800,23 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
         }
     }
 
-    private func frameCurrentMesh() {
+    private func frameCurrentMesh(aspect: Float? = nil) {
         guard let mesh else { return }
         let plateCenter = SIMD3<Float>(volume.width * 0.5, volume.depth * 0.5, (mesh.maxZ - mesh.minZ) * 0.5)
         let modelR = max(mesh.maxRadius, 18)
-        camera.frame(center: plateCenter, radius: max(modelR * 1.15, min(volume.width, volume.depth) * 0.22))
+        let resolvedAspect: Float = {
+            if let aspect, aspect > 0.1 { return aspect }
+            if let v = mtkView, v.drawableSize.width > 1, v.drawableSize.height > 1 {
+                return Float(v.drawableSize.width / v.drawableSize.height)
+            }
+            return 1.0
+        }()
+        camera.frame(
+            center: plateCenter,
+            radius: max(modelR * 1.05, min(volume.width, volume.depth) * 0.22),
+            aspect: resolvedAspect
+        )
+        needsInitialFrame = (mtkView?.drawableSize.width ?? 0) <= 1
     }
 
     private func rebuildPlateBuffers() {
@@ -754,6 +895,9 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        if needsInitialFrame && size.width > 1 && size.height > 1 {
+            frameCurrentMesh(aspect: Float(size.width / size.height))
+        }
         view.setNeedsDisplay()
     }
 
@@ -788,6 +932,8 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
 
         let aspect = Float(max(view.drawableSize.width, 1) / max(view.drawableSize.height, 1))
         let vp = camera.viewProjectionMatrix(aspect: aspect)
+        let eye = camera.eyePosition
+        let camPos4 = SIMD4<Float>(eye.x, eye.y, eye.z, 1.0)
         enc.setDepthStencilState(depthState)
 
         // 1. Build plate
@@ -797,6 +943,7 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
                 viewProj: vp,
                 color: SIMD4<Float>(plateColor.x, plateColor.y, plateColor.z, 1.0),
                 plateMinMax: SIMD4<Float>(0, 0, volume.width, volume.depth),
+                cameraPos: camPos4,
                 plateEdge: 3.0
             )
             enc.setRenderPipelineState(meshPipe)
@@ -865,6 +1012,7 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
                             viewProj: vp,
                             color: SIMD4<Float>(rgb.x, rgb.y, rgb.z, 1.0),
                             plateMinMax: .zero,
+                            cameraPos: camPos4,
                             plateEdge: 0,
                             revealZ: revealCutoffZ
                         )
@@ -892,6 +1040,7 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
                         viewProj: vp,
                         color: col,
                         plateMinMax: .zero,
+                        cameraPos: camPos4,
                         plateEdge: 0,
                         revealZ: revealCutoffZ
                     )
@@ -926,6 +1075,7 @@ private struct MetalGcodeRepresentable: UIViewRepresentable {
     let isolateLayer: Bool
     let pathProgress: Float
     let plateColorHex: String
+    let defaultFilamentColorHex: String
     let darkBackground: Bool
     let onUnavailable: () -> Void
 
@@ -937,6 +1087,7 @@ private struct MetalGcodeRepresentable: UIViewRepresentable {
         let view = MTKView(frame: .zero, device: MetalPipelineCache.shared.device)
         view.colorPixelFormat = .bgra8Unorm
         view.depthStencilPixelFormat = .depth32Float
+        view.sampleCount = MetalPipelineCache.shared.sampleCount
         view.clearColor = ViewportColors.clearColor(darkBackground: darkBackground)
         view.enableSetNeedsDisplay = true
         view.isPaused = true
@@ -952,6 +1103,7 @@ private struct MetalGcodeRepresentable: UIViewRepresentable {
             isolateLayer: isolateLayer,
             pathProgress: pathProgress,
             plateColorHex: plateColorHex,
+            defaultFilamentColorHex: defaultFilamentColorHex,
             darkBackground: darkBackground,
             view: view
         )
@@ -969,6 +1121,7 @@ private struct MetalGcodeRepresentable: UIViewRepresentable {
             isolateLayer: isolateLayer,
             pathProgress: pathProgress,
             plateColorHex: plateColorHex,
+            defaultFilamentColorHex: defaultFilamentColorHex,
             darkBackground: darkBackground,
             view: uiView
         )
@@ -977,6 +1130,8 @@ private struct MetalGcodeRepresentable: UIViewRepresentable {
 
 @MainActor
 private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
+    private static let vertsPerRibbonSegment = 18 // 6 triangles: top + left wall + right wall
+
     private var camera = OrbitCamera3D()
     private var volume: PrintVolume
     private var maxLayer: Int = 1
@@ -986,6 +1141,7 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
     private var isolateLayer: Bool = false
     private var pathProgress: Float = 1.0
     private var plateColor = SIMD3<Float>(0.18, 0.21, 0.25)
+    private var defaultFilamentRGB = SIMD3<Float>(0.85, 0.31, 0.24)
     private let onUnavailable: () -> Void
 
     private var platePosBuffer: MTLBuffer?
@@ -1002,6 +1158,7 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
     private var cachedRenderKey: String = ""
     private var cachedPathIdentity: Int = 0
     private var cachedVolume: PrintVolume?
+    private var needsInitialFrame: Bool = true
     private var toolpath: GcodeToolpath?
     private weak var mtkView: MTKView?
     private var lastPanPoint: CGPoint = .zero
@@ -1063,6 +1220,7 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
         isolateLayer: Bool,
         pathProgress: Float,
         plateColorHex: String,
+        defaultFilamentColorHex: String,
         darkBackground: Bool,
         view: MTKView
     ) {
@@ -1075,6 +1233,7 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
         self.isolateLayer = isolateLayer
         self.pathProgress = pathProgress
         self.plateColor = ViewportColors.rgb(hex: plateColorHex, fallback: SIMD3<Float>(0.20, 0.22, 0.26))
+        self.defaultFilamentRGB = ViewportColors.rgb(hex: defaultFilamentColorHex, fallback: SIMD3<Float>(0.85, 0.31, 0.24))
         view.clearColor = ViewportColors.clearColor(darkBackground: darkBackground)
 
         if cachedVolume != volume {
@@ -1083,7 +1242,7 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
         }
         let pathId = toolpath.layers.count ^ Int(truncatingIfNeeded: toolpath.maxZ.bitPattern) ^ (toolpath.layers.first?.segments.count ?? 0)
         let hiddenMask = hiddenParts.reduce(0) { $0 | (1 << Int($1.rawValue)) }
-        let renderKey = "\(pathId)|\(colorMode.rawValue)|\(hiddenMask)"
+        let renderKey = "\(pathId)|\(colorMode.rawValue)|\(hiddenMask)|\(defaultFilamentColorHex)"
         if renderKey != cachedRenderKey {
             rebuildToolpathBuffer(toolpath, colorMode: colorMode, hiddenParts: hiddenParts)
             cachedRenderKey = renderKey
@@ -1102,12 +1261,21 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
         view.setNeedsDisplay()
     }
 
-    private func frameToolpath() {
+    private func frameToolpath(aspect: Float? = nil) {
         guard let tp = toolpath else { return }
+        let resolvedAspect: Float = {
+            if let aspect, aspect > 0.1 { return aspect }
+            if let v = mtkView, v.drawableSize.width > 1, v.drawableSize.height > 1 {
+                return Float(v.drawableSize.width / v.drawableSize.height)
+            }
+            return 1.0
+        }()
         camera.frame(
             center: SIMD3<Float>(tp.centerX, tp.centerY, tp.centerZ),
-            radius: max(tp.maxRadius * 1.15, 22)
+            radius: max(tp.maxRadius * 1.05, 18),
+            aspect: resolvedAspect
         )
+        needsInitialFrame = (mtkView?.drawableSize.width ?? 0) <= 1
     }
 
     private func rebuildPlateBuffers() {
@@ -1130,29 +1298,100 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
         }
     }
 
+    private static func quantizeByte(_ v: Float) -> UInt8 {
+        UInt8(min(255, max(0, Int((v * 255.0).rounded()))))
+    }
+
+    /// Builds solid 3D extruded filament ribbons (6 triangles / 18 vertices per segment:
+    /// top face + left/right side walls with true line width & layer height), matching
+    /// Android's `GcodePreviewParser.emitSegment` for rich 3D-shaded layer fidelity.
     private func rebuildToolpathBuffer(
         _ tp: GcodeToolpath,
         colorMode: GcodeColorMode,
         hiddenParts: Set<GcodePart>
     ) {
         guard let dev = MetalPipelineCache.shared.device else { return }
-        var floats: [Float] = []
+        var totalVisibleSegs = 0
+        for layer in tp.layers {
+            for seg in layer.segments where !hiddenParts.contains(seg.part) {
+                totalVisibleSegs += 1
+            }
+        }
+        var verts: [RibbonVertex] = []
+        verts.reserveCapacity(totalVisibleSegs * Self.vertsPerRibbonSegment)
         var ranges: [(start: Int, count: Int)] = []
         ranges.reserveCapacity(tp.layers.count)
-        var vertTotal = 0
+
+        @inline(__always)
+        func push(_ x: Float, _ y: Float, _ z: Float, _ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8) {
+            verts.append(RibbonVertex(x: x, y: y, z: z, r: r, g: g, b: b, a: a))
+        }
+
         for layer in tp.layers {
-            let start = vertTotal
+            let start = verts.count
             for seg in layer.segments {
                 if hiddenParts.contains(seg.part) { continue }
-                let c = ViewportColors.toolpathColor(segment: seg, mode: colorMode, toolpath: tp)
-                floats.append(contentsOf: [seg.x0, seg.y0, seg.z0, c.x, c.y, c.z, c.w])
-                floats.append(contentsOf: [seg.x1, seg.y1, seg.z1, c.x, c.y, c.z, c.w])
-                vertTotal += 2
+                let dx = seg.x1 - seg.x0
+                let dy = seg.y1 - seg.y0
+                let len = (dx * dx + dy * dy).squareRoot()
+                if len <= 1e-4 { continue }
+
+                let invLen = 1.0 / len
+                let halfW = max(0.08, seg.width) * 0.5
+                let px = -dy * invLen * halfW
+                let py = dx * invLen * halfW
+                let wallH = max(0.06, seg.height)
+                let z0 = seg.z0
+                let z1 = seg.z1
+                let zb0 = max(0.0, z0 - wallH)
+                let zb1 = max(0.0, z1 - wallH)
+
+                let c = ViewportColors.toolpathColor(
+                    segment: seg,
+                    mode: colorMode,
+                    toolpath: tp,
+                    defaultFilamentRGB: defaultFilamentRGB
+                )
+                let cr = Self.quantizeByte(c.x)
+                let cg = Self.quantizeByte(c.y)
+                let cb = Self.quantizeByte(c.z)
+                let ca: UInt8 = 255
+
+                let x0p = seg.x0 + px; let y0p = seg.y0 + py
+                let x0m = seg.x0 - px; let y0m = seg.y0 - py
+                let x1p = seg.x1 + px; let y1p = seg.y1 + py
+                let x1m = seg.x1 - px; let y1m = seg.y1 - py
+
+                // Top face (+Z)
+                push(x0p, y0p, z0, cr, cg, cb, ca)
+                push(x0m, y0m, z0, cr, cg, cb, ca)
+                push(x1p, y1p, z1, cr, cg, cb, ca)
+                push(x0m, y0m, z0, cr, cg, cb, ca)
+                push(x1m, y1m, z1, cr, cg, cb, ca)
+                push(x1p, y1p, z1, cr, cg, cb, ca)
+
+                // +p side wall
+                push(x0p, y0p, z0, cr, cg, cb, ca)
+                push(x1p, y1p, z1, cr, cg, cb, ca)
+                push(x1p, y1p, zb1, cr, cg, cb, ca)
+                push(x0p, y0p, z0, cr, cg, cb, ca)
+                push(x1p, y1p, zb1, cr, cg, cb, ca)
+                push(x0p, y0p, zb0, cr, cg, cb, ca)
+
+                // -p side wall
+                push(x0m, y0m, z0, cr, cg, cb, ca)
+                push(x1m, y1m, zb1, cr, cg, cb, ca)
+                push(x1m, y1m, z1, cr, cg, cb, ca)
+                push(x0m, y0m, z0, cr, cg, cb, ca)
+                push(x0m, y0m, zb0, cr, cg, cb, ca)
+                push(x1m, y1m, zb1, cr, cg, cb, ca)
             }
-            ranges.append((start: start, count: vertTotal - start))
+            ranges.append((start: start, count: verts.count - start))
         }
         layerVertexRanges = ranges
-        pathBuffer = floats.isEmpty ? nil : dev.makeBuffer(bytes: floats, length: floats.count * MemoryLayout<Float>.size)
+        pathBuffer = verts.isEmpty
+            ? nil
+            : dev.makeBuffer(bytes: verts, length: verts.count * MemoryLayout<RibbonVertex>.stride)
     }
 
     private func rebuildTravelBuffer(toolpath tp: GcodeToolpath, layerIndex: Int) {
@@ -1169,15 +1408,17 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
         }
         var floats: [Float] = []
         floats.reserveCapacity(travels.count * 14)
-        let c = SIMD4<Float>(0.20, 0.78, 0.96, 0.65)
+        let c = SIMD4<Float>(0.22, 0.74, 0.97, 0.72)
         for t in travels {
-            floats.append(contentsOf: [t.x0, t.y0, t.z0 + 0.08, c.x, c.y, c.z, c.w])
-            floats.append(contentsOf: [t.x1, t.y1, t.z1 + 0.08, c.x, c.y, c.z, c.w])
+            floats.append(contentsOf: [t.x0, t.y0, t.z0 + 0.06, c.x, c.y, c.z, c.w])
+            floats.append(contentsOf: [t.x1, t.y1, t.z1 + 0.06, c.x, c.y, c.z, c.w])
         }
         travelVertexCount = travels.count * 2
         travelBuffer = dev.makeBuffer(bytes: floats, length: floats.count * MemoryLayout<Float>.size)
     }
 
+    /// Solid 3D shaded inverted pyramid nozzle indicator at the active extrusion endpoint
+    /// (matching Android `PreviewGeometry.nozzleMarkerVertices()`).
     private func rebuildNozzleMarker(toolpath tp: GcodeToolpath, layerIndex: Int, progress: Float) {
         guard progress < 0.999,
               let dev = MetalPipelineCache.shared.device,
@@ -1187,7 +1428,9 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
             nozzleMarkerVertCount = 0
             return
         }
-        let visible = tp.layers[layerIndex].segments.filter { !hiddenParts.contains($0.part) }
+        let visible = tp.layers[layerIndex].segments.filter {
+            !hiddenParts.contains($0.part) && hypot($0.x1 - $0.x0, $0.y1 - $0.y0) > 1e-4
+        }
         guard !visible.isEmpty else {
             nozzleMarkerBuffer = nil
             nozzleMarkerVertCount = 0
@@ -1195,33 +1438,36 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
         }
         let idx = min(visible.count - 1, max(0, Int((Float(visible.count) * progress).rounded(.down)) - 1))
         let seg = visible[idx]
-        let tip = SIMD3<Float>(seg.x1, seg.y1, seg.z1)
-        let r: Float = 2.4
-        let h: Float = 7.5
-        let gold = SIMD4<Float>(0.96, 0.78, 0.22, 1.0)
-        let lines: [(SIMD3<Float>, SIMD3<Float>)] = [
-            // Vertical needle + inverted pyramid nozzle cone
-            (tip, tip + SIMD3<Float>(0, 0, h)),
-            (tip, tip + SIMD3<Float>(r, 0, h)),
-            (tip, tip + SIMD3<Float>(-r, 0, h)),
-            (tip, tip + SIMD3<Float>(0, r, h)),
-            (tip, tip + SIMD3<Float>(0, -r, h)),
-            (tip + SIMD3<Float>(r, 0, h), tip + SIMD3<Float>(0, r, h)),
-            (tip + SIMD3<Float>(0, r, h), tip + SIMD3<Float>(-r, 0, h)),
-            (tip + SIMD3<Float>(-r, 0, h), tip + SIMD3<Float>(0, -r, h)),
-            (tip + SIMD3<Float>(0, -r, h), tip + SIMD3<Float>(r, 0, h)),
+        let tx = seg.x1
+        let ty = seg.y1
+        let tz = seg.z1
+        let r: Float = 2.0
+        let h: Float = 6.5
+        // Brand LanternGold (#E8B84B)
+        let cr: UInt8 = 232
+        let cg: UInt8 = 184
+        let cb: UInt8 = 75
+        let ca: UInt8 = 255
+
+        let pts: [(Float, Float, Float)] = [
+            // 4 side faces meeting at tip (tx, ty, tz)
+            (tx, ty, tz), (tx + r, ty + r, tz + h), (tx - r, ty + r, tz + h),
+            (tx, ty, tz), (tx - r, ty + r, tz + h), (tx - r, ty - r, tz + h),
+            (tx, ty, tz), (tx - r, ty - r, tz + h), (tx + r, ty - r, tz + h),
+            (tx, ty, tz), (tx + r, ty - r, tz + h), (tx + r, ty + r, tz + h),
+            // Top cap at z = tz + h
+            (tx - r, ty - r, tz + h), (tx + r, ty - r, tz + h), (tx + r, ty + r, tz + h),
+            (tx - r, ty - r, tz + h), (tx + r, ty + r, tz + h), (tx - r, ty + r, tz + h),
         ]
-        var floats: [Float] = []
-        floats.reserveCapacity(lines.count * 14)
-        for (a, b) in lines {
-            floats.append(contentsOf: [a.x, a.y, a.z, gold.x, gold.y, gold.z, gold.w])
-            floats.append(contentsOf: [b.x, b.y, b.z, gold.x, gold.y, gold.z, gold.w])
-        }
-        nozzleMarkerVertCount = lines.count * 2
-        nozzleMarkerBuffer = dev.makeBuffer(bytes: floats, length: floats.count * MemoryLayout<Float>.size)
+        let verts = pts.map { RibbonVertex(x: $0.0, y: $0.1, z: $0.2, r: cr, g: cg, b: cb, a: ca) }
+        nozzleMarkerVertCount = verts.count
+        nozzleMarkerBuffer = dev.makeBuffer(bytes: verts, length: verts.count * MemoryLayout<RibbonVertex>.stride)
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        if needsInitialFrame && size.width > 1 && size.height > 1 {
+            frameToolpath(aspect: Float(size.width / size.height))
+        }
         view.setNeedsDisplay()
     }
 
@@ -1229,6 +1475,7 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
         let cache = MetalPipelineCache.shared
         guard let queue = cache.commandQueue,
               let meshPipe = cache.meshPipeline,
+              let ribbonPipe = cache.ribbonPipeline,
               let linePipe = cache.linePipeline,
               let depthState = cache.depthState
         else {
@@ -1246,6 +1493,8 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
 
         let aspect = Float(max(view.drawableSize.width, 1) / max(view.drawableSize.height, 1))
         let vp = camera.viewProjectionMatrix(aspect: aspect)
+        let eye = camera.eyePosition
+        let camPos4 = SIMD4<Float>(eye.x, eye.y, eye.z, 1.0)
         enc.setDepthStencilState(depthState)
 
         // 1. Build plate
@@ -1255,6 +1504,7 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
                 viewProj: vp,
                 color: SIMD4<Float>(plateColor.x, plateColor.y, plateColor.z, 1.0),
                 plateMinMax: SIMD4<Float>(0, 0, volume.width, volume.depth),
+                cameraPos: camPos4,
                 plateEdge: 3.0
             )
             enc.setRenderPipelineState(meshPipe)
@@ -1274,43 +1524,60 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
             enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: gridVertCount)
         }
 
-        // 3. Toolpath layers up to `maxLayer` (supporting 1-layer isolation and chronological path scrub)
+        // 3. Solid 3D-shaded extrusion ribbons up to `maxLayer` (supporting 1-layer isolation and nozzle scrub)
         if let pBuf = pathBuffer, !layerVertexRanges.isEmpty {
             let clamped = min(max(maxLayer, 1), layerVertexRanges.count)
             let activeRange = layerVertexRanges[clamped - 1]
-            let activeSegPairs = activeRange.count / 2
-            let visibleActivePairs = pathProgress >= 0.999
-                ? activeSegPairs
-                : max(0, Int((Float(activeSegPairs) * pathProgress).rounded(.down)))
-            let activeVertCount = visibleActivePairs * 2
+            let activeSegCount = activeRange.count / Self.vertsPerRibbonSegment
+            let scrubbing = pathProgress < 0.999
+            let visibleActiveSegs = scrubbing
+                ? max(0, Int((Float(activeSegCount) * pathProgress).rounded(.down)))
+                : activeSegCount
+            let activeVertCount = visibleActiveSegs * Self.vertsPerRibbonSegment
 
-            var lu = LineUniforms(viewProj: vp)
-            enc.setRenderPipelineState(linePipe)
+            enc.setRenderPipelineState(ribbonPipe)
             enc.setVertexBuffer(pBuf, offset: 0, index: 0)
-            enc.setVertexBytes(&lu, length: MemoryLayout<LineUniforms>.size, index: 1)
 
             if isolateLayer {
                 if activeVertCount > 0 {
-                    enc.drawPrimitives(type: .line, vertexStart: activeRange.start, vertexCount: activeVertCount)
+                    var ru = RibbonUniforms(viewProj: vp, cameraPos: camPos4, dimFactor: 0.0)
+                    enc.setVertexBytes(&ru, length: MemoryLayout<RibbonUniforms>.size, index: 1)
+                    enc.setFragmentBytes(&ru, length: MemoryLayout<RibbonUniforms>.size, index: 0)
+                    enc.drawPrimitives(type: .triangle, vertexStart: activeRange.start, vertexCount: activeVertCount)
                 }
             } else {
                 let priorVerts = activeRange.start
                 if priorVerts > 0 {
-                    enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: priorVerts)
+                    // Dim layers below the active layer while scrubbing nozzle moves so the active path pops.
+                    var ruPrior = RibbonUniforms(viewProj: vp, cameraPos: camPos4, dimFactor: scrubbing ? 1.0 : 0.0)
+                    enc.setVertexBytes(&ruPrior, length: MemoryLayout<RibbonUniforms>.size, index: 1)
+                    enc.setFragmentBytes(&ruPrior, length: MemoryLayout<RibbonUniforms>.size, index: 0)
+                    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: priorVerts)
                 }
                 if activeVertCount > 0 {
-                    enc.drawPrimitives(type: .line, vertexStart: activeRange.start, vertexCount: activeVertCount)
+                    var ruActive = RibbonUniforms(viewProj: vp, cameraPos: camPos4, dimFactor: 0.0)
+                    enc.setVertexBytes(&ruActive, length: MemoryLayout<RibbonUniforms>.size, index: 1)
+                    enc.setFragmentBytes(&ruActive, length: MemoryLayout<RibbonUniforms>.size, index: 0)
+                    enc.drawPrimitives(type: .triangle, vertexStart: activeRange.start, vertexCount: activeVertCount)
                 }
             }
 
-            if showTravel, let tBuf = travelBuffer, travelVertexCount > 0 {
-                enc.setVertexBuffer(tBuf, offset: 0, index: 0)
-                enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: travelVertexCount)
+            // 4. Solid 3D gold nozzle cone at the active extrusion tip when scrubbing
+            if let mBuf = nozzleMarkerBuffer, nozzleMarkerVertCount > 0 {
+                var ruNozzle = RibbonUniforms(viewProj: vp, cameraPos: camPos4, dimFactor: 0.0)
+                enc.setVertexBuffer(mBuf, offset: 0, index: 0)
+                enc.setVertexBytes(&ruNozzle, length: MemoryLayout<RibbonUniforms>.size, index: 1)
+                enc.setFragmentBytes(&ruNozzle, length: MemoryLayout<RibbonUniforms>.size, index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: nozzleMarkerVertCount)
             }
 
-            if let mBuf = nozzleMarkerBuffer, nozzleMarkerVertCount > 0 {
-                enc.setVertexBuffer(mBuf, offset: 0, index: 0)
-                enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: nozzleMarkerVertCount)
+            // 5. Optional active-layer travel moves overlay
+            if showTravel, let tBuf = travelBuffer, travelVertexCount > 0 {
+                var lu = LineUniforms(viewProj: vp)
+                enc.setRenderPipelineState(linePipe)
+                enc.setVertexBuffer(tBuf, offset: 0, index: 0)
+                enc.setVertexBytes(&lu, length: MemoryLayout<LineUniforms>.size, index: 1)
+                enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: travelVertexCount)
             }
         }
 
