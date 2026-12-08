@@ -231,8 +231,8 @@ build_blosc() {
   local sp_flags="-target $TARGET -miphoneos-version-min=${DEPLOYMENT:-17.0}"
   common_cmake "$SRC/$V_BLOSC" "$SRC/$V_BLOSC/build" \
     -DBUILD_SHARED=OFF -DBUILD_STATIC=ON -DBUILD_TESTS=OFF -DBUILD_BENCHMARKS=OFF \
-    -DDEPRECATE_HARD=OFF -DCMAKE_C_STANDARD=11 \
-    -DCMAKE_C_FLAGS="-D_GNU_SOURCE $sp_flags -Wno-implicit-function-declaration -Wno-int-conversion -Wno-implicit-int"
+    -DDEPRECATE_HARD=OFF -DPREFER_EXTERNAL_ZLIB=ON -DCMAKE_C_STANDARD=11 \
+    -DCMAKE_C_FLAGS="-D_GNU_SOURCE -Dfdopen=fdopen $sp_flags -Wno-implicit-function-declaration -Wno-int-conversion -Wno-implicit-int"
   cmake --build "$SRC/$V_BLOSC/build" -j"$JOBS" && cmake --install "$SRC/$V_BLOSC/build"
 }
 
