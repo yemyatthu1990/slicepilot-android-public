@@ -60,7 +60,7 @@ jobs:
           python3 ios/scripts/gen_build_secrets.py
 
       - name: Restore iOS native dependency cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         id: ios-deps-cache
         with:
           path: ios/core/prefix/ios-arm64
@@ -70,10 +70,18 @@ jobs:
         if: steps.ios-deps-cache.outputs.cache-hit != 'true'
         run: ios/core/build-deps.sh all
 
+      - name: Save iOS native dependency cache immediately
+        if: steps.ios-deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ios/core/prefix/ios-arm64
+          key: ${{ steps.ios-deps-cache.outputs.cache-primary-key }}
+
       - name: Build libslice_core_ios.a
         run: |
           cmake -S ios/core -B ios/core/build -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE=ios/core/toolchain-arm64-apple-ios.cmake \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/ios/core/toolchain-arm64-apple-ios.cmake" \
+            -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" \
             -DSLICE_IOS_BUILD_DEPS=ON
           cmake --build ios/core/build -j "$(sysctl -n hw.ncpu)"
 
