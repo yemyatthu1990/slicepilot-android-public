@@ -65,7 +65,7 @@ function Footer() {
           <a className="transition-colors hover:text-cream-100" href="/llms.txt">
             llms.txt
           </a>
-          <a className="transition-colors hover:text-cream-100" href="http://yemyat.world/apps/slicepilot/privacy.html">
+          <a className="transition-colors hover:text-cream-100" href="/privacy.html">
             Privacy policy
           </a>
           <a className="transition-colors hover:text-cream-100" href="mailto:thu.yemyat@gmail.com">

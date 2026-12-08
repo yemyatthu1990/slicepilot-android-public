@@ -1,0 +1,7 @@
+version: 1
+bundleID: world.yemyat.slicepilot
+product: SlicePilot
+infoPath: Info.plist
+iconPath: Assets.xcassets/AppIcon.appiconset/AppIcon.png
+resources:
+  - PrivacyInfo.xcprivacy

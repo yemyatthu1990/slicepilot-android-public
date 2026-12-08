@@ -166,7 +166,7 @@ const staticHomeBody = `
     </section>
   </main>
   <footer class="border-t border-ink-800 py-10 text-center text-xs text-cream-500">
-    <p><a href="${PLAY_URL}">Google Play</a> · <a href="${REPO_URL}">GitHub</a> · <a href="/llms.txt">llms.txt</a> · <a href="http://yemyat.world/apps/slicepilot/privacy.html">Privacy policy</a></p>
+    <p><a href="${PLAY_URL}">Google Play</a> · <a href="${REPO_URL}">GitHub</a> · <a href="/llms.txt">llms.txt</a> · <a href="https://slicepilot.eu/privacy.html">Privacy policy</a></p>
     <p class="mt-3">SlicePilot is an independent app and is not affiliated with, endorsed by, or sponsored by MakerWorld, Bambu Lab, Printables, Prusa Research, Thingiverse, Nexprint, or Elegoo.</p>
   </footer>
 </div>`
@@ -404,7 +404,7 @@ function renderGuidePage(guide) {
           <a class="hover:text-cream-100" href="${PLAY_URL}">Google Play</a>
           <a class="hover:text-cream-100" href="${REPO_URL}">GitHub</a>
           <a class="hover:text-cream-100" href="/llms.txt">llms.txt</a>
-          <a class="hover:text-cream-100" href="http://yemyat.world/apps/slicepilot/privacy.html">Privacy policy</a>
+          <a class="hover:text-cream-100" href="https://slicepilot.eu/privacy.html">Privacy policy</a>
         </nav>
         <p class="max-w-2xl text-xs leading-relaxed text-cream-500/60">
           SlicePilot is an independent app. SlicePilot is not affiliated with, endorsed by, or sponsored by

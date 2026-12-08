@@ -1,0 +1,1326 @@
+//
+//  LanPrinterClient.swift
+//
+//  Phase 5.2 port of `LanPrintManager.kt`, `LanPrintMonitor.kt`, and `LanPrintMonitorMoonraker.kt`:
+//  - UDP broadcast discovery for Elegoo CC2 (UDP 52700) and CC1 SDCP (UDP 3000)
+//  - HTTP probe, live status polling, job/temperature/fan/light controls, and multipart G-code
+//    upload + print for OpenCentauri COSMOS and Klipper/Moonraker printers
+//  - Shared CC2 & Moonraker PrintStatus mergers
+//
+
+import CommonCrypto
+import Darwin
+import Foundation
+
+public struct DiscoveredPrinter: Hashable, Identifiable, Sendable {
+    public let id: String
+    public let ip: String
+    public let port: Int
+    public let serial: String
+    public let model: String
+    public let name: String
+    public let lanMode: Bool
+    public let needsAccessCode: Bool
+    public let lanProtocol: PrinterProtocol
+    public let apiKey: String
+
+    public init(
+        id: String,
+        ip: String,
+        port: Int = 80,
+        serial: String = "",
+        model: String = "",
+        name: String = "",
+        lanMode: Bool = true,
+        needsAccessCode: Bool = false,
+        lanProtocol: PrinterProtocol = .moonraker,
+        apiKey: String = ""
+    ) {
+        self.id = id
+        self.ip = ip
+        self.port = port
+        self.serial = serial
+        self.model = model
+        self.name = name
+        self.lanMode = lanMode
+        self.needsAccessCode = needsAccessCode
+        self.lanProtocol = lanProtocol
+        self.apiKey = apiKey
+    }
+
+    public func toConnectedPrinter() -> ConnectedPrinter {
+        ConnectedPrinter(
+            id: id,
+            name: name.isEmpty ? (model.isEmpty ? ip : model) : name,
+            model: model.isEmpty ? "Centauri Carbon 2" : model,
+            online: true,
+            isLocal: true,
+            ip: ip,
+            serial: serial.isEmpty ? nil : serial,
+            port: port,
+            lanProtocol: lanProtocol,
+            apiKey: apiKey
+        )
+    }
+}
+
+public enum LanPrinterError: LocalizedError {
+    case message(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .message(let m): m
+        }
+    }
+}
+
+// MARK: - Status Mergers (`LanPrintMonitor.kt:640` & `LanPrintMonitorMoonraker.kt`)
+
+public enum LanStatusMerger {
+    /// Merges CC2 / Elegoo Cloud report JSON sections into a `PrintStatus` (`LanPrintMonitor.kt:631`).
+    public static func mergeCC2Status(base: PrintStatus, json rawJson: [String: Any]) -> PrintStatus {
+        var json = rawJson
+        if let report = ModelBrowserHTTP.stringValue(json["reportValue"]), report.hasPrefix("{"),
+           let data = report.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        {
+            json = parsed
+        }
+
+        var s = base
+
+        let ps = json["print_status"] as? [String: Any]
+        var stateStr: String? = nil
+        if let ps {
+            if let file = ModelBrowserHTTP.stringValue(ps["filename"]) { s.filename = file }
+            if let cur = ModelBrowserHTTP.intValue(ps["current_layer"]) { s.currentLayer = max(0, cur) }
+            if let tot = ModelBrowserHTTP.intValue(ps["total_layer"]) { s.totalLayer = max(0, tot) }
+            if let elapsed = floatVal(ps["print_duration"]) { s.elapsedSec = max(0, Int(elapsed)) }
+            if let rem = ModelBrowserHTTP.intValue(ps["remaining_time_sec"]) {
+                s.remainingSec = max(0, rem)
+            } else if let totalDur = ModelBrowserHTTP.intValue(ps["total_duration"]), ps["print_duration"] != nil {
+                s.remainingSec = max(0, totalDur - s.elapsedSec)
+            }
+            if let pct = ModelBrowserHTTP.intValue(ps["progress"]) { s.progress = min(100, max(0, pct)) }
+            if let st = ModelBrowserHTTP.stringValue(ps["state"])?.lowercased(), !st.isEmpty {
+                stateStr = st
+            }
+        }
+
+        let ms = json["machine_status"] as? [String: Any]
+        var machineCode: Int? = nil
+        var subCode: Int? = nil
+        if let ms {
+            if let pct = ModelBrowserHTTP.intValue(ms["progress"]) { s.progress = min(100, max(0, pct)) }
+            if ms["status"] != nil { machineCode = ModelBrowserHTTP.intValue(ms["status"]) }
+            if ms["sub_status"] != nil { subCode = ModelBrowserHTTP.intValue(ms["sub_status"]) }
+        }
+
+        if let mapped = mapCC2State(stateStr: stateStr, machineStatus: machineCode, subStatus: subCode, previous: s.state) {
+            s.state = mapped
+        }
+        if stateStr != nil || machineCode != nil || subCode != nil {
+            if machineCode == 5 || subCode == 2901 {
+                s.isLeveling = true
+            } else if subCode == 2902 || s.state.isTerminal || stateStr == "standby" {
+                s.isLeveling = false
+            } else if let m = machineCode, m != 5, subCode != 2901 {
+                s.isLeveling = false
+            }
+        }
+
+        if let ex = json["extruder"] as? [String: Any] {
+            if let t = floatVal(ex["temperature"]) { s.nozzleTemp = t }
+            if let t = floatVal(ex["target"]) { s.nozzleTarget = t }
+        }
+        if let bed = json["heater_bed"] as? [String: Any] {
+            if let t = floatVal(bed["temperature"]) { s.bedTemp = t }
+            if let t = floatVal(bed["target"]) { s.bedTarget = t }
+        }
+        if let gm = (json["gcode_move_inf"] as? [String: Any]) ?? (json["gcode_move"] as? [String: Any]) {
+            if let mode = ModelBrowserHTTP.intValue(gm["speed_mode"]) {
+                s.speedMode = min(3, max(0, mode))
+            }
+        }
+        if let cz = (json["ztemperature_sensor"] as? [String: Any]) ?? (json["chamber"] as? [String: Any]) {
+            if let t = floatVal(cz["temperature"]) { s.chamberTemp = t }
+        }
+        if let fans = json["fans"] as? [String: Any] {
+            if let f = fans["fan"] as? [String: Any], let spd = ModelBrowserHTTP.intValue(f["speed"]) {
+                s.partFanSpeed = spd
+            }
+            if let f = fans["aux_fan"] as? [String: Any], let spd = ModelBrowserHTTP.intValue(f["speed"]) {
+                s.auxFanSpeed = spd
+            }
+            if let f = fans["box_fan"] as? [String: Any], let spd = ModelBrowserHTTP.intValue(f["speed"]) {
+                s.boxFanSpeed = spd
+            }
+        }
+        if let ledRaw = json["led"] as? [String: Any] {
+            let led = (ledRaw["led"] as? [String: Any]) ?? ledRaw
+            if let st = ModelBrowserHTTP.intValue(led["status"]) { s.lightOn = st != 0 }
+            else if let p = ModelBrowserHTTP.intValue(led["power"]) { s.lightOn = p != 0 }
+            else if let b = ModelBrowserHTTP.intValue(led["brightness"]) { s.lightOn = b > 0 }
+        }
+        s.live = true
+        return blendRemainingEstimate(s)
+    }
+
+    /// Merges a CC1 SDCP `Data.Status` object into `PrintStatus` (`LanPrintMonitorCC1.kt:528`).
+    public static func mergeCC1Status(base: PrintStatus, status: [String: Any]) -> PrintStatus {
+        var s = base
+
+        func extractTempPair(actualKey: String, targetKey: String) -> (target: Float?, actual: Float?) {
+            if let arr = status[actualKey] as? [Any], arr.count >= 2 {
+                return (floatVal(arr[0]), floatVal(arr[1]))
+            }
+            return (floatVal(status[targetKey]), floatVal(status[actualKey]))
+        }
+
+        if status["TempOfNozzle"] != nil || status["TempTargetNozzle"] != nil {
+            let pair = extractTempPair(actualKey: "TempOfNozzle", targetKey: "TempTargetNozzle")
+            if let a = pair.actual { s.nozzleTemp = a }
+            if let t = pair.target { s.nozzleTarget = t }
+        }
+        if status["TempOfHotbed"] != nil || status["TempTargetHotbed"] != nil {
+            let pair = extractTempPair(actualKey: "TempOfHotbed", targetKey: "TempTargetHotbed")
+            if let a = pair.actual { s.bedTemp = a }
+            if let t = pair.target { s.bedTarget = t }
+        }
+        if let box = floatVal(status["TempOfBox"]) {
+            s.chamberTemp = box
+        }
+        if let fans = status["CurrentFanSpeed"] as? [String: Any] {
+            if let m = ModelBrowserHTTP.intValue(fans["ModelFan"]) { s.partFanSpeed = m * 255 / 100 }
+            if let a = ModelBrowserHTTP.intValue(fans["AuxiliaryFan"]) { s.auxFanSpeed = a * 255 / 100 }
+            if let b = ModelBrowserHTTP.intValue(fans["BoxFan"]) { s.boxFanSpeed = b * 255 / 100 }
+        }
+        if let light = status["LightStatus"] as? [String: Any],
+           let second = ModelBrowserHTTP.intValue(light["SecondLight"])
+        {
+            s.lightOn = second != 0
+        }
+        if let info = status["PrintInfo"] as? [String: Any] {
+            if let fn = ModelBrowserHTTP.stringValue(info["Filename"]) { s.filename = fn }
+            if let cur = ModelBrowserHTTP.intValue(info["CurrentLayer"]) { s.currentLayer = max(0, cur) }
+            if let tot = ModelBrowserHTTP.intValue(info["TotalLayer"]) { s.totalLayer = max(0, tot) }
+            if let ticks = ModelBrowserHTTP.intValue(info["CurrentTicks"]) { s.elapsedSec = max(0, ticks) }
+            if let pct = ModelBrowserHTTP.intValue(info["Progress"]) { s.progress = min(100, max(0, pct)) }
+            if let spdPct = ModelBrowserHTTP.intValue(info["PrintSpeedPct"]) {
+                if spdPct <= 80 { s.speedMode = 0 }
+                else if spdPct <= 100 { s.speedMode = 1 }
+                else if spdPct <= 110 { s.speedMode = 2 }
+                else { s.speedMode = 3 }
+            }
+            if let code = ModelBrowserHTTP.intValue(info["Status"]) {
+                s.isLeveling = (code == 15)
+                if let mapped = mapCC1PrintState(code: code, previous: s.state) {
+                    s.state = mapped
+                }
+            }
+            if let totalTicks = ModelBrowserHTTP.intValue(info["TotalTicks"]),
+               let currentTicks = ModelBrowserHTTP.intValue(info["CurrentTicks"])
+            {
+                s.remainingSec = max(0, totalTicks - currentTicks)
+            }
+        }
+        s.live = true
+        return blendRemainingEstimate(s)
+    }
+
+    /// Parses CC1 SDCP `Cmd 324` canvas response (`LanPrintMonitorCC1.kt:379`).
+    public static func parseCC1CanvasPayload(data: [String: Any]) -> FilamentInfo? {
+        guard let payload = data["Data"] as? [String: Any] else { return nil }
+        if (ModelBrowserHTTP.intValue(payload["Ack"]) ?? 0) != 0 { return nil }
+        let canvas = (payload["canvas_info"] as? [String: Any]) ?? payload
+        guard let canvasList = canvas["canvas_list"] as? [[String: Any]] else { return nil }
+        var trays: [LoadedTray] = []
+        var active: LoadedTray? = nil
+        for (i, cv) in canvasList.enumerated() {
+            let canvasId = ModelBrowserHTTP.intValue(cv["canvas_id"]) ?? i
+            guard let trayList = cv["tray_list"] as? [[String: Any]] else { continue }
+            for (j, t) in trayList.enumerated() {
+                let type = ModelBrowserHTTP.stringValue(t["filament_type"])
+                    ?? ModelBrowserHTTP.stringValue(t["filament_name"]) ?? ""
+                let name = ModelBrowserHTTP.stringValue(t["filament_name"])
+                    ?? (type.isEmpty ? "Filament \(j + 1)" : type)
+                let color = normalizeHexColor(ModelBrowserHTTP.stringValue(t["filament_color"]))
+                let tray = LoadedTray(
+                    trayId: ModelBrowserHTTP.intValue(t["tray_id"]) ?? j,
+                    name: name,
+                    type: type.isEmpty ? name : type,
+                    colorHex: color,
+                    canvasId: canvasId
+                )
+                trays.append(tray)
+                if ModelBrowserHTTP.intValue(t["status"]) == 1 { active = tray }
+            }
+        }
+        if active == nil, let activeId = ModelBrowserHTTP.intValue(canvas["active_tray_id"]), activeId >= 0 {
+            active = trays.first { $0.trayId == activeId }
+        }
+        guard !trays.isEmpty else { return nil }
+        return FilamentInfo(
+            present: active != nil,
+            name: active?.name ?? "",
+            colorHex: active?.colorHex,
+            trays: trays
+        )
+    }
+
+    /// Parses CC2 LAN MQTT filament/canvas messages (method 2005 / 1002; `LanPrintManager.kt:753`).
+    public static func parseLanFilamentMessage(json root: [String: Any]) -> FilamentInfo? {
+        var result = (root["result"] as? [String: Any]) ?? (root["data"] as? [String: Any]) ?? root
+        if let report = ModelBrowserHTTP.stringValue(result["reportValue"]), report.hasPrefix("{"),
+           let d = report.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+        {
+            result = parsed
+        }
+        let canvas = (result["canvas_info"] as? [String: Any]) ?? result
+
+        func trayFrom(_ obj: [String: Any], idx: Int, canvasId: Int) -> LoadedTray? {
+            let trayId = ModelBrowserHTTP.intValue(obj["tray_id"]) ?? ModelBrowserHTTP.intValue(obj["trayId"]) ?? idx
+            let fType = ModelBrowserHTTP.stringValue(obj["filament_type"]) ?? ModelBrowserHTTP.stringValue(obj["filamentType"]) ?? ""
+            let fName = ModelBrowserHTTP.stringValue(obj["filament_name"]) ?? ModelBrowserHTTP.stringValue(obj["filamentName"]) ?? ""
+            let fColor = ModelBrowserHTTP.stringValue(obj["filament_color"]) ?? ModelBrowserHTTP.stringValue(obj["filamentColor"]) ?? ""
+            let status = ModelBrowserHTTP.intValue(obj["status"]) ?? 1
+            if status == 0 && fType.isEmpty && fName.isEmpty && fColor.isEmpty { return nil }
+            let name = !fName.isEmpty ? fName : (!fType.isEmpty ? fType : "Filament \(trayId + 1)")
+            let type = !fType.isEmpty ? fType : (!fName.isEmpty ? fName : "PLA")
+            return LoadedTray(trayId: trayId, name: name, type: type, colorHex: normalizeHexColor(fColor), canvasId: canvasId)
+        }
+
+        var trays: [LoadedTray] = []
+        if let canvasList = canvas["canvas_list"] as? [[String: Any]] {
+            for (i, cv) in canvasList.enumerated() {
+                let cid = ModelBrowserHTTP.intValue(cv["canvas_id"]) ?? ModelBrowserHTTP.intValue(cv["canvasId"]) ?? i
+                guard let trayList = cv["tray_list"] as? [[String: Any]] else { continue }
+                for (j, t) in trayList.enumerated() {
+                    if let tray = trayFrom(t, idx: j, canvasId: cid) { trays.append(tray) }
+                }
+            }
+        }
+        if trays.isEmpty, let trayList = canvas["tray_list"] as? [[String: Any]] {
+            for (j, t) in trayList.enumerated() {
+                if let tray = trayFrom(t, idx: j, canvasId: 0) { trays.append(tray) }
+            }
+        }
+        if !trays.isEmpty {
+            let activeId = ModelBrowserHTTP.intValue(canvas["active_tray_id"]) ?? ModelBrowserHTTP.intValue(result["active_tray_id"]) ?? 0
+            let active = trays.first { $0.trayId == activeId } ?? trays[0]
+            return FilamentInfo(present: true, name: active.type, colorHex: active.colorHex, trays: trays)
+        }
+        let mono = (canvas["mono_filament_info"] as? [String: Any])
+            ?? (result["mono_filament_info"] as? [String: Any])
+            ?? (canvas["mono_filament_info"] as? [[String: Any]])?.first
+            ?? (result["mono_filament_info"] as? [[String: Any]])?.first
+        if let mono, let t = trayFrom(mono, idx: 0, canvasId: 0) {
+            return FilamentInfo(present: true, name: t.type, colorHex: t.colorHex, trays: [t])
+        }
+        return nil
+    }
+
+    private static func normalizeHexColor(_ raw: String?) -> String? {
+        guard var s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
+        if s.hasPrefix("#") { s.removeFirst() }
+        if s.count == 6, s.allSatisfy(\.isHexDigit) { return "#\(s)" }
+        if s.count == 8, s.allSatisfy(\.isHexDigit) { return "#\(s.dropFirst(2))" }
+        return nil
+    }
+
+    private static func blendRemainingEstimate(_ s: PrintStatus) -> PrintStatus {
+        guard let reported = s.remainingSec, (5...95).contains(s.progress), reported > 0, s.elapsedSec > 0 else {
+            return s
+        }
+        let observed = (s.elapsedSec / s.progress) * (100 - s.progress)
+        var copy = s
+        copy.remainingSec = min(48 * 3600, max(reported, observed))
+        return copy
+    }
+
+    public static func latchState(_ mapped: PrintJobState, previous: PrintJobState) -> PrintJobState {
+        if mapped == .idle { return .idle }
+        if previous.isTerminal && mapped != previous { return previous }
+        if previous == .stopping && mapped == .printing { return previous }
+        return mapped
+    }
+
+    private static func mapCC1PrintState(code: Int, previous: PrintJobState) -> PrintJobState? {
+        let mapped: PrintJobState?
+        switch code {
+        case 0: mapped = .idle
+        case 1, 10, 11, 13, 15, 16, 17, 18, 19, 20, 21, 22: mapped = .printing
+        case 5: mapped = .pausing
+        case 6: mapped = .paused
+        case 7: mapped = .stopping
+        case 8: mapped = .stopped
+        case 9: mapped = .completed
+        case 12: mapped = .resuming
+        case 14: mapped = .error
+        default: mapped = nil
+        }
+        return mapped.map { latchState($0, previous: previous) }
+    }
+
+    /// Merges a Moonraker `printer.objects.query` `status` dictionary into a `PrintStatus`.
+    public static func mergeMoonrakerStatus(
+        base: PrintStatus,
+        status: [String: Any],
+        auxFanObject: String? = "fan_generic aux_fan",
+        boxFanObject: String? = "fan_generic case_fan",
+        lightObject: String? = "led case",
+        chamberObject: String? = "temperature_sensor chamber"
+    ) -> PrintStatus {
+        var s = base
+
+        if let ps = status["print_stats"] as? [String: Any] {
+            if let state = ModelBrowserHTTP.stringValue(ps["state"])?.lowercased() {
+                switch state {
+                case "printing": s.state = .printing
+                case "paused": s.state = .paused
+                case "complete": s.state = .completed
+                case "cancelled": s.state = .stopped
+                case "error": s.state = .error
+                case "standby": s.state = .idle
+                default: break
+                }
+            }
+            if let file = ModelBrowserHTTP.stringValue(ps["filename"]) { s.filename = file }
+            if let dur = floatVal(ps["print_duration"]) { s.elapsedSec = max(0, Int(dur)) }
+            if let info = ps["info"] as? [String: Any] {
+                if let cur = ModelBrowserHTTP.intValue(info["current_layer"]) { s.currentLayer = max(0, cur) }
+                if let tot = ModelBrowserHTTP.intValue(info["total_layer"]) { s.totalLayer = max(0, tot) }
+            }
+        }
+        if let sd = status["virtual_sdcard"] as? [String: Any], let prog = floatVal(sd["progress"]) {
+            let pct = min(100, max(0, Int((prog * 100).rounded())))
+            s.progress = pct
+            if pct > 0 && s.elapsedSec > 0 && s.state == .printing {
+                let totalEst = Int(Float(s.elapsedSec) / max(prog, 0.01))
+                s.remainingSec = max(0, totalEst - s.elapsedSec)
+            }
+        }
+        if let ds = status["display_status"] as? [String: Any], let prog = floatVal(ds["progress"]), s.progress == 0 {
+            s.progress = min(100, max(0, Int((prog * 100).rounded())))
+        }
+        if let ex = status["extruder"] as? [String: Any] {
+            if let t = floatVal(ex["temperature"]) { s.nozzleTemp = t }
+            if let t = floatVal(ex["target"]) { s.nozzleTarget = t }
+        }
+        if let bed = status["heater_bed"] as? [String: Any] {
+            if let t = floatVal(bed["temperature"]) { s.bedTemp = t }
+            if let t = floatVal(bed["target"]) { s.bedTarget = t }
+        }
+        if let chamberKey = chamberObject, let ch = status[chamberKey] as? [String: Any],
+           let t = floatVal(ch["temperature"])
+        {
+            s.chamberTemp = t
+        }
+        if let fan = status["fan"] as? [String: Any], let spd = floatVal(fan["speed"]) {
+            s.partFanSpeed = min(255, max(0, Int((spd * 255).rounded())))
+        }
+        if let auxKey = auxFanObject, let aux = status[auxKey] as? [String: Any], let spd = floatVal(aux["speed"]) {
+            s.auxFanSpeed = min(255, max(0, Int((spd * 255).rounded())))
+        }
+        if let boxKey = boxFanObject, let box = status[boxKey] as? [String: Any], let spd = floatVal(box["speed"]) {
+            s.boxFanSpeed = min(255, max(0, Int((spd * 255).rounded())))
+        }
+        if let lightKey = lightObject, let light = status[lightKey] as? [String: Any] {
+            if let val = floatVal(light["value"]) {
+                s.lightOn = val > 0.01
+            } else if let arr = light["color_data"] as? [[Any]], let first = arr.first {
+                let sum = first.compactMap(floatVal).reduce(0, +)
+                s.lightOn = sum > 0.01
+            }
+        }
+        if let eo = status["exclude_object"] as? [String: Any] {
+            if let rawObjs = eo["objects"] as? [[String: Any]] {
+                var parsed: [PrintObject] = []
+                for item in rawObjs {
+                    guard let name = ModelBrowserHTTP.stringValue(item["name"])?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !name.isEmpty
+                    else { continue }
+                    var center: PrintObject.Point2D? = nil
+                    if let cArr = item["center"] as? [Any], cArr.count >= 2,
+                       let cx = floatVal(cArr[0]), let cy = floatVal(cArr[1]) {
+                        center = PrintObject.Point2D(x: cx, y: cy)
+                    }
+                    var poly: [PrintObject.Point2D] = []
+                    if let pArr = item["polygon"] as? [[Any]] {
+                        for pt in pArr where pt.count >= 2 {
+                            if let px = floatVal(pt[0]), let py = floatVal(pt[1]) {
+                                poly.append(PrintObject.Point2D(x: px, y: py))
+                            }
+                        }
+                    }
+                    parsed.append(PrintObject(name: name, center: center, polygon: poly))
+                }
+                s.objects = parsed
+            }
+            if let rawExcluded = eo["excluded_objects"] as? [Any] {
+                s.excludedObjects = Set(rawExcluded.compactMap { ModelBrowserHTTP.stringValue($0) })
+            }
+            if eo.keys.contains("current_object") {
+                s.currentObject = ModelBrowserHTTP.stringValue(eo["current_object"])
+            }
+        }
+        s.live = true
+        return s
+    }
+
+    private static func mapCC2State(
+        stateStr: String?,
+        machineStatus: Int?,
+        subStatus: Int?,
+        previous: PrintJobState
+    ) -> PrintJobState? {
+        if let s = stateStr {
+            let mapped: PrintJobState?
+            switch s {
+            case "printing": mapped = .printing
+            case "paused": mapped = .paused
+            case "complete": mapped = .completed
+            case "cancelled": mapped = .stopped
+            case "error": mapped = .error
+            case "standby": mapped = .idle
+            default: mapped = nil
+            }
+            if let mapped { return latchState(mapped, previous: previous) }
+        }
+        if let sub = subStatus {
+            let mapped: PrintJobState?
+            switch sub {
+            case 2075, 2402, 2802, 2902, 1045, 1096, 1405, 1906: mapped = .printing
+            case 2901: mapped = machineStatus == 5 ? .idle : .printing
+            case 2401: mapped = .resuming
+            case 2501: mapped = .pausing
+            case 2502, 2505: mapped = .paused
+            case 2503: mapped = .stopping
+            case 2504: mapped = (machineStatus == 1 || machineStatus == 26) ? .idle : .stopped
+            case 2077: mapped = .completed
+            default: mapped = nil
+            }
+            if let mapped { return latchState(mapped, previous: previous) }
+        }
+        if let m = machineStatus {
+            let mapped: PrintJobState?
+            switch m {
+            case 2, 15: mapped = .printing
+            case 14: mapped = .error
+            case 1, 26: mapped = .idle
+            default: mapped = nil
+            }
+            if let mapped { return latchState(mapped, previous: previous) }
+        }
+        return nil
+    }
+
+    private static func floatVal(_ any: Any?) -> Float? {
+        if let f = any as? Float { return f }
+        if let d = any as? Double { return Float(d) }
+        if let n = any as? NSNumber { return n.floatValue }
+        if let s = any as? String { return Float(s) }
+        return nil
+    }
+}
+
+// MARK: - LAN Discovery, Probe, Upload & Moonraker Live Control
+
+public enum LanPrinterClient {
+    private static let cc2DiscoveryPort: UInt16 = 52700
+    private static let cc1DiscoveryPort: UInt16 = 3000
+
+    /// Parses `"192.168.1.42"`, `"192.168.1.42:7125"`, `"http://cosmos.local:80/"` → `(host, port?)`.
+    public static func parseHostAndPort(_ raw: String) -> (host: String, port: Int?) {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return ("", nil) }
+        for prefix in ["http://", "https://", "ws://", "wss://"] where s.lowercased().hasPrefix(prefix) {
+            s = String(s.dropFirst(prefix.count))
+        }
+        if let slash = s.firstIndex(of: "/") { s = String(s[..<slash]) }
+        let parts = s.split(separator: ":", maxSplits: 1).map(String.init)
+        if parts.count == 2, let p = Int(parts[1]), (1...65535).contains(p) {
+            return (parts[0].trimmingCharacters(in: .whitespaces), p)
+        }
+        return (s.trimmingCharacters(in: .whitespaces), nil)
+    }
+
+    /// Probes an IP/hostname for an OpenCentauri COSMOS or Klipper/Moonraker server (`LanPrintManager.kt:397`).
+    public static func probeMoonraker(rawHost: String, apiKey: String = "") async throws -> DiscoveredPrinter {
+        let (host, explicitPort) = parseHostAndPort(rawHost)
+        guard !host.isEmpty else {
+            throw LanPrinterError.message("Enter a printer IP address or hostname.")
+        }
+        let ports = explicitPort.map { [$0] } ?? [80, 7125]
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        var authRequired = false
+        var lastError = "No Moonraker or COSMOS printer answered at \(host)."
+
+        for port in ports {
+            let base = baseURL(host: host, port: port)
+            do {
+                let (data, code) = try await moonrakerRequest(
+                    urlString: "\(base)/server/info",
+                    method: "GET",
+                    apiKey: trimmedKey,
+                    timeout: 4
+                )
+                if code == 401 || code == 403 {
+                    authRequired = true
+                    lastError = "Moonraker at \(host):\(port) requires an API key."
+                    continue
+                }
+                guard (200...299).contains(code) else {
+                    lastError = "HTTP \(code) from \(host):\(port)"
+                    continue
+                }
+                guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let serverResult = json["result"] as? [String: Any],
+                      (serverResult["klippy_state"] != nil || serverResult["moonraker_version"] != nil)
+                else {
+                    continue
+                }
+                let printerInfo = await fetchOptionalJSON("\(base)/printer/info", apiKey: trimmedKey)?["result"] as? [String: Any]
+                let hostname = ModelBrowserHTTP.stringValue(printerInfo?["hostname"]) ?? ""
+                let objects = (await fetchOptionalJSON("\(base)/printer/objects/list", apiKey: trimmedKey)?["result"] as? [String: Any])?["objects"] as? [String] ?? []
+                let isCosmos = hostname.lowercased().contains("cosmos")
+                    || hostname.lowercased().contains("centauri")
+                    || objects.contains(where: { $0.lowercased().contains("cosmos") })
+                let displayName = hostname.isEmpty ? (isCosmos ? "Centauri Carbon (COSMOS)" : "Klipper (\(host))") : hostname
+                let model: String = {
+                    if hostname.lowercased().contains("cc2") || hostname.lowercased().contains("carbon 2") {
+                        return "Centauri Carbon 2"
+                    }
+                    if isCosmos { return "Centauri Carbon" }
+                    return "Klipper / Moonraker"
+                }()
+                return DiscoveredPrinter(
+                    id: "moonraker-\(host):\(port)",
+                    ip: host,
+                    port: port,
+                    serial: hostname.isEmpty ? host : hostname,
+                    model: model,
+                    name: displayName,
+                    lanMode: true,
+                    needsAccessCode: false,
+                    lanProtocol: .moonraker,
+                    apiKey: trimmedKey
+                )
+            } catch {
+                lastError = "Couldn't reach \(host):\(port) — \(error.localizedDescription)"
+            }
+        }
+        if authRequired {
+            throw LanPrinterError.message("API key rejected by \(host). Check your Moonraker API key.")
+        }
+        throw LanPrinterError.message(lastError)
+    }
+
+    /// Broadcasts UDP discovery probes for Elegoo CC2 (UDP 52700) and CC1 SDCP (UDP 3000) (`LanPrintManager.kt:472`).
+    public static func discoverAll(timeoutSeconds: TimeInterval = 2.5) async -> [DiscoveredPrinter] {
+        await Task.detached(priority: .userInitiated) {
+            var found: [String: DiscoveredPrinter] = [:]
+            let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+            guard fd >= 0 else { return [] }
+            defer { close(fd) }
+
+            var yes: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &yes, socklen_t(MemoryLayout<Int32>.size))
+            var tv = timeval(tv_sec: 0, tv_usec: 350_000)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+            let cc2Payload = Array(#"{"id":0,"method":7000}"#.utf8)
+            let cc1Payload = Array("M99999".utf8)
+            let deadline = Date().addingTimeInterval(timeoutSeconds)
+            var lastSend = Date.distantPast
+
+            var buf = [UInt8](repeating: 0, count: 8192)
+            while Date() < deadline {
+                if Date().timeIntervalSince(lastSend) > 0.7 {
+                    sendBroadcast(fd: fd, payload: cc2Payload, port: cc2DiscoveryPort)
+                    sendBroadcast(fd: fd, payload: cc1Payload, port: cc1DiscoveryPort)
+                    lastSend = Date()
+                }
+                var sender = sockaddr_in()
+                var senderLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+                let n = withUnsafeMutablePointer(to: &sender) { ptr in
+                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                        recvfrom(fd, &buf, buf.count, 0, sa, &senderLen)
+                    }
+                }
+                if n <= 0 { continue }
+                var ipBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                var addr = sender.sin_addr
+                inet_ntop(AF_INET, &addr, &ipBuf, socklen_t(INET_ADDRSTRLEN))
+                let nulIndex = ipBuf.firstIndex(of: 0) ?? ipBuf.count
+                let ip = String(decoding: ipBuf[..<nulIndex].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                guard let obj = try? JSONSerialization.jsonObject(with: Data(buf.prefix(n))) as? [String: Any] else {
+                    continue
+                }
+                // CC1 SDCP reply: {"Id", "Data": {Name, MachineName, MainboardID}}
+                if let data = obj["Data"] as? [String: Any],
+                   let mainboard = ModelBrowserHTTP.stringValue(data["MainboardID"])
+                {
+                    found["cc1-\(mainboard)"] = DiscoveredPrinter(
+                        id: "cc1-\(mainboard)",
+                        ip: ip,
+                        port: 80,
+                        serial: mainboard,
+                        model: ModelBrowserHTTP.stringValue(data["MachineName"]) ?? "Centauri Carbon",
+                        name: ModelBrowserHTTP.stringValue(data["Name"]) ?? "Centauri Carbon",
+                        lanMode: true,
+                        needsAccessCode: false,
+                        lanProtocol: .cc1Sdcp
+                    )
+                    continue
+                }
+                // CC2 reply: {"result": {sn, machine_model, host_name, lan_status, token_status}}
+                if let res = obj["result"] as? [String: Any],
+                   let serial = ModelBrowserHTTP.stringValue(res["sn"])
+                {
+                    found[serial] = DiscoveredPrinter(
+                        id: serial,
+                        ip: ip,
+                        port: 80,
+                        serial: serial,
+                        model: ModelBrowserHTTP.stringValue(res["machine_model"]) ?? "Centauri Carbon 2",
+                        name: ModelBrowserHTTP.stringValue(res["host_name"]) ?? "Centauri Carbon 2",
+                        lanMode: (ModelBrowserHTTP.intValue(res["lan_status"]) ?? 0) == 1,
+                        needsAccessCode: (ModelBrowserHTTP.intValue(res["token_status"]) ?? 0) != 0,
+                        lanProtocol: .cc2Mqtt
+                    )
+                }
+            }
+            return Array(found.values).sorted { $0.name < $1.name }
+        }.value
+    }
+
+    private static func sendBroadcast(fd: Int32, payload: [UInt8], port: UInt16) {
+        var dst = sockaddr_in()
+        dst.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        dst.sin_family = sa_family_t(AF_INET)
+        dst.sin_port = port.bigEndian
+        dst.sin_addr.s_addr = INADDR_BROADCAST
+        _ = withUnsafePointer(to: &dst) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                sendto(fd, payload, payload.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+    }
+
+    /// Probes a Centauri Carbon 2 directly by IP/hostname without requiring the user to type its
+    /// serial number:
+    /// 1. Unicast UDP `{"id":0,"method":7000}` to `<host>:52700` (doesn't touch the single-slot MQTT broker).
+    /// 2. Fallback: brief MQTT subscribe to `elegoo/#` on `<host>:<mqttPort>` to read `elegoo/<sn>/...`.
+    public static func probeCC2(
+        host: String,
+        mqttPort: UInt16 = 1883,
+        accessCode: String = ""
+    ) async throws -> DiscoveredPrinter {
+        let token = accessCode.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 1. Unicast UDP 52700 discovery (returns sn, model, host_name, lan_status, token_status).
+        if let udpFound = await probeCC2UnicastUDP(host: host, mqttPort: mqttPort, token: token) {
+            if !udpFound.lanMode {
+                throw LanPrinterError.message("Centauri Carbon 2 at \(host) is in Cloud mode — switch the printer to LAN-only mode to connect.")
+            }
+            return udpFound
+        }
+
+        // 2. Fallback: connect to MQTT broker directly and read `<sn>` from `elegoo/<sn>/...` topic.
+        let mqtt = MqttWireClient(
+            endpoint: .tcp(host: host, port: mqttPort),
+            version: .v311,
+            clientId: "1_PC_probe_\(Int.random(in: 10_000...99_999))",
+            username: CC2LanMonitor.defaultMqttUser,
+            password: token.isEmpty ? CC2LanMonitor.defaultAccessCode : token,
+            keepAlive: 15
+        )
+        let serialBox = LockedBox<String?>(nil)
+        mqtt.onMessage = { msg in
+            let parts = msg.topic.split(separator: "/")
+            if parts.count >= 2 && parts[0] == "elegoo" {
+                let candidate = String(parts[1])
+                if !candidate.isEmpty && candidate != "+" && candidate != "#" {
+                    serialBox.set(candidate)
+                }
+            }
+        }
+        do {
+            try await mqtt.connect(timeoutSeconds: 6)
+            try await mqtt.subscribe(topics: ["elegoo/+/api_status", "elegoo/#"], timeoutSeconds: 4)
+            let deadline = Date().addingTimeInterval(3.5)
+            while Date() < deadline && serialBox.get() == nil {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            mqtt.disconnect()
+            // Give CC2's single-slot broker a brief moment to release the probe connection.
+            try? await Task.sleep(for: .milliseconds(300))
+        } catch {
+            mqtt.disconnect()
+            throw LanPrinterError.message("Could not reach Centauri Carbon 2 at \(host):\(mqttPort) (\(error.localizedDescription)). Check the IP, access code, and LAN-only mode.")
+        }
+
+        guard let serial = serialBox.get(), !serial.isEmpty else {
+            throw LanPrinterError.message("Connected to \(host):\(mqttPort) but did not receive printer status. Make sure LAN-only mode is enabled on the printer.")
+        }
+        return DiscoveredPrinter(
+            id: serial,
+            ip: host,
+            port: Int(mqttPort),
+            serial: serial,
+            model: "Centauri Carbon 2",
+            name: "Centauri Carbon 2 (\(host))",
+            lanMode: true,
+            needsAccessCode: !token.isEmpty && token != CC2LanMonitor.defaultAccessCode,
+            lanProtocol: .cc2Mqtt,
+            apiKey: token
+        )
+    }
+
+    private static func probeCC2UnicastUDP(host: String, mqttPort: UInt16, token: String) async -> DiscoveredPrinter? {
+        await Task.detached(priority: .userInitiated) {
+            var hints = addrinfo()
+            hints.ai_family = AF_INET
+            hints.ai_socktype = SOCK_DGRAM
+            var resPtr: UnsafeMutablePointer<addrinfo>?
+            guard getaddrinfo(host, nil, &hints, &resPtr) == 0, let info = resPtr else {
+                return nil
+            }
+            defer { freeaddrinfo(resPtr) }
+            var dst = info.pointee.ai_addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+            dst.sin_port = cc2DiscoveryPort.bigEndian
+
+            let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+            guard fd >= 0 else { return nil }
+            defer { close(fd) }
+
+            var tv = timeval(tv_sec: 0, tv_usec: 400_000)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+            let payload = Array(#"{"id":0,"method":7000}"#.utf8)
+            var buf = [UInt8](repeating: 0, count: 4096)
+
+            for _ in 0..<3 {
+                _ = withUnsafePointer(to: &dst) { ptr in
+                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                        sendto(fd, payload, payload.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    }
+                }
+                var sender = sockaddr_in()
+                var senderLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+                let n = withUnsafeMutablePointer(to: &sender) { ptr in
+                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                        recvfrom(fd, &buf, buf.count, 0, sa, &senderLen)
+                    }
+                }
+                guard n > 0,
+                      let obj = try? JSONSerialization.jsonObject(with: Data(buf.prefix(n))) as? [String: Any],
+                      let res = obj["result"] as? [String: Any],
+                      let serial = ModelBrowserHTTP.stringValue(res["sn"]),
+                      !serial.isEmpty
+                else { continue }
+
+                var ipBuf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+                var addr = sender.sin_addr
+                inet_ntop(AF_INET, &addr, &ipBuf, socklen_t(INET_ADDRSTRLEN))
+                let nulIndex = ipBuf.firstIndex(of: 0) ?? ipBuf.count
+                let resolvedIp = String(decoding: ipBuf[..<nulIndex].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                let finalIp = resolvedIp.isEmpty ? host : resolvedIp
+
+                return DiscoveredPrinter(
+                    id: serial,
+                    ip: finalIp,
+                    port: Int(mqttPort),
+                    serial: serial,
+                    model: ModelBrowserHTTP.stringValue(res["machine_model"]) ?? "Centauri Carbon 2",
+                    name: ModelBrowserHTTP.stringValue(res["host_name"]) ?? "Centauri Carbon 2",
+                    lanMode: (ModelBrowserHTTP.intValue(res["lan_status"]) ?? 0) == 1,
+                    needsAccessCode: (ModelBrowserHTTP.intValue(res["token_status"]) ?? 0) != 0,
+                    lanProtocol: .cc2Mqtt,
+                    apiKey: token
+                )
+            }
+            return nil
+        }.value
+    }
+
+    // MARK: - Moonraker Status, Controls, and G-code Upload
+
+    public static func queryMoonrakerStatus(printer: ConnectedPrinter, base: PrintStatus = PrintStatus()) async -> PrintStatus? {
+        guard let ip = printer.ip, !ip.isEmpty else { return nil }
+        let baseUrl = baseURL(host: ip, port: printer.port)
+        let query = "print_stats&virtual_sdcard&display_status&extruder&heater_bed&fan&fan_generic%20aux_fan&fan_generic%20case_fan&led%20case&temperature_sensor%20chamber&exclude_object"
+        guard let obj = await fetchOptionalJSON("\(baseUrl)/printer/objects/query?\(query)", apiKey: printer.apiKey),
+              let result = obj["result"] as? [String: Any],
+              let status = result["status"] as? [String: Any]
+        else { return nil }
+        return LanStatusMerger.mergeMoonrakerStatus(base: base, status: status)
+    }
+
+    public static func levelBedMoonraker(printer: ConnectedPrinter) async {
+        await sendMoonrakerGcode(printer: printer, script: "G28\nBED_MESH_CALIBRATE")
+    }
+
+    public static func excludeMoonrakerObject(printer: ConnectedPrinter, name: String) async {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        await sendMoonrakerGcode(printer: printer, script: "EXCLUDE_OBJECT NAME=\(trimmed)")
+    }
+
+    public static func sendMoonrakerJobCommand(printer: ConnectedPrinter, action: String) async {
+        guard let ip = printer.ip, !ip.isEmpty else { return }
+        let base = baseURL(host: ip, port: printer.port)
+        _ = try? await moonrakerRequest(urlString: "\(base)/printer/print/\(action)", method: "POST", apiKey: printer.apiKey, timeout: 6)
+    }
+
+    public static func sendMoonrakerGcode(printer: ConnectedPrinter, script: String) async {
+        guard let ip = printer.ip, !ip.isEmpty else { return }
+        let base = baseURL(host: ip, port: printer.port)
+        let encoded = ModelBrowserHTTP.urlEncode(script)
+        _ = try? await moonrakerRequest(
+            urlString: "\(base)/printer/gcode/script?script=\(encoded)",
+            method: "POST",
+            apiKey: printer.apiKey,
+            timeout: 8
+        )
+    }
+
+    /// Uploads a G-code file to Moonraker/COSMOS and starts printing (`POST /server/files/upload`).
+    public static func uploadAndPrintMoonraker(printer: ConnectedPrinter, gcodeURL: URL) async throws {
+        guard let ip = printer.ip, !ip.isEmpty else {
+            throw LanPrinterError.message("Missing printer IP address.")
+        }
+        let fileData = try Data(contentsOf: gcodeURL)
+        guard !fileData.isEmpty else {
+            throw LanPrinterError.message("Sliced G-code file is empty.")
+        }
+        let base = baseURL(host: ip, port: printer.port)
+        guard let url = URL(string: "\(base)/server/files/upload") else {
+            throw LanPrinterError.message("Invalid Moonraker upload URL.")
+        }
+
+        let boundary = "SlicePilot-\(UUID().uuidString)"
+        var body = Data()
+        func appendField(_ name: String, _ value: String) {
+            body.append(Data("--\(boundary)\r\n".utf8))
+            body.append(Data("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".utf8))
+            body.append(Data("\(value)\r\n".utf8))
+        }
+        appendField("root", "gcodes")
+        appendField("print", "true")
+        body.append(Data("--\(boundary)\r\n".utf8))
+        body.append(Data("Content-Disposition: form-data; name=\"file\"; filename=\"\(gcodeURL.lastPathComponent)\"\r\n".utf8))
+        body.append(Data("Content-Type: application/octet-stream\r\n\r\n".utf8))
+        body.append(fileData)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+
+        var req = URLRequest(url: url, timeoutInterval: 180)
+        req.httpMethod = "POST"
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        if !printer.apiKey.isEmpty {
+            req.setValue(printer.apiKey, forHTTPHeaderField: "X-Api-Key")
+        }
+        req.httpBody = body
+
+        let (respData, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 || code == 403 {
+            throw LanPrinterError.message("API key rejected by \(ip). Check your Moonraker API key.")
+        }
+        guard (200...299).contains(code) else {
+            let preview = String(data: respData, encoding: .utf8)?.prefix(140) ?? ""
+            throw LanPrinterError.message("Moonraker upload failed (HTTP \(code)): \(preview)")
+        }
+    }
+
+    /// Queries Moonraker `/server/webcams/list` and resolves the preferred MJPEG stream URL,
+    /// falling back to `http://<host>:8080/stream` (`LanPrintMonitorMoonraker.kt:93,280`).
+    public static func resolveMoonrakerCameraURL(printer: ConnectedPrinter) async -> String? {
+        guard let ip = printer.ip, !ip.isEmpty else { return nil }
+        let base = baseURL(host: ip, port: printer.port)
+        if let obj = await fetchOptionalJSON("\(base)/server/webcams/list", apiKey: printer.apiKey),
+           let result = obj["result"] as? [String: Any],
+           let cams = result["webcams"] as? [[String: Any]]
+        {
+            let enabled = cams.filter { ($0["enabled"] as? Bool) ?? true }
+            let preferred = enabled.first(where: { cam in
+                let svc = (cam["service"] as? String)?.lowercased() ?? ""
+                return svc.contains("mjpeg") || svc.contains("ustreamer") || svc.isEmpty
+            }) ?? enabled.first
+            if let raw = preferred?["stream_url"] as? String, !raw.trimmingCharacters(in: .whitespaces).isEmpty {
+                let trimmed = raw.trimmingCharacters(in: .whitespaces)
+                if trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://") {
+                    return trimmed
+                }
+                // COSMOS returns ":8080/stream" — prepend "http://<host>" instead of "<base>/:8080/stream".
+                if trimmed.hasPrefix(":") {
+                    return "http://\(ip)\(trimmed)"
+                }
+                if trimmed.hasPrefix("/") {
+                    return "\(base)\(trimmed)"
+                }
+                return "\(base)/\(trimmed)"
+            }
+        }
+        return "http://\(ip):8080/stream"
+    }
+
+    // MARK: - Elegoo CC2 LAN Upload (`PUT /upload`) + Start Print (MQTT 1883 method 1020)
+
+    public static let cc2DefaultToken = "123456"
+    public static let accessCodeRejectedMessage =
+        "The printer rejected the access code. Enter the code shown on its screen."
+
+    /// Chunked 1 MiB HTTP PUT `/upload` + LAN MQTT 3.1.1 registration & `method: 1020` start print
+    /// (`LanPrintManager.kt:865-1031`).
+    public static func uploadAndPrintCC2(
+        printer: ConnectedPrinter,
+        gcodeURL: URL,
+        slots: [PrintSlot] = [],
+        bedLeveling: Bool = false,
+        httpPort: Int? = nil,
+        mqttPort: UInt16 = 1883,
+        onStatus: (@Sendable (String) -> Void)? = nil
+    ) async throws {
+        guard let ip = printer.ip, !ip.isEmpty else {
+            throw LanPrinterError.message("Missing printer IP address.")
+        }
+        guard let serial = printer.serial, !serial.isEmpty else {
+            throw LanPrinterError.message("Missing printer serial number.")
+        }
+        let fileData = try Data(contentsOf: gcodeURL)
+        guard !fileData.isEmpty else {
+            throw LanPrinterError.message("Sliced G-code file is empty.")
+        }
+        let token = printer.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? cc2DefaultToken
+            : printer.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let md5 = md5Hex(fileData)
+        let fileName = gcodeURL.lastPathComponent
+        let total = fileData.count
+        let chunkSize = 1024 * 1024
+        let uploadBase = baseURL(host: ip, port: httpPort ?? printer.port)
+        guard let uploadURL = URL(string: "\(uploadBase)/upload") else {
+            throw LanPrinterError.message("Invalid CC2 upload URL.")
+        }
+
+        onStatus?("Uploading G-code to \(printer.name.isEmpty ? ip : printer.name)…")
+        var offset = 0
+        while offset < total {
+            let len = min(chunkSize, total - offset)
+            let chunk = fileData.subdata(in: offset..<(offset + len))
+            var chunkErr: String? = nil
+
+            for attempt in 0..<3 {
+                var req = URLRequest(url: uploadURL, timeoutInterval: 120)
+                req.httpMethod = "PUT"
+                req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+                req.setValue("bytes \(offset)-\(offset + len - 1)/\(total)", forHTTPHeaderField: "Content-Range")
+                req.setValue(fileName, forHTTPHeaderField: "X-File-Name")
+                req.setValue(md5, forHTTPHeaderField: "X-File-MD5")
+                req.setValue(token, forHTTPHeaderField: "X-Token")
+                req.httpBody = chunk
+
+                do {
+                    let (respData, resp) = try await URLSession.shared.data(for: req)
+                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                    if code == 401 {
+                        throw LanPrinterError.message(accessCodeRejectedMessage)
+                    }
+                    if (200...299).contains(code) {
+                        chunkErr = nil
+                        break
+                    }
+                    let body = String(data: respData, encoding: .utf8)?.prefix(180) ?? ""
+                    chunkErr = "CC2 upload failed (HTTP \(code)): \(body)"
+                    if (400...499).contains(code) {
+                        throw LanPrinterError.message(chunkErr!)
+                    }
+                } catch let e as LanPrinterError {
+                    throw e
+                } catch {
+                    chunkErr = "Couldn't reach printer on Wi-Fi (\(ip)): \(error.localizedDescription)"
+                }
+                if attempt < 2 {
+                    try? await Task.sleep(for: .milliseconds(500 * (attempt + 1)))
+                }
+            }
+            if let chunkErr {
+                throw LanPrinterError.message(chunkErr)
+            }
+            offset += len
+            let pct = Int(Double(offset) * 100.0 / Double(total))
+            onStatus?("Uploading G-code… \(pct)%")
+        }
+
+        onStatus?("Starting print…")
+        try await startPrintCC2(
+            ip: ip,
+            serial: serial,
+            fileName: fileName,
+            slots: slots,
+            token: token,
+            bedLeveling: bedLeveling,
+            mqttPort: mqttPort
+        )
+    }
+
+    private static func startPrintCC2(
+        ip: String,
+        serial: String,
+        fileName: String,
+        slots: [PrintSlot],
+        token: String,
+        bedLeveling: Bool,
+        mqttPort: UInt16
+    ) async throws {
+        let clientId = "1_PC_\(Int.random(in: 100_000...999_999))"
+        let requestId = "\(clientId)_req"
+        let mqtt = MqttWireClient(
+            endpoint: .tcp(host: ip, port: mqttPort),
+            version: .v311,
+            clientId: clientId,
+            username: CC2LanMonitor.defaultMqttUser,
+            password: token,
+            keepAlive: 30
+        )
+
+        let registrations = LockedStringQueue()
+        let responses = LockedStringQueue()
+        mqtt.onMessage = { msg in
+            if msg.topic.hasSuffix("/register_response") {
+                registrations.append(msg.text)
+            } else {
+                responses.append(msg.text)
+            }
+        }
+
+        defer { mqtt.disconnect() }
+
+        do {
+            try await mqtt.connect(timeoutSeconds: 12)
+        } catch let e as MqttClientError where e.isAuthFailure {
+            throw LanPrinterError.message(accessCodeRejectedMessage)
+        }
+
+        try await mqtt.subscribe(topics: [
+            "elegoo/\(serial)/\(clientId)/api_response",
+            "elegoo/\(serial)/\(requestId)/register_response",
+        ], timeoutSeconds: 8)
+
+        let regData = try JSONSerialization.data(withJSONObject: [
+            "client_id": clientId,
+            "request_id": requestId,
+        ])
+        try await mqtt.publish(topic: "elegoo/\(serial)/api_register", payload: regData)
+
+        let regDeadline = Date().addingTimeInterval(8)
+        while Date() < regDeadline {
+            if let regMsg = registrations.popFirst() {
+                if let d = regMsg.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                   let err = ModelBrowserHTTP.stringValue(obj["error"]),
+                   !err.isEmpty && err.lowercased() != "ok"
+                {
+                    throw LanPrinterError.message("Printer registration failed: \(err)")
+                }
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+
+        let reqNum = Int.random(in: 1000...9999)
+        let slotArr: [[String: Any]] = slots.map { ["t": $0.t, "canvas_id": $0.canvasId, "tray_id": $0.trayId] }
+        let startObj: [String: Any] = [
+            "id": reqNum,
+            "method": 1020,
+            "params": [
+                "storage_media": "local",
+                "filename": fileName,
+                "config": [
+                    "delay_video": false,
+                    "printer_check": bedLeveling,
+                    "print_layout": "A",
+                    "bedlevel_force": bedLeveling,
+                    "slot_map": slotArr,
+                ],
+            ],
+        ]
+        let startData = try JSONSerialization.data(withJSONObject: startObj)
+        try await mqtt.publish(topic: "elegoo/\(serial)/\(clientId)/api_request", payload: startData)
+
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline {
+            if let msg = responses.popFirst() {
+                guard let d = msg.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                      ModelBrowserHTTP.intValue(obj["id"]) == reqNum
+                else { continue }
+                let resultObj = obj["result"] as? [String: Any]
+                let code: Int
+                if let resultObj {
+                    if let ec = ModelBrowserHTTP.intValue(resultObj["error_code"]) {
+                        code = ec
+                    } else if let c = ModelBrowserHTTP.intValue(resultObj["code"]) {
+                        code = c
+                    } else {
+                        code = 0
+                    }
+                } else {
+                    code = -1
+                }
+                if code == 0 { return }
+                throw LanPrinterError.message("Printer rejected start (error \(code)).")
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        throw LanPrinterError.message("Printer did not respond to start command.")
+    }
+
+    // MARK: - Elegoo CC1 SDCP Upload (`POST /uploadFile/upload`) + Start Print (`Cmd 128`)
+
+    /// Chunked 1 MiB multipart `POST /uploadFile/upload` + one-shot SDCP `Cmd 128` (`LanPrintManager.kt:153-273`).
+    public static func uploadAndPrintCC1(
+        printer: ConnectedPrinter,
+        gcodeURL: URL,
+        slots: [PrintSlot] = [],
+        bedLeveling: Bool = false,
+        httpPort: Int? = nil,
+        wsPort: Int = CC1LanMonitor.wsPort,
+        onStatus: (@Sendable (String) -> Void)? = nil
+    ) async throws {
+        guard let ip = printer.ip, !ip.isEmpty else {
+            throw LanPrinterError.message("Missing printer IP address.")
+        }
+        guard let serial = printer.serial, !serial.isEmpty else {
+            throw LanPrinterError.message("Missing CC1 mainboard serial.")
+        }
+        let fileData = try Data(contentsOf: gcodeURL)
+        guard !fileData.isEmpty else {
+            throw LanPrinterError.message("Sliced G-code file is empty.")
+        }
+        let md5 = md5Hex(fileData)
+        let uuid = UUID().uuidString
+        let total = fileData.count
+        let chunkSize = 1024 * 1024
+        let fileName = gcodeURL.lastPathComponent
+        let uploadBase = baseURL(host: ip, port: httpPort ?? printer.port)
+        guard let uploadURL = URL(string: "\(uploadBase)/uploadFile/upload") else {
+            throw LanPrinterError.message("Invalid CC1 upload URL.")
+        }
+
+        onStatus?("Uploading G-code to \(printer.name.isEmpty ? ip : printer.name)…")
+        var offset = 0
+        while offset < total {
+            let len = min(chunkSize, total - offset)
+            let chunk = fileData.subdata(in: offset..<(offset + len))
+            let boundary = "SlicePilotCC1-\(UUID().uuidString)"
+            var body = Data()
+            func addField(_ name: String, _ value: String) {
+                body.append(Data("--\(boundary)\r\n".utf8))
+                body.append(Data("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".utf8))
+                body.append(Data("\(value)\r\n".utf8))
+            }
+            addField("Check", "1")
+            addField("S-File-MD5", md5)
+            addField("Offset", "\(offset)")
+            addField("Uuid", uuid)
+            addField("TotalSize", "\(total)")
+            body.append(Data("--\(boundary)\r\n".utf8))
+            body.append(Data("Content-Disposition: form-data; name=\"File\"; filename=\"\(fileName)\"\r\n".utf8))
+            body.append(Data("Content-Type: application/octet-stream\r\n\r\n".utf8))
+            body.append(chunk)
+            body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+
+            var req = URLRequest(url: uploadURL, timeoutInterval: 60)
+            req.httpMethod = "POST"
+            req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+
+            let (respData, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let text = String(data: respData, encoding: .utf8) ?? ""
+            guard (200...299).contains(code), text.contains("000000") else {
+                throw LanPrinterError.message("CC1 upload failed (HTTP \(code)): \(text.prefix(120))")
+            }
+            offset += len
+            let pct = Int(Double(offset) * 100.0 / Double(total))
+            onStatus?("Uploading G-code… \(pct)%")
+        }
+
+        onStatus?("Starting print…")
+        let slotArr: [[String: Any]] = slots.map { ["t": $0.t, "canvas_id": $0.canvasId, "tray_id": $0.trayId] }
+        let params: [String: Any] = [
+            "Filename": "/local/\(fileName)",
+            "StartLayer": 0,
+            "Calibration_switch": bedLeveling ? 1 : 0,
+            "PrintPlatformType": 0,
+            "Tlp_Switch": 0,
+            "slot_map": slotArr,
+        ]
+        let ok = await CC1LanMonitor.oneShotCommand(
+            ip: ip,
+            mainboard: serial,
+            cmd: CC1LanMonitor.cmdStartPrint,
+            data: params,
+            port: wsPort
+        )
+        guard ok else {
+            throw LanPrinterError.message("The printer rejected the print command.")
+        }
+    }
+
+    public static func md5Hex(_ data: Data) -> String {
+        var digest = [UInt8](repeating: 0, count: Int(CC_MD5_DIGEST_LENGTH))
+        data.withUnsafeBytes { buf in
+            _ = CC_MD5(buf.baseAddress, CC_LONG(data.count), &digest)
+        }
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func baseURL(host: String, port: Int) -> String {
+        port == 80 ? "http://\(host)" : "http://\(host):\(port)"
+    }
+
+    private static func moonrakerRequest(
+        urlString: String,
+        method: String,
+        apiKey: String,
+        timeout: TimeInterval
+    ) async throws -> (Data, Int) {
+        guard let url = URL(string: urlString) else {
+            throw LanPrinterError.message("Invalid LAN printer URL.")
+        }
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.httpMethod = method
+        if !apiKey.isEmpty {
+            req.setValue(apiKey, forHTTPHeaderField: "X-Api-Key")
+        }
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        return (data, code)
+    }
+
+    private static func fetchOptionalJSON(_ urlString: String, apiKey: String) async -> [String: Any]? {
+        guard let (data, code) = try? await moonrakerRequest(urlString: urlString, method: "GET", apiKey: apiKey, timeout: 4),
+              (200...299).contains(code),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        return obj
+    }
+}
+
+private final class LockedStringQueue: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String] = []
+
+    func append(_ value: String) {
+        lock.withLock { items.append(value) }
+    }
+
+    func popFirst() -> String? {
+        lock.withLock { items.isEmpty ? nil : items.removeFirst() }
+    }
+}

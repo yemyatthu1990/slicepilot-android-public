@@ -1,0 +1,1169 @@
+//
+//  PrintSetupViewModel.swift
+//
+//  The slice of `android/app/src/main/java/world/yemyat/slicepilot/ui/AppViewModel.kt` that
+//  `ui/PrintSetupScreen.kt` and `ui/AdvancedSettings.kt` read and call: the five preset rows,
+//  the Advanced-sheet overrides, the multi-colour/AMS state, the part poses, and the derived
+//  answers the screen renders (`fits`, the plate colour, the process preset, the material list).
+//
+//  Android ships one 5,038-line view model and every screen subscribes to all of it; this target gives
+//  each screen its own (`HomeViewModel`, `LibraryViewModel(home:)`, `PrinterViewModel`), so the port of
+//  a screen is the port of *its slice*. The value types that slice returns - `SliceConfig`,
+//  `MaterialOption`, `ModelTransform`, `MeshData`/`PartPlacement`, `MultiColourMapping`, `PrintSlot` -
+//  live in `SliceKit/Models` (their Kotlin homes are `AppViewModel.kt`, `preview/ModelTransform.kt`,
+//  `model/MeshData.kt` + `model/MeshPart.kt`, `ui/MultiColourMapping.kt`, `cloud/MqttManager.kt`);
+//  this file is the observable seam over them.
+//
+//  Two things Kotlin does that this file cannot, both stated rather than faked:
+//
+//  * **prefs.** Kotlin reads `setup_quality` / `setup_process` / `setup_plate` / `nozzle_size` from
+//    `SharedPreferences` and writes them back from each setter. No Swift type has a prefs layer yet
+//    (nothing in this target persists anything), so the values are in-memory and each setter keeps the
+//    Kotlin write where it belongs, ready for the day the layer exists. The alternative - inventing a
+//    `UserDefaults` wrapper here - would give one screen a persistence mechanism the other four don't
+//    have, which is how the two platforms end up disagreeing about what survives a restart.
+//  * **analytics.** Every setter ends with `EventNotifier.trackEvent(...)`. `EventNotifier` (and its
+//    Crashlytics backend) is Android-only and unported; the calls are kept as comments on the members
+//    where they change behaviour (a profile selection, a slot mapping) so a future port finds them, and
+//    omitted where they are pure telemetry.
+//
+
+import Combine
+import Foundation
+import SliceKit
+
+/// A printer's build volume in millimetres. Kotlin spells this `Triple<Float, Float, Float>`, which
+/// forces every caller to remember which slot is which; the fields are named because two callers use
+/// the depth (the fit check and the "120×120×200 mm" line) and one of them had a bug about it.
+public struct PrintVolume: Hashable, Sendable {
+    public let width: Float
+    public let depth: Float
+    public let height: Float
+
+    public init(width: Float, depth: Float, height: Float) {
+        self.width = width
+        self.depth = depth
+        self.height = height
+    }
+}
+
+/// The print-setup state `PrintSetupView` and `AdvancedSettingsSheet` render.
+@MainActor
+final class PrintSetupViewModel: ObservableObject {
+    /// Shared app state owned by `RootView`: model path/loading/errors live on `HomeViewModel`,
+    /// printer selection & filament reports live on `home.printer`, so Home, Printer and Print setup
+    /// never disagree about the active model or machine.
+    let home: HomeViewModel
+    var printerVM: PrinterViewModel { home.printer }
+    let customPresetStore = CustomSlicePresetStore()
+
+    private var cancellables: Set<AnyCancellable> = []
+
+    // MARK: - Native presets (AppViewModel.kt:2111-2160, :3025)
+
+    /// `NativeLib.nativeGetPrinters()` - every machine profile the engine knows.
+    @Published private(set) var printerProfiles: [String]
+    /// `setupProcessOptions()` - `NativeLib.nativeGetCompatibleProcesses()`.
+    @Published private(set) var processProfiles: [String]
+    /// `NativeLib.nativeGetCompatibleFilaments()` for the selected printer.
+    @Published private(set) var filamentProfiles: [String]
+
+    // MARK: - The rows the screen drives (AppViewModel.kt:2841-2852)
+
+    /// `setupMaterial` - Kotlin stores the *key* string; this stores the whole option because the
+    /// Material row and `startSlice` both need its profile, colour and tray, and re-deriving them from
+    /// a key means keeping the option list in step with the stored value.
+    @Published private(set) var setupMaterial: MaterialOption?
+    /// `setupQuality` - the Draft/Standard/Quality tier (Kotlin default `"Standard"`).
+    @Published private(set) var setupQuality: String
+    /// `setupProcess` - the explicit preset pick; `nil` means "derive it from the tier" (Kotlin default `null`).
+    @Published private(set) var setupProcess: String?
+    /// `setupPlate` - Smooth or Textured (Kotlin default `"Textured"`).
+    @Published private(set) var setupPlate: String
+
+    /// `selectedNozzle` - the nozzle the chosen printer profile carries (Kotlin default `"0.4"`).
+    @Published private(set) var selectedNozzle: String
+
+    // MARK: - Multi-colour / AMS (AppViewModel.kt:2855-2870)
+
+    /// `modelFilamentInfo` - what the loaded file declares, parsed from the engine's inspect JSON.
+    @Published private(set) var modelFilamentInfo: ModelFilamentInfo?
+    /// `multiColourEnabled` - the "Print with AMS" switch (Kotlin default `true`).
+    @Published private(set) var multiColourEnabled: Bool = true
+    /// `amsSlotOverrides` - the user's spool choices; empty means "auto-match them".
+    @Published private(set) var amsSlotOverrides: [Int: FilamentSlot] = [:]
+
+    // MARK: - The config the rows produce (AppViewModel.kt:2841, :1181-1441)
+
+    /// `config` - the whole `SliceConfig`. Kotlin keeps it in one `MutableStateFlow` and every override
+    /// setter writes through `updateConfig`, so the Advanced sheet and the Print button can never disagree.
+    @Published var config = SliceConfig()
+
+    // MARK: - The model and its poses (AppViewModel.kt:366-470)
+
+    /// `mesh` - the parsed model. Kotlin sets it in `loadModel`; the iOS mesh arrives with Phase 2's
+    /// `SliceEngine` mesh API (`SliceEngine.parsePreview` has no Swift entry point yet), so it is nil
+    /// today and the screen renders the same "no model yet" states Android renders before a file is chosen.
+    @Published var mesh: MeshData?
+    /// `partPoses` - one pose per part, or nil on a mesh too old to have a part table.
+    @Published var partPoses: [ModelTransform]?
+    /// `selectedPart` - the part the full-screen pose sheet edits.
+    @Published var selectedPart: Int = 0
+    /// `partsSkipped` - parts the model contains but this print leaves off.
+    @Published var partsSkipped: Set<Int> = []
+    /// `modelTransform` - the whole-model pose for files with no per-part layout.
+    @Published var modelTransform = ModelTransform()
+
+    /// Plates defined in a multi-plate `.3mf` (`Metadata/model_settings.config`).
+    @Published private(set) var modelPlates: [ThreeMFPlate] = []
+    /// Active 0-based index into `modelPlates`, or `nil` when showing all parts across plates.
+    @Published private(set) var selectedPlateIndex: Int? = nil
+    /// Next unprinted plate of a multi-plate `.3mf`, surfaced on the Print Monitor / Finished screen.
+    @Published private(set) var nextPlateAfterPrint: NextPlateAction? = NextPlateStore.restore()
+    /// Plate index requested when reopening a multi-plate `.3mf` via `openNextPlateAfterPrint()`.
+    private var pendingInitialPlateIndex: Int? = nil
+
+    // MARK: - Forwarded Home/Printer state
+
+    var modelPath: String? { home.modelPath }
+    var modelFileName: String? {
+        home.modelPath.map { URL(fileURLWithPath: $0).lastPathComponent }
+    }
+    var modelLoading: Bool { home.modelLoading }
+    var modelLoadProgress: Int? { home.modelLoadProgress }
+    var modelError: ModelError? { home.modelError }
+    var selectedPrinter: ConnectedPrinter? { printerVM.selectedPrinter }
+
+    // MARK: - Persistence keys (`UserDefaults`)
+
+    private enum Prefs {
+        static let quality = "slicepilot.setup_quality"
+        static let process = "slicepilot.setup_process"
+        static let plate = "slicepilot.setup_plate"
+        static let nozzle = "slicepilot.nozzle_size"
+        static let printer = "slicepilot.setup_printer"
+        static let multiColour = "slicepilot.multi_colour"
+        static let supportEnabled = "slicepilot.support_enabled"
+        static let supportStyle = "slicepilot.support_style"
+        static let supportOnPlateOnly = "slicepilot.support_plate_only"
+        static let adhesion = "slicepilot.adhesion"
+        static let seamPosition = "slicepilot.seam_position"
+        static let ironing = "slicepilot.ironing"
+    }
+
+    // MARK: - Initial state
+
+    init(home: HomeViewModel) {
+        self.home = home
+        let defaults = UserDefaults.standard
+        let allPrinters = Self.stringArray(fromJSON: SliceEngine.printers())
+        printerProfiles = allPrinters
+        setupQuality = defaults.string(forKey: Prefs.quality) ?? "Standard"
+        setupProcess = defaults.string(forKey: Prefs.process)
+        setupPlate = defaults.string(forKey: Prefs.plate) ?? "Textured"
+        selectedNozzle = defaults.string(forKey: Prefs.nozzle) ?? "0.4"
+        if defaults.object(forKey: Prefs.multiColour) != nil {
+            multiColourEnabled = defaults.bool(forKey: Prefs.multiColour)
+        }
+
+        // Pick persisted or default Centauri Carbon 2 / Centauri Carbon 0.4 mm profile and select it natively.
+        let savedPrinter = defaults.string(forKey: Prefs.printer)
+        let preferredPrinter: String? = {
+            if let savedPrinter, allPrinters.contains(savedPrinter) { return savedPrinter }
+            return allPrinters.first(where: {
+                $0.localizedCaseInsensitiveContains("Centauri Carbon 2") && $0.contains("0.4") && !$0.contains("+")
+            }) ?? allPrinters.first(where: {
+                $0.localizedCaseInsensitiveContains("Centauri Carbon") && $0.contains("0.4") && !$0.contains("C")
+            }) ?? allPrinters.first
+        }()
+        if SliceEngine.isLoaded, let preferredPrinter {
+            _ = SliceEngine.selectPrinter(preferredPrinter)
+            home.slicerProfile = preferredPrinter
+        }
+        let compatProcs = Self.stringArray(fromJSON: SliceEngine.compatibleProcesses())
+        processProfiles = compatProcs.isEmpty ? Self.stringArray(fromJSON: SliceEngine.processes()) : compatProcs
+        let compatFils = Self.stringArray(fromJSON: SliceEngine.compatibleFilaments())
+        filamentProfiles = compatFils.isEmpty ? Self.stringArray(fromJSON: SliceEngine.filaments()) : compatFils
+
+        var initial = SliceConfig()
+        if SliceEngine.isLoaded {
+            initial.printer = preferredPrinter
+        }
+        if defaults.object(forKey: Prefs.supportEnabled) != nil {
+            initial.supportEnabled = defaults.bool(forKey: Prefs.supportEnabled)
+        }
+        if let style = defaults.string(forKey: Prefs.supportStyle) {
+            initial.supportStyle = style
+        }
+        if defaults.object(forKey: Prefs.supportOnPlateOnly) != nil {
+            initial.supportOnPlateOnly = defaults.bool(forKey: Prefs.supportOnPlateOnly)
+        }
+        if let adhesion = defaults.string(forKey: Prefs.adhesion) {
+            initial.adhesion = adhesion
+        }
+        if let seam = defaults.string(forKey: Prefs.seamPosition) {
+            initial.seamPosition = seam
+        }
+        if defaults.object(forKey: Prefs.ironing) != nil {
+            initial.ironing = defaults.bool(forKey: Prefs.ironing)
+        }
+        config = initial
+
+        // Keep PrintSetupView reactive to changes on the shared Home and Printer view models
+        // without duplicating any of their state.
+        home.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        home.$parsedMesh
+            .sink { [weak self] nextMesh in
+                guard let self else { return }
+                self.mesh = nextMesh
+                self.modelTransform = ModelTransform()
+                self.amsSlotOverrides = [:]
+                self.partsSkipped = []
+                self.selectedPart = 0
+                self.modelPlates = []
+                self.selectedPlateIndex = nil
+                let vol = Self.printVolume(for: self.config.printer ?? "")
+                    ?? PrintVolume(width: 256, depth: 256, height: 256)
+                if let nextMesh, nextMesh.partsForRendering.count > 1 {
+                    self.partPoses = PartPlacement.defaultPoses(nextMesh, plateW: vol.width, plateH: vol.depth)
+                } else {
+                    self.partPoses = nil
+                }
+
+                guard let nextMesh, let path = self.home.modelPath else { return }
+                let fileURL = URL(fileURLWithPath: path)
+                guard fileURL.pathExtension.lowercased() == "3mf" else {
+                    self.pendingInitialPlateIndex = nil
+                    return
+                }
+                let expectedParts = nextMesh.parts.count
+                Task.detached(priority: .userInitiated) {
+                    let plates = expectedParts > 1
+                        ? ThreeMFPlateReader.read(url: fileURL, expectedPartCount: expectedParts)
+                        : []
+                    let projSettings = ProjectSettingsReader.read(url: fileURL)
+                    await MainActor.run { [weak self] in
+                        guard let self, self.home.modelPath == path else { return }
+                        self.modelPlates = plates
+                        if plates.count > 1 {
+                            let initialIdx = self.pendingInitialPlateIndex.flatMap { plates.indices.contains($0) ? $0 : nil } ?? 0
+                            self.pendingInitialPlateIndex = nil
+                            self.selectModelPlate(initialIdx, plateW: vol.width, plateH: vol.depth)
+                        } else {
+                            self.pendingInitialPlateIndex = nil
+                            self.selectedPlateIndex = nil
+                        }
+                        if let projSettings {
+                            self.applyProjectPrintSettings(projSettings)
+                        }
+                    }
+                }
+            }
+            .store(in: &cancellables)
+        home.$inspectedFilamentJson
+            .sink { [weak self] json in
+                guard let self else { return }
+                self.updateModelFilamentInfo(json: json, triExtruders: self.home.parsedMesh?.triExtruders)
+            }
+            .store(in: &cancellables)
+        home.printer.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        customPresetStore.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+    }
+
+    // MARK: - The five rows
+
+    /// The materials the Material row offers. `printSetupMaterials()` (AppViewModel.kt:2878): the
+    /// printer's real trays first, then a single loaded spool, then the engine's whole compatible list.
+    var printSetupMaterials: [MaterialOption] {
+        let compatible = filamentProfiles
+        guard let selected = printerVM.selectedPrinter,
+              let filament = printerVM.filament(for: selected)
+        else {
+            return compatible.map { MaterialOption(label: Self.friendly($0), profile: $0, colorHex: nil) }
+        }
+        let realTrays = filament.trays
+        if !realTrays.isEmpty {
+            let opts = realTrays
+                .sorted { $0.trayId < $1.trayId }
+                .compactMap { tray -> MaterialOption? in
+                    guard let profile = Self.matchProfile(compatible, forType: tray.type) else { return nil }
+                    let label = tray.type.isEmpty ? Self.friendly(profile) : tray.type
+                    return MaterialOption(
+                        label: label,
+                        profile: profile,
+                        colorHex: tray.colorHex,
+                        trayId: tray.trayId,
+                        canvasId: tray.canvasId
+                    )
+                }
+                .reduce(into: [MaterialOption]()) { acc, option in
+                    if !acc.contains(where: { $0.key == option.key }) { acc.append(option) }
+                }
+            if !opts.isEmpty { return opts }
+        }
+        if filament.present, !filament.name.isEmpty || filament.colorHex != nil {
+            let name = filament.name.isEmpty ? "Filament" : filament.name
+            if let profile = Self.matchProfile(compatible, forType: name) ?? compatible.first {
+                return [MaterialOption(label: name, profile: profile, colorHex: filament.colorHex)]
+            }
+        }
+        return compatible.map { MaterialOption(label: Self.friendly($0), profile: $0, colorHex: nil) }
+    }
+
+    /// `setupProcessOptions()` - every preset the selected printer offers; the Process row's list.
+    var setupProcessOptions: [String] { processProfiles }
+
+    /// `printSetupProcess(tier:procs:)` (AppViewModel.kt:3013) - the preset a slice uses for a tier:
+    /// the explicit Process pick when it still exists, otherwise the preset named after the tier
+    /// (Draft → "Draft", Quality → "Optimal", Standard → "Standard"), otherwise anything. One answer
+    /// serves the row, the Advanced sheet header, the slice and the print, so a label cannot disagree
+    /// with what gets sliced.
+    func printSetupProcess(tier: String? = nil, procs: [String]? = nil) -> String? {
+        let tier = tier ?? setupQuality
+        let procs = procs ?? setupProcessOptions
+        let word: String
+        switch tier {
+        case "Draft": word = "Draft"
+        case "Quality": word = "Optimal"
+        default: word = "Standard"
+        }
+        if let picked = setupProcess, procs.contains(picked) { return picked }
+        if let byWord = procs.first(where: { $0.range(of: word, options: .caseInsensitive) != nil }) { return byWord }
+        return procs.first
+    }
+
+    /// `bedTypeForPlate(plate)` - the slicer's bed name for a plate surface.
+    func bedType(for plate: String) -> String {
+        plate == "Smooth" ? "High Temp Plate" : "Textured PEI Plate"
+    }
+
+    /// `plateColorHex(plate)` - the swatch the plate row and the preview both paint with.
+    func plateColorHex(for plate: String) -> String {
+        plate == "Smooth" ? "#8C93A0" : "#2A2E36"
+    }
+
+    /// `setupPrinterOptions()` (AppViewModel.kt:2987) - the profiles the Printer row may offer: every
+    /// nozzle this printer has, plus the multi-material variant the config slices with, filtered to
+    /// profiles the engine actually knows; with no printer (or none of them known) the whole list.
+    func setupPrinterOptions() -> [String] {
+        let all = printerProfiles
+        guard let printer = printerVM.selectedPrinter else { return all }
+        let mine = Self.nozzleSizes(forModel: printer.model).compactMap { Self.localProfile(forModel: printer.model, nozzle: $0) }
+            + [config.printer, config.printer.flatMap { Self.dualizeProfile($0, model: printer.model) }].compactMap { $0 }
+        let filtered = Self.deduplicate(mine.filter { all.contains($0) })
+        return filtered.isEmpty ? all : filtered
+    }
+
+    /// `lanSpools()` (AppViewModel.kt:2442) - spools the connected local printer reported (sorted).
+    func lanSpools() -> [LoadedTray] {
+        guard let p = printerVM.selectedPrinter,
+              let filament = printerVM.filament(for: p)
+        else { return [] }
+        return filament.trays.sorted { ($0.canvasId, $0.trayId) < ($1.canvasId, $1.trayId) }
+    }
+
+    /// `setPrintSlot(canvasId, trayId)` (AppViewModel.kt:2452) - manual slot pick when a local
+    /// printer reported no spools.
+    func setPrintSlot(canvasId: Int, trayId: Int) {
+        mutate {
+            $0.filamentCanvasId = canvasId
+            $0.filamentTrayId = trayId
+        }
+    }
+
+    /// `requestAccessCodeEntry()` (AppViewModel.kt:2570) - routes to the connect sheet so the user
+    /// can supply the printer's access code.
+    func requestAccessCodeEntry() {
+        home.openConnect()
+    }
+
+    // MARK: - Row setters (AppViewModel.kt:3039-3060)
+
+    /// `setSetupMaterial(key)` + `setFilamentFor(...)` collapsed: choosing a material row sets the
+    /// filament preset, its colour and its spool on the config in one step, which is what the Android
+    /// sheet ends up doing across its two calls.
+    func setSetupMaterial(_ option: MaterialOption?) {
+        setupMaterial = option
+        var updated = config
+        updated.filament = option?.profile
+        updated.filamentColor = option?.colorHex
+        updated.filamentTrayId = option?.trayId
+        updated.filamentCanvasId = option?.canvasId
+        updateConfig(updated)
+    }
+
+    /// `setSetupQuality(tier)` - and hands the preset choice back to the tier, because the tier is what
+    /// names the preset.
+    func setSetupQuality(_ tier: String) {
+        setupQuality = tier
+        UserDefaults.standard.set(tier, forKey: Prefs.quality)
+        setSetupProcess(nil)
+    }
+
+    /// `setSetupProcess(_:)` - the Process row's pick; `nil` means "derive it from the Quality tier".
+    func setSetupProcess(_ process: String?) {
+        guard setupProcess != process else { return }
+        setupProcess = process
+        if let process {
+            UserDefaults.standard.set(process, forKey: Prefs.process)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Prefs.process)
+        }
+    }
+
+    /// `setSetupPlate(plate)`
+    func setSetupPlate(_ plate: String) {
+        setupPlate = plate
+        UserDefaults.standard.set(plate, forKey: Prefs.plate)
+    }
+
+    /// `setSetupPrinter(profile)` - the sheet's Printer dropdown: select it natively, remember it, and
+    /// take the nozzle the name carries so the page header stays truthful.
+    func setSetupPrinter(_ profile: String) {
+        guard SliceEngine.selectPrinter(profile) else { return }
+        home.slicerProfile = profile
+        UserDefaults.standard.set(profile, forKey: Prefs.printer)
+        let compatProcs = Self.stringArray(fromJSON: SliceEngine.compatibleProcesses())
+        processProfiles = compatProcs.isEmpty ? Self.stringArray(fromJSON: SliceEngine.processes()) : compatProcs
+        let compatFils = Self.stringArray(fromJSON: SliceEngine.compatibleFilaments())
+        filamentProfiles = compatFils.isEmpty ? Self.stringArray(fromJSON: SliceEngine.filaments()) : compatFils
+        if let nozzle = Self.nozzleDiameter(in: profile), nozzle != selectedNozzle {
+            selectedNozzle = nozzle
+            UserDefaults.standard.set(nozzle, forKey: Prefs.nozzle)
+        }
+        var updated = config
+        updated.printer = profile
+        updateConfig(updated)
+    }
+
+    /// Select a nozzle size for the active printer model (wired from Printer tab's Nozzle selector).
+    func selectNozzle(_ nozzle: String) {
+        selectedNozzle = nozzle
+        UserDefaults.standard.set(nozzle, forKey: Prefs.nozzle)
+        if let model = printerVM.selectedPrinter?.model,
+           let profile = Self.localProfile(forModel: model, nozzle: nozzle, in: printerProfiles) {
+            setSetupPrinter(profile)
+        }
+    }
+
+    // MARK: - Multi-colour (AppViewModel.kt:2872-2925)
+
+    /// `amsCapablePrinter()` - demo mode always has an AMS; otherwise the printer must have a filament
+    /// report to read spools from (`supportMaterialAvailable()`).
+    func amsCapablePrinter() -> Bool {
+        if printerVM.demoMode { return true }
+        guard let selected = printerVM.selectedPrinter else { return false }
+        return printerVM.filament(for: selected) != nil
+    }
+
+    /// `supportMaterialAvailable()` (AppViewModel.kt:3204) - true when the current printer can print
+    /// supports from a separate filament (CC2 single-nozzle + Canvas, multi-extruder profiles, or
+    /// CC1 reporting Canvas trays).
+    func supportMaterialAvailable() -> Bool {
+        let model = printerVM.selectedPrinter?.model ?? ""
+        let printer = config.printer ?? ""
+        let multiCapable =
+            Self.extruderCount(for: printer) > 1
+                || model.range(of: "Carbon 2", options: .caseInsensitive) != nil
+                || model.range(of: "CC2", options: .caseInsensitive) != nil
+                || printer.range(of: "Carbon 2", options: .caseInsensitive) != nil
+        if multiCapable { return true }
+        let isCarbon1 =
+            (model.range(of: "Centauri Carbon", options: .caseInsensitive) != nil && !model.contains("2"))
+                || (printer.range(of: "Centauri Carbon", options: .caseInsensitive) != nil && !printer.contains("2"))
+        return isCarbon1 && printSetupMaterials.contains { $0.trayId != nil }
+    }
+
+    /// `isMultiColourActive()` - the model is multi-colour, the switch is on, and the printer can do it.
+    func isMultiColourActive() -> Bool {
+        modelFilamentInfo?.isMultiColour == true && multiColourEnabled && amsCapablePrinter()
+    }
+
+    /// `reportedPrinterTrays()` - every Canvas/AMS tray the selected printer reports, sorted.
+    func reportedPrinterTrays() -> [LoadedTray] {
+        guard let selected = printerVM.selectedPrinter else { return [] }
+        return printerVM.filament(for: selected)?.trays ?? []
+    }
+
+    /// `activeMultiColourAssignments()` - the resolved model-filament → spool table the mapping layer
+    /// produces for the current file, printer and overrides.
+    func activeMultiColourAssignments() -> [ResolvedFilamentAssignment] {
+        guard let info = modelFilamentInfo, isMultiColourActive() else { return [] }
+        let compatible = filamentProfiles
+        let fallback = config.filament ?? compatible.first ?? ""
+        return MultiColourMapping.resolveAssignments(
+            modelFilaments: info.filaments,
+            reportedTrays: reportedPrinterTrays(),
+            compatiblePresets: compatible,
+            overrides: amsSlotOverrides,
+            fallbackPreset: fallback
+        )
+    }
+
+    /// `setMultiColourEnabled(_:)` (`multi_colour_mode_toggled`)
+    func setMultiColourEnabled(_ enabled: Bool) {
+        multiColourEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Prefs.multiColour)
+    }
+
+    /// `setAmsSlotForModelFilament(modelIndex:slot:)` (`ams_slot_mapped`) - one row of the mapping.
+    func setAmsSlotForModelFilament(_ modelIndex: Int, slot: FilamentSlot) {
+        amsSlotOverrides[modelIndex] = slot
+    }
+
+    /// `autoMatchAmsSlots()` - drop every override and let the mapping match colours again.
+    func autoMatchAmsSlots() {
+        amsSlotOverrides = [:]
+    }
+
+    /// `setModelFilamentInfo(_:)` / `updateModelFilamentInfo(json)` - the file's declared filaments.
+    func setModelFilamentInfo(_ info: ModelFilamentInfo?) {
+        modelFilamentInfo = info
+    }
+
+    func updateModelFilamentInfo(json: String?, triExtruders: [Int]? = nil) {
+        guard let json, !json.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            modelFilamentInfo = nil
+            return
+        }
+        modelFilamentInfo = MultiColourMapping.parseInspectJson(json, triExtruders: triExtruders)
+    }
+
+    // MARK: - The Advanced sheet's overrides (AppViewModel.kt:1181-1441)
+
+    /// `updateConfig(next)` - the single write path every config mutation goes through.
+    func updateConfig(_ next: SliceConfig) {
+        config = next
+        let d = UserDefaults.standard
+        d.set(next.supportEnabled, forKey: Prefs.supportEnabled)
+        d.set(next.supportStyle, forKey: Prefs.supportStyle)
+        d.set(next.supportOnPlateOnly, forKey: Prefs.supportOnPlateOnly)
+        d.set(next.adhesion, forKey: Prefs.adhesion)
+        d.set(next.seamPosition, forKey: Prefs.seamPosition)
+        d.set(next.ironing, forKey: Prefs.ironing)
+    }
+
+    func setLayerHeight(_ value: Float?) { mutate { $0.layerHeight = value } }
+    func setWallLoops(_ value: Int?) { mutate { $0.wallLoops = value } }
+    func setTopShellLayers(_ value: Int?) { mutate { $0.topShellLayers = value } }
+    func setBottomShellLayers(_ value: Int?) { mutate { $0.bottomShellLayers = value } }
+    func setInfillDensity(_ value: Int?) { mutate { $0.infillDensity = value } }
+    func setInfillPattern(_ value: String?) { mutate { $0.infillPattern = value } }
+    func setAdhesion(_ value: String) { mutate { $0.adhesion = value } }
+    func setBrimWidth(_ value: Int?) { mutate { $0.brimWidth = value } }
+    func setSeamPosition(_ value: String) { mutate { $0.seamPosition = value } }
+    func setIroning(_ value: Bool) { mutate { $0.ironing = value } }
+    func setSupportEnabled(_ value: Bool) { mutate { $0.supportEnabled = value } }
+    func setSupportStyle(_ value: String) { mutate { $0.supportStyle = value } }
+    func setSupportOnPlateOnly(_ value: Bool) { mutate { $0.supportOnPlateOnly = value } }
+    func setSupportThresholdAngle(_ value: Int?) { mutate { $0.supportThresholdAngle = value } }
+    func setSupportZDistance(_ value: Float?) { mutate { $0.supportZDistance = value } }
+    func setWallSpeed(_ value: Int?) { mutate { $0.wallSpeed = value } }
+    func setInfillSpeed(_ value: Int?) { mutate { $0.infillSpeed = value } }
+    func setTravelSpeed(_ value: Int?) { mutate { $0.travelSpeed = value } }
+
+    /// `setSupportMaterial(MaterialOption?)` - the spool support prints with.
+    func setSupportMaterial(_ option: MaterialOption?) {
+        mutate {
+            if let option {
+                $0.supportFilament = "2"
+                $0.supportFilamentPreset = option.profile
+                $0.supportFilamentColor = option.colorHex
+                $0.supportFilamentTrayId = option.trayId
+                $0.supportFilamentCanvasId = option.canvasId
+            } else {
+                $0.supportFilament = nil
+                $0.supportFilamentPreset = nil
+                $0.supportFilamentColor = nil
+                $0.supportFilamentTrayId = nil
+                $0.supportFilamentCanvasId = nil
+            }
+        }
+    }
+
+    /// `setSupportInterfaceOnly(_:)` - "Interface only" vs "Full support".
+    func setSupportInterfaceOnly(_ value: Bool) {
+        mutate { $0.supportInterfaceOnly = value }
+    }
+
+    /// `resetOverrides(vm)` (`AdvancedSettings.kt:393`) - back to "the preset decides everything".
+    /// Support stays as it was: switching it is a decision, not a default to clear.
+    var customPresets: [CustomSlicePreset] { customPresetStore.presets }
+
+    func saveCustomPreset(name: String) {
+        customPresetStore.save(name: name, config: config)
+    }
+
+    func applyCustomPreset(_ preset: CustomSlicePreset) {
+        updateConfig(preset.applied(to: config))
+    }
+
+    func deleteCustomPreset(_ preset: CustomSlicePreset) {
+        customPresetStore.delete(preset.id)
+    }
+
+    func resetOverrides() {
+        let style = config.supportStyle
+        setLayerHeight(nil)
+        setWallLoops(nil)
+        setTopShellLayers(nil)
+        setBottomShellLayers(nil)
+        setInfillDensity(nil)
+        setInfillPattern(nil)
+        setAdhesion("auto")
+        setBrimWidth(nil)
+        setSeamPosition("aligned")
+        setIroning(false)
+        setWallSpeed(nil)
+        setInfillSpeed(nil)
+        setTravelSpeed(nil)
+        setSupportStyle(style)
+    }
+
+    /// One mutation of the config, applied through the single write path.
+    private func mutate(_ body: (inout SliceConfig) -> Void) {
+        var next = config
+        body(&next)
+        updateConfig(next)
+    }
+
+    // MARK: - Poses (AppViewModel.kt:366-470)
+
+    /// `setModelTransform(_:)` - the pose the preview accepted for a model with no part table.
+    func setModelTransform(_ transform: ModelTransform) {
+        modelTransform = transform
+    }
+
+    /// `resetModelTransform()` (AppViewModel.kt:390)
+    func resetModelTransform() {
+        modelTransform = ModelTransform()
+        clearPartPoses()
+    }
+
+    /// `arrangeParts(plateW, plateH)` (AppViewModel.kt:415)
+    func arrangeParts(plateW: Float, plateH: Float) {
+        guard let mesh, mesh.parts.count >= 2 else { return }
+        let existing = partPoses.flatMap { $0.count == mesh.parts.count ? $0 : nil }
+        let active = Set(mesh.parts.indices.filter { !partsSkipped.contains($0) })
+        if !active.isEmpty && active.count < mesh.parts.count {
+            partPoses = PartPlacement.packedSubsetPoses(mesh.parts, includedIndices: active, plateW: plateW, plateH: plateH, currentPoses: existing)
+                ?? PartPlacement.centerPartsOnPlate(mesh.parts, includedIndices: active, plateW: plateW, plateH: plateH, currentPoses: existing)
+        } else {
+            partPoses = PartPlacement.defaultPoses(mesh, plateW: plateW, plateH: plateH)
+        }
+    }
+
+    /// Switches which build plate of a multi-plate `.3mf` is active (passing `nil` includes all parts).
+    func selectModelPlate(_ plateIndex: Int?, plateW: Float, plateH: Float) {
+        guard let mesh, modelPlates.count >= 2, mesh.parts.count >= 2 else { return }
+        guard let plateIndex else {
+            selectedPlateIndex = nil
+            partsSkipped = []
+            selectedPart = 0
+            arrangeParts(plateW: plateW, plateH: plateH)
+            return
+        }
+        guard modelPlates.indices.contains(plateIndex) else { return }
+        let plate = modelPlates[plateIndex]
+        selectedPlateIndex = plateIndex
+        partsSkipped = Set(mesh.parts.indices.filter { !plate.partIndices.contains($0) })
+        selectedPart = plate.partIndices.min() ?? 0
+        let existing = partPoses.flatMap { $0.count == mesh.parts.count ? $0 : nil }
+        partPoses = PartPlacement.centerPartsOnPlate(
+            mesh.parts,
+            includedIndices: plate.partIndices,
+            plateW: plateW,
+            plateH: plateH,
+            currentPoses: existing
+        )
+    }
+
+    /// Computes & persists the next plate action when starting a print of a multi-plate `.3mf`.
+    func recordNextPlateForActivePrint() {
+        let next = NextPlateStore.computeNext(
+            modelPath: modelPath,
+            plates: modelPlates,
+            currentPlateIndex: selectedPlateIndex
+        )
+        nextPlateAfterPrint = next
+        NextPlateStore.save(next)
+    }
+
+    /// Reopens the multi-plate `.3mf` with the next plate pre-selected.
+    func openNextPlateAfterPrint() {
+        guard let next = nextPlateAfterPrint,
+              FileManager.default.fileExists(atPath: next.modelPath)
+        else { return }
+        pendingInitialPlateIndex = next.nextPlateIndex
+        clearNextPlate()
+        if home.modelPath == next.modelPath, modelPlates.indices.contains(next.nextPlateIndex) {
+            let vol = Self.printVolume(for: config.printer ?? "")
+                ?? PrintVolume(width: 256, depth: 256, height: 256)
+            pendingInitialPlateIndex = nil
+            selectModelPlate(next.nextPlateIndex, plateW: vol.width, plateH: vol.depth)
+        } else {
+            home.selectModel(at: URL(fileURLWithPath: next.modelPath))
+        }
+    }
+
+    func clearNextPlate() {
+        nextPlateAfterPrint = nil
+        NextPlateStore.clear()
+    }
+
+    /// Applies embedded `.3mf` project print settings (`AppViewModel.kt:4040`).
+    func applyProjectPrintSettings(_ ps: ProjectPrintSettings) {
+        mutate { cfg in
+            cfg.supportEnabled = ps.supportEnabled ?? false
+            cfg.supportStyle = ps.supportStyle ?? "grid"
+            cfg.layerHeight = ps.layerHeight
+            cfg.wallLoops = ps.wallLoops
+            cfg.topShellLayers = ps.topShellLayers
+            cfg.bottomShellLayers = ps.bottomShellLayers
+            cfg.infillDensity = ps.infillDensity
+            cfg.infillPattern = ps.infillPattern
+            cfg.adhesion = ps.adhesion ?? "auto"
+            cfg.brimWidth = ps.brimWidth.map { Int($0) }
+            cfg.seamPosition = ps.seamPosition ?? "aligned"
+            cfg.ironing = ps.ironing ?? false
+            cfg.supportOnPlateOnly = ps.supportOnPlateOnly ?? false
+            cfg.supportThresholdAngle = ps.supportThresholdAngle
+            cfg.supportZDistance = ps.supportZDistance
+            cfg.wallSpeed = ps.wallSpeed
+            cfg.infillSpeed = ps.infillSpeed
+            cfg.travelSpeed = ps.travelSpeed
+        }
+        if let rawBed = ps.bedType {
+            if rawBed.localizedCaseInsensitiveContains("textured") {
+                setSetupPlate("Textured")
+            } else if rawBed.localizedCaseInsensitiveContains("smooth")
+                || rawBed.localizedCaseInsensitiveContains("high temp")
+                || rawBed.localizedCaseInsensitiveContains("engineering")
+                || rawBed.localizedCaseInsensitiveContains("cool") {
+                setSetupPlate("Smooth")
+            }
+        }
+    }
+
+    /// `setPartPose(_:_:)` - pose one piece.
+    func setPartPose(_ index: Int, _ pose: ModelTransform) {
+        guard var poses = partPoses ?? mesh.map({ Self.defaultPoses(for: $0, plateW: 256, plateH: 256) }),
+              poses.indices.contains(index)
+        else { return }
+        poses[index] = pose
+        partPoses = poses
+    }
+
+    /// `selectPart(_:)` (AppViewModel.kt:458)
+    func selectPart(_ index: Int) {
+        selectedPart = index
+        if let poses = partPoses, poses.indices.contains(index) {
+            modelTransform = poses[index]
+        }
+    }
+
+    /// `setPartPrinted(_:_:)` (AppViewModel.kt:437)
+    func setPartPrinted(_ index: Int, _ printed: Bool) {
+        guard let mesh, mesh.parts.indices.contains(index) else { return }
+        var next = partsSkipped
+        if printed { next.remove(index) } else { next.insert(index) }
+        partsSkipped = next
+    }
+
+    /// `setAllPartsPrinted(_:)` (AppViewModel.kt:452)
+    func setAllPartsPrinted(_ printed: Bool) {
+        guard let mesh, !mesh.parts.isEmpty else { return }
+        partsSkipped = printed ? [] : Set(mesh.parts.indices)
+    }
+
+    /// `clearPartPoses()` (AppViewModel.kt:463)
+    func clearPartPoses() {
+        partPoses = nil
+        partsSkipped = []
+        selectedPart = 0
+    }
+
+    /// `defaultPoses(mesh, plateW, plateH)` (`model/MeshPart.kt`)
+    static func defaultPoses(for mesh: MeshData, plateW: Float, plateH: Float) -> [ModelTransform] {
+        PartPlacement.defaultPoses(mesh, plateW: plateW, plateH: plateH)
+    }
+
+    // MARK: - Print volume and nozzle metadata (PrintSetupScreen.kt:1147-1224, AppViewModel.kt:2384-2460)
+
+    /// Cached machine metadata parsed from bundled `profiles/Elegoo/machine/**/*.json`.
+    private static let bundledMachineVolumes: [String: PrintVolume] = {
+        var result: [String: PrintVolume] = [
+            "cc1-0.4xnozzle": PrintVolume(width: 256, depth: 256, height: 256),
+            "cc1-0.4+0.4nozzle": PrintVolume(width: 256, depth: 256, height: 256),
+        ]
+        guard let resDir = SliceEngine.bundledResourcesDirectory() else { return result }
+        let machineDir = resDir
+            .appendingPathComponent("profiles/Elegoo/machine", isDirectory: true)
+        guard let enumerator = FileManager.default.enumerator(
+            at: machineDir,
+            includingPropertiesForKeys: nil
+        ) else { return result }
+
+        var rawByName: [String: [String: Any]] = [:]
+        for case let fileURL as URL in enumerator where fileURL.pathExtension.lowercased() == "json" {
+            guard let data = try? Data(contentsOf: fileURL),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let name = obj["name"] as? String else { continue }
+            rawByName[name] = obj
+        }
+
+        func resolve(_ name: String, key: String, depth: Int = 0) -> Any? {
+            guard depth < 8, let obj = rawByName[name] else { return nil }
+            if let val = obj[key] { return val }
+            if let parent = obj["inherits"] as? String {
+                return resolve(parent, key: key, depth: depth + 1)
+            }
+            return nil
+        }
+
+        for (name, _) in rawByName {
+            guard let area = resolve(name, key: "printable_area") as? [String],
+                  !area.isEmpty else { continue }
+            var maxX: Float = 0
+            var maxY: Float = 0
+            for pt in area {
+                let parts = pt.split(separator: "x")
+                if parts.count == 2, let x = Float(parts[0]), let y = Float(parts[1]) {
+                    maxX = max(maxX, x)
+                    maxY = max(maxY, y)
+                }
+            }
+            let hStr = (resolve(name, key: "printable_height") as? String) ?? "256"
+            let maxZ = Float(hStr) ?? 256
+            if maxX > 0 && maxY > 0 {
+                result[normalizeProfileName(name)] = PrintVolume(width: maxX, depth: maxY, height: maxZ)
+            }
+        }
+        return result
+    }()
+
+    /// `printVolumeForProfile(context, profileName)` - reads the bundled Elegoo machine JSON
+    /// (with inheritance resolution) and falls back to 256×256×256 in callers when unknown.
+    static func printVolume(for profile: String) -> PrintVolume? {
+        if let known = bundledMachineVolumes[Self.normalizeProfileName(profile)] { return known }
+        return nil
+    }
+
+    /// `extruderCountForProfile(context, profileName)` - 4 for a Canvas/AMS-capable profile
+    /// (`0.4+0.4`, `0.4c nozzle`, or `Centauri Carbon 2`), otherwise 1.
+    static func extruderCount(for profile: String) -> Int {
+        let key = Self.normalizeProfileName(profile)
+        if key.contains("+") || key.contains("carbon 2") || key.contains("cc2") {
+            return 4
+        }
+        // Match explicit `0.Xc nozzle` (e.g. "elegoo centauri carbon 0.4c nozzle"), NOT "carbon"!
+        if let d = nozzleDiameter(in: key), key.contains("\(d)c nozzle") {
+            return 4
+        }
+        return 1
+    }
+
+    /// `supportedNozzleSizes(model)` (AppViewModel.kt:2384) - the nozzles bundled profiles offer for a model.
+    static func nozzleSizes(forModel model: String, in profiles: [String]? = nil) -> [String] {
+        let all = profiles ?? stringArray(fromJSON: SliceEngine.printers())
+        let m = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let matching = all.filter { p in
+            let pl = p.lowercased()
+            if m.contains("carbon 2") || m.contains("cc2") {
+                return pl.contains("centauri carbon 2")
+            }
+            if m.contains("centauri carbon") || m.contains("cc1") {
+                return pl.contains("centauri carbon") && !pl.contains("carbon 2")
+            }
+            return !m.isEmpty && pl.contains(m)
+        }
+        let sizes = deduplicate(matching.compactMap { nozzleDiameter(in: $0) }).sorted()
+        return sizes.isEmpty ? ["0.2", "0.4", "0.6", "0.8"] : sizes
+    }
+
+    /// `findLocalProfile(model, nozzle)` (AppViewModel.kt:2438) - the engine profile for a machine + nozzle.
+    static func localProfile(forModel model: String, nozzle: String, in profiles: [String]? = nil) -> String? {
+        let all = profiles ?? stringArray(fromJSON: SliceEngine.printers())
+        let m = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if m.contains("carbon 2") || m.contains("cc2") {
+            return all.first { $0.lowercased() == "elegoo centauri carbon 2 \(nozzle) nozzle" }
+                ?? all.first { $0.lowercased().contains("centauri carbon 2") && $0.contains("\(nozzle) nozzle") && !$0.contains("+") }
+        }
+        if m.contains("centauri carbon") || m.contains("cc1") {
+            return all.first { $0.lowercased() == "elegoo centauri carbon \(nozzle) nozzle" }
+                ?? all.first { $0.lowercased().contains("centauri carbon") && !$0.lowercased().contains("carbon 2") && $0.contains("\(nozzle) nozzle") }
+        }
+        return all.first { !m.isEmpty && $0.lowercased().contains(m) && $0.contains("\(nozzle) nozzle") }
+    }
+
+    /// `dualizeProfile(profile, model)` (AppViewModel.kt:3227) - the multi-material variant of a profile.
+    static func dualizeProfile(_ profile: String, model: String) -> String? {
+        let all = stringArray(fromJSON: SliceEngine.printers())
+        let resolved = resolveSupportMachineProfile(profile: profile, model: model, availablePresets: all)
+        return resolved == profile ? nil : resolved
+    }
+
+    // MARK: - Slicing (AppViewModel.kt:3125, :4182-4265)
+
+    /// Full INI overrides assembled from `config`, `setupPlate`, multi-colour assignments, and
+    /// printer protocol — matching Android `AppViewModel.kt:4182-4265` field for field.
+    func buildSliceOverridesIni(printerName: String) -> String {
+        let cfg = config
+        let multiAssignments = activeMultiColourAssignments()
+        let multiColourActive = multiAssignments.count > 1
+        let dualSupport = cfg.supportEnabled && (cfg.supportFilamentPreset?.isEmpty == false) && !multiColourActive
+
+        var lines: [String] = []
+
+        if cfg.supportEnabled {
+            lines.append("enable_support=1")
+            if cfg.supportStyle == "trees" {
+                lines.append("support_type=tree(auto)")
+                lines.append("support_style=organic")
+                lines.append("tree_support_branch_distance_organic=2")
+                lines.append("tree_support_branch_distance=2.5")
+                lines.append("tree_support_wall_count=1")
+                lines.append("tree_support_top_rate=20%")
+                lines.append("tree_support_auto_brim=0")
+            } else {
+                lines.append("support_type=normal(auto)")
+                if cfg.supportStyle == "snug" {
+                    lines.append("support_style=snug")
+                }
+            }
+            if dualSupport {
+                let sup = buildSupportFilamentOverrides(interfaceOnly: cfg.supportInterfaceOnly)
+                    .trimmingCharacters(in: .newlines)
+                if !sup.isEmpty { lines.append(sup) }
+            } else {
+                lines.append("support_filament=0")
+                lines.append("support_interface_filament=0")
+            }
+            if let angle = cfg.supportThresholdAngle {
+                lines.append("support_threshold_angle=\(angle)")
+            }
+            if let zDist = cfg.supportZDistance {
+                lines.append("support_top_z_distance=\(zDist)")
+                lines.append("support_bottom_z_distance=\(zDist)")
+            }
+            if cfg.supportOnPlateOnly {
+                lines.append("support_on_build_plate_only=1")
+            }
+        } else {
+            lines.append("enable_support=0")
+        }
+
+        if multiColourActive {
+            let mc = MultiColourMapping.buildIniOverrides(
+                multiAssignments,
+                singleNozzle: true
+            ).trimmingCharacters(in: .newlines)
+            if !mc.isEmpty { lines.append(mc) }
+        } else {
+            func normHex(_ raw: String?) -> String? {
+                guard let raw, !raw.isEmpty else { return nil }
+                return raw.hasPrefix("#") ? raw : "#\(raw)"
+            }
+            let modelC = normHex(cfg.filamentColor)
+            let supportC = dualSupport ? normHex(cfg.supportFilamentColor) : nil
+            if dualSupport && (modelC != nil || supportC != nil) {
+                let m = modelC ?? "#26A69A"
+                let s = supportC ?? "#B0BEC5"
+                lines.append("filament_colour=\(m);\(s)")
+                lines.append("filament_multi_colour=\(m);\(s)")
+            } else if let modelC {
+                lines.append("filament_colour=\(modelC)")
+                lines.append("filament_multi_colour=\(modelC)")
+            }
+        }
+
+        if let lh = cfg.layerHeight { lines.append("layer_height=\(lh)") }
+        if let wl = cfg.wallLoops { lines.append("wall_loops=\(wl)") }
+        if let ts = cfg.topShellLayers { lines.append("top_shell_layers=\(ts)") }
+        if let bs = cfg.bottomShellLayers { lines.append("bottom_shell_layers=\(bs)") }
+        if let inf = cfg.infillDensity { lines.append("sparse_infill_density=\(inf)%") }
+        if let pat = cfg.infillPattern { lines.append("sparse_infill_pattern=\(pat)") }
+
+        let adhesion = buildAdhesionOverrides(adhesion: cfg.adhesion, brimWidth: cfg.brimWidth)
+            .trimmingCharacters(in: .newlines)
+        if !adhesion.isEmpty { lines.append(adhesion) }
+
+        lines.append("seam_position=\(cfg.seamPosition)")
+        lines.append("ironing_type=\(cfg.ironing ? "top" : "no ironing")")
+
+        if let ws = cfg.wallSpeed {
+            lines.append("outer_wall_speed=\(ws)")
+            lines.append("inner_wall_speed=\(ws)")
+        }
+        if let ispd = cfg.infillSpeed { lines.append("sparse_infill_speed=\(ispd)") }
+        if let tspd = cfg.travelSpeed { lines.append("travel_speed=\(tspd)") }
+
+        lines.append("curr_bed_type=\(bedType(for: setupPlate))")
+
+        if printerVM.selectedPrinter?.lanProtocol == .moonraker {
+            lines.append("exclude_object=1")
+        }
+
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Per-extruder hex colours for 3D preview (`[T0, T1, ...]`). Uses each mapped AMS/Canvas spool
+    /// colour when multi-colour mapping is active, or the model's authored multi-filament colours.
+    func previewExtruderColors(multiAssignments: [ResolvedFilamentAssignment]) -> [String] {
+        if !multiAssignments.isEmpty {
+            let maxIdx = multiAssignments.map(\.modelIndex).max() ?? 0
+            var palette = [String](repeating: config.filamentColor ?? "#D94F3D", count: maxIdx + 1)
+            for a in multiAssignments where a.modelIndex >= 0 && a.modelIndex < palette.count {
+                let hex = a.spoolColorHex.isEmpty ? a.modelColorHex : a.spoolColorHex
+                if !hex.isEmpty { palette[a.modelIndex] = hex }
+            }
+            return palette
+        }
+        if let info = modelFilamentInfo, info.isMultiColour {
+            return info.filaments.map { $0.colorHex.isEmpty ? (config.filamentColor ?? "#D94F3D") : $0.colorHex }
+        }
+        return []
+    }
+
+    /// Physical AMS/Canvas slot mapping (`slot_map`) to hand to the printer when starting a print.
+    /// Mirrors Android `AppViewModel.kt:2317 currentPrintSlots()`.
+    func activePrintSlots() -> [PrintSlot] {
+        let multi = activeMultiColourAssignments()
+        if multi.count > 1 {
+            return MultiColourMapping.toPrintSlots(multi)
+        }
+        let canvas = config.filamentCanvasId ?? 0
+        // Local prints default to spool slot 0 when the user never picked a tray.
+        guard let trayId = config.filamentTrayId ?? (selectedPrinter?.isLocal == true ? 0 : nil) else {
+            return []
+        }
+        var slots: [PrintSlot] = [
+            PrintSlot(t: 0, canvasId: canvas, trayId: trayId),
+        ]
+        if config.supportEnabled,
+           config.supportFilamentPreset?.isEmpty == false,
+           supportMaterialAvailable() {
+            slots.append(PrintSlot(
+                t: 1,
+                canvasId: config.supportFilamentCanvasId ?? canvas,
+                trayId: config.supportFilamentTrayId ?? 1
+            ))
+        }
+        return slots
+    }
+
+    /// The native slice call this screen would start: the selected presets plus every override, exactly
+    /// as `startSlice()` assembles them.
+    var nativeSliceArguments: [String] {
+        let printerName = config.printer ?? ""
+        return [
+            printerName,
+            printSetupProcess() ?? "",
+            config.filament ?? "",
+            buildSliceOverridesIni(printerName: printerName),
+        ]
+    }
+
+    /// `sliceFromSetup()` - commits the current Print setup choices and launches the real native
+    /// slicer via `SliceEngine.sliceWithOverrides(...)`.
+    @Published private(set) var lastSliceRequest: [String]?
+    @Published private(set) var lastSliceOutputPath: String?
+
+    func sliceFromSetup() {
+        let process = setupProcess ?? printSetupProcess(tier: setupQuality)
+        let selected = setupMaterial ?? printSetupMaterials.first
+        if let selected {
+            setupMaterial = selected
+            mutate {
+                $0.filament = selected.profile
+                $0.filamentColor = selected.colorHex
+                $0.filamentTrayId = selected.trayId
+                $0.filamentCanvasId = selected.canvasId
+                $0.process = process
+            }
+        }
+        let args = nativeSliceArguments
+        lastSliceRequest = args
+
+        guard SliceEngine.isLoaded,
+              let modelPath,
+              let printerName = config.printer, !printerName.isEmpty,
+              let filamentName = config.filament, !filamentName.isEmpty,
+              let processName = process, !processName.isEmpty
+        else { return }
+
+        SliceEngine.setModelTransform(modelTransform)
+        if let mesh, let poses = partPoses,
+           let rows = PartPlacement.poseRows(mesh, poses: poses, skipped: partsSkipped) {
+            SliceEngine.setPartPoses(rows, rowCount: mesh.partsForRendering.count)
+        } else {
+            SliceEngine.setPartPoses([], rowCount: 0)
+        }
+
+        let outURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("slicepilot_out.gcode")
+        let overrides = buildSliceOverridesIni(printerName: printerName)
+        if SliceEngine.sliceWithOverrides(
+            modelPath: modelPath,
+            printerName: printerName,
+            filamentName: filamentName,
+            processName: processName,
+            overridesIni: overrides,
+            supportFilamentName: config.supportFilamentPreset ?? "",
+            outPath: outURL.path
+        ) {
+            lastSliceOutputPath = outURL.path
+        }
+    }
+
+    // MARK: - Navigation (AppViewModel.kt:4502-4506)
+
+    /// `leavePrintSetup()` - return to the home flow and release any model not held by an active print.
+    @Published private(set) var leftPrintSetup = false
+
+    func leavePrintSetup() {
+        leftPrintSetup = true
+        if !home.printJobHoldsModel() {
+            home.discardModel()
+        }
+    }
+
+    // MARK: - Shared string/asset helpers
+
+    static func normalizeProfileName(_ profile: String) -> String {
+        profile.trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
+    static func friendly(_ profile: String) -> String {
+        MaterialOption.friendlyMaterial(profile)
+    }
+
+    static func matchProfile(_ compatible: [String], forType type: String) -> String? {
+        MultiColourMapping.matchPreset(compatible, "", type)
+    }
+
+    static func nozzleDiameter(in profile: String) -> String? {
+        SliceKit.nozzleDiameter(in: profile)
+    }
+
+    /// Parses the JSON string array returned by `SliceEngine.printers()` / `processes()` /
+    /// `compatibleFilaments()` (the iOS counterpart of Android's `ui/NativeJson.kt`).
+    /// While `SliceCore` is a stub it returns `"{}"`, which cleanly yields `[]`.
+    static func stringArray(fromJSON json: String) -> [String] {
+        guard let data = json.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [String]
+        else { return [] }
+        return arr
+    }
+
+    static func deduplicate(_ values: [String]) -> [String] {
+        var seen = Set<String>()
+        return values.filter { seen.insert($0).inserted }
+    }
+}

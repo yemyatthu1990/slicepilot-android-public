@@ -1,0 +1,191 @@
+name: iOS Release CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_to_testflight:
+        description: "Upload signed archive to TestFlight via App Store Connect API"
+        type: boolean
+        default: false
+      marketing_version:
+        description: "Override CFBundleShortVersionString (leave blank to use Info.plist)"
+        type: string
+        default: ""
+      build_number:
+        description: "Override CFBundleVersion (leave blank to use github.run_number)"
+        type: string
+        default: ""
+  push:
+    tags: ["ios-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-archive:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Install build tools (cmake, ninja, xcodegen)
+        run: |
+          brew install cmake ninja xcodegen
+
+      # Repository secrets (Settings -> Secrets and variables -> Actions):
+      #   BUILD_PROPERTIES                 contents of secrets/build.properties
+      #   GOOGLE_SERVICE_INFO_PLIST        contents of secrets/GoogleService-Info.plist
+      #   ASC_API_KEY_P8_BASE64            base64 of App Store Connect API AuthKey_<ID>.p8
+      #   ASC_API_KEY_ID                   10-char App Store Connect API Key ID
+      #   ASC_API_ISSUER_ID                UUID Issuer ID from App Store Connect
+      #   APPLE_DISTRIBUTION_CERT_P12_B64  (optional) base64 of Apple Distribution .p12
+      #   APPLE_DISTRIBUTION_CERT_PASSWORD (optional) password for the .p12
+      - name: Write build & Firebase secrets
+        env:
+          BUILD_PROPERTIES: ${{ secrets.BUILD_PROPERTIES }}
+          GOOGLE_SERVICE_INFO_PLIST: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST }}
+        run: |
+          mkdir -p secrets
+          if [ -n "$BUILD_PROPERTIES" ]; then
+            printf '%s\n' "$BUILD_PROPERTIES" > secrets/build.properties
+          fi
+          if [ -n "$GOOGLE_SERVICE_INFO_PLIST" ]; then
+            printf '%s\n' "$GOOGLE_SERVICE_INFO_PLIST" > secrets/GoogleService-Info.plist
+          fi
+          python3 ios/scripts/gen_build_secrets.py
+
+      - name: Restore iOS native dependency cache
+        uses: actions/cache@v4
+        id: ios-deps-cache
+        with:
+          path: ios/core/prefix/ios-arm64
+          key: ios-native-prefix-arm64-${{ hashFiles('ios/core/build-deps.sh', 'ios/core/toolchain-arm64-apple-ios.cmake', 'ios/core/patches/**') }}
+
+      - name: Build iOS native C++ dependencies
+        if: steps.ios-deps-cache.outputs.cache-hit != 'true'
+        run: ios/core/build-deps.sh all
+
+      - name: Build libslice_core_ios.a
+        run: |
+          cmake -S ios/core -B ios/core/build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=ios/core/toolchain-arm64-apple-ios.cmake \
+            -DSLICE_IOS_BUILD_DEPS=ON
+          cmake --build ios/core/build -j "$(sysctl -n hw.ncpu)"
+
+      - name: Apply version / build number
+        env:
+          INPUT_VERSION: ${{ inputs.marketing_version }}
+          INPUT_BUILD: ${{ inputs.build_number }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          VER="$INPUT_VERSION"
+          if [ -z "$VER" ] && [[ "${GITHUB_REF_NAME}" == ios-v* ]]; then
+            VER="${GITHUB_REF_NAME#ios-v}"
+          fi
+          BUILD="${INPUT_BUILD:-$RUN_NUMBER}"
+          ARGS=(--build "$BUILD")
+          if [ -n "$VER" ]; then
+            ARGS+=(--version "$VER")
+          fi
+          python3 ios/scripts/bump_version.py "${ARGS[@]}"
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Configure App Store signing (if credentials present)
+        id: signing
+        env:
+          ASC_KEY_B64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          DIST_P12_B64: ${{ secrets.APPLE_DISTRIBUTION_CERT_P12_B64 }}
+          DIST_P12_PASS: ${{ secrets.APPLE_DISTRIBUTION_CERT_PASSWORD }}
+        run: |
+          if [ -n "$ASC_KEY_B64" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ]; then
+            mkdir -p "$RUNNER_TEMP/asc"
+            KEY_PATH="$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+            printf '%s' "$ASC_KEY_B64" | base64 -d > "$KEY_PATH"
+            chmod 600 "$KEY_PATH"
+            echo "has_asc=true" >> "$GITHUB_OUTPUT"
+            echo "key_path=$KEY_PATH" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_asc=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -n "$DIST_P12_B64" ]; then
+            KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+            KC_PASS="$(uuidgen)"
+            security create-keychain -p "$KC_PASS" "$KEYCHAIN"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN"
+            security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
+            P12_PATH="$RUNNER_TEMP/dist.p12"
+            printf '%s' "$DIST_P12_B64" | base64 -d > "$P12_PATH"
+            security import "$P12_PATH" -P "$DIST_P12_PASS" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+            security list-keychain -d user -s "$KEYCHAIN"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN"
+            rm -f "$P12_PATH"
+          fi
+
+      - name: Archive SlicePilot (signed for App Store Connect)
+        if: steps.signing.outputs.has_asc == 'true'
+        working-directory: ios
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          xcodebuild archive \
+            -project SlicePilot.xcodeproj \
+            -scheme SlicePilot \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/SlicePilot.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "${{ steps.signing.outputs.key_path }}" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Build unsigned archive (CI smoke test when ASC secrets are not set)
+        if: steps.signing.outputs.has_asc != 'true'
+        working-directory: ios
+        run: |
+          xcodebuild archive \
+            -project SlicePilot.xcodeproj \
+            -scheme SlicePilot \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/SlicePilot.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Upload to TestFlight / App Store Connect
+        if: |
+          steps.signing.outputs.has_asc == 'true' &&
+          (inputs.upload_to_testflight == true || startsWith(github.ref, 'refs/tags/ios-v'))
+        working-directory: ios
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/SlicePilot.xcarchive" \
+            -exportOptionsPlist ExportOptions.plist \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "${{ steps.signing.outputs.key_path }}" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Clean up temporary credentials
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/dist.p12"
+          if [ -f "$RUNNER_TEMP/build.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/build.keychain-db" || true
+          fi

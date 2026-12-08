@@ -1,0 +1,395 @@
+import SliceKit
+import SwiftUI
+
+@main
+struct SlicePilotApp: App {
+    init() {
+        FirebaseTelemetry.configure()
+        FirebaseTelemetry.logEvent("app_open", parameters: ["platform": "ios"])
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+        }
+    }
+}
+
+/// The iOS counterpart of `MainActivity.kt`: one shell that hosts the tab bar.
+/// `MainActivity` is a single-activity Compose host whose content is wrapped in
+/// `ElegooSlicerTheme` and painted with the palette's `background` role; on iOS that role
+/// is this `RootView`, so it applies `elegooSlicerTheme(...)` from DesignSystem.swift and
+/// nothing else (MainActivity's animated `SpiritedBackground` is a screen-level component
+/// of Phase 4, and the tab bar's own look comes from the theme's `primary` tint).
+///
+/// The three top-level tabs shipped by the Android shell (`AppTabBar.kt`: Home, Printer, Files).
+/// Home embeds the model browse/search feed directly, and Print setup is a task flow presented
+/// without the bottom tab bar whenever a model is picked, downloaded, or reopened from Home.
+struct RootView: View {
+    @StateObject private var home: HomeViewModel
+    @StateObject private var library: LibraryViewModel
+    @StateObject private var printSetup: PrintSetupViewModel
+    @StateObject private var historySliceFlow = SliceFlowViewModel()
+
+    @State private var selection: Tab = .home
+    @State private var showPrintSetup = false
+    @State private var expandedSource: ModelSource? = nil
+    @State private var showHistoryGcodePreview = false
+    @State private var historyPrintJob: PrintMonitorJob?
+
+    init(home: HomeViewModel = HomeViewModel()) {
+        // Boot the linked C++ slicer core + bundled Elegoo profiles before view models read presets.
+        SliceEngine.initializeBundledEngine()
+        _home = StateObject(wrappedValue: home)
+        _library = StateObject(wrappedValue: LibraryViewModel(home: home, favorites: home.browser.favoritesStore))
+        _printSetup = StateObject(wrappedValue: PrintSetupViewModel(home: home))
+    }
+
+    var printer: PrinterViewModel { home.printer }
+
+    var body: some View {
+        let animateAmbient = !showPrintSetup
+            && expandedSource == nil
+            && !showHistoryGcodePreview
+            && historyPrintJob == nil
+            && home.route == nil
+            && home.browser.state.detail == nil
+            && !home.browser.state.loadingDetail
+
+        ZStack(alignment: .top) {
+            TabView(selection: $selection) {
+                HomeView(
+                    vm: home,
+                    onStartDemo: { startDemoSetup() },
+                    animateBackground: animateAmbient && selection == .home
+                )
+                    .tabItem { Label(Tab.home.title, systemImage: Tab.home.symbol) }
+                    .tag(Tab.home)
+
+                PrinterView(
+                    vm: printer,
+                    isTabActive: !showPrintSetup && expandedSource == nil && selection == .printer,
+                    darkTheme: home.darkTheme,
+                    animateBackground: animateAmbient,
+                    selectedNozzle: printSetup.selectedNozzle,
+                    onSelectNozzle: { printSetup.selectNozzle($0) },
+                    onOpenConnect: { home.openConnect() }
+                )
+                .tabItem { Label(Tab.printer.title, systemImage: Tab.printer.symbol) }
+                .tag(Tab.printer)
+
+                LibraryView(
+                    vm: library,
+                    onFindModels: { selection = .home },
+                    animateBackground: animateAmbient && selection == .files
+                )
+                    .tabItem { Label(Tab.files.title, systemImage: Tab.files.symbol) }
+                    .tag(Tab.files)
+            }
+            .opacity((showPrintSetup || expandedSource != nil) ? 0 : 1)
+            .allowsHitTesting(!showPrintSetup && expandedSource == nil)
+
+            if let source = expandedSource, !showPrintSetup {
+                LiveSourceListHost(
+                    browser: home.browser,
+                    source: source,
+                    onBack: { expandedSource = nil }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity)
+            }
+
+            if showPrintSetup {
+                PrintSetupView(
+                    vm: printSetup,
+                    gcodeHistory: library.gcodeHistory,
+                    onBack: { showPrintSetup = false }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity)
+            }
+
+            GlobalDownloadBannerHost(browser: home.browser)
+        }
+        .background(
+            ModelDetailOverlayHost(
+                browser: home.browser,
+                printer: home.printer,
+                onRequestLoadModel: { path in openDownloadedModel(path: path) }
+            )
+        )
+        .sheet(item: $home.route) { route in
+            HomeRouteDestination(
+                route: route,
+                vm: home,
+                onStartDemo: { startDemoSetup() },
+                onLocalFilePicked: { url in openExternalURL(url) }
+            )
+        }
+        .fullScreenCover(isPresented: $showHistoryGcodePreview) {
+            SliceFlowView(
+                vm: historySliceFlow,
+                setup: printSetup,
+                gcodeHistory: library.gcodeHistory,
+                onClose: { showHistoryGcodePreview = false },
+                onStartPrint: { gcodePath, stats in
+                    let job = PrintMonitorJob(
+                        fileName: URL(fileURLWithPath: gcodePath).lastPathComponent,
+                        gcodePath: gcodePath,
+                        totalLayers: max(1, stats.layerCount ?? 1),
+                        estimatedSeconds: stats.estimatedSeconds,
+                        bedLeveling: historySliceFlow.bedLeveling,
+                        slots: printSetup.activePrintSlots()
+                    )
+                    showHistoryGcodePreview = false
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(350))
+                        historyPrintJob = job
+                    }
+                }
+            )
+        }
+        .fullScreenCover(item: $historyPrintJob) { job in
+            PrintMonitorView(
+                printerVM: home.printer,
+                gcodeFileName: job.fileName,
+                gcodePath: job.gcodePath,
+                totalLayers: job.totalLayers,
+                estimatedSeconds: job.estimatedSeconds,
+                bedLeveling: job.bedLeveling,
+                slots: job.slots,
+                onBack: { historyPrintJob = nil },
+                onDone: {
+                    historyPrintJob = nil
+                    selection = .home
+                }
+            )
+        }
+        .onAppear {
+            wireNavigationCallbacks()
+        }
+        .onOpenURL { url in
+            guard url.isFileURL else { return }
+            openExternalURL(url)
+        }
+        .elegooSlicerTheme(darkTheme: home.darkTheme)
+        .onChange(of: home.route) { _, next in
+            if next == .printSetup {
+                home.route = nil
+                expandedSource = nil
+                ensureDefaultPrinterProfile()
+                showPrintSetup = true
+            } else if case let .browse(src) = next {
+                home.route = nil
+                expandedSource = src
+            }
+        }
+    }
+
+    private func wireNavigationCallbacks() {
+        home.onOpenPrintSetup = {
+            expandedSource = nil
+            ensureDefaultPrinterProfile()
+            showPrintSetup = true
+        }
+        home.onOpenSourceList = { source in
+            expandedSource = source
+        }
+        home.onOpenGcodeFile = { path, printerProfile in
+            openGcodePreview(path: path, printerProfile: printerProfile, isArchived: library.gcodeHistory.owns(path))
+        }
+        library.onOpenModel = { path in
+            openDownloadedModel(path: path)
+        }
+        library.onOpenGcode = { entry in
+            openGcodePreview(path: entry.gcodePath, printerProfile: entry.printer, isArchived: true)
+        }
+    }
+
+    private func openGcodePreview(path: String, printerProfile: String?, isArchived: Bool) {
+        historySliceFlow.openExistingGcode(path: path, printerProfile: printerProfile, isArchived: isArchived)
+        showHistoryGcodePreview = true
+    }
+
+    private func openExternalURL(_ url: URL) {
+        let ext = url.pathExtension.lowercased()
+        if ext == "gcode" || ext == "gco" || ext == "g" {
+            home.importExternalFile(from: url)
+            return
+        }
+        expandedSource = nil
+        ensureDefaultPrinterProfile()
+        home.importExternalFile(from: url)
+        showPrintSetup = true
+    }
+
+    /// Ensure a valid printer profile is active, load a downloaded STL/3MF, and open Print setup.
+    private func openDownloadedModel(path: String) {
+        expandedSource = nil
+        ensureDefaultPrinterProfile()
+        home.selectModel(at: URL(fileURLWithPath: path))
+        showPrintSetup = true
+    }
+
+    /// Demo mode entry from `ConnectSheet`: select a 0.4 mm Centauri Carbon profile, load the
+    /// bundled `demo/test_cube.stl`, and open Print setup so real slicing is 1 tap away.
+    private func startDemoSetup() {
+        expandedSource = nil
+        ensureDefaultPrinterProfile()
+        if let cube = SliceEngine.bundledDemoCubeURL {
+            home.selectModel(at: cube)
+        }
+        showPrintSetup = true
+    }
+
+    private func ensureDefaultPrinterProfile() {
+        if let current = printSetup.config.printer, !current.isEmpty {
+            if home.slicerProfile == nil {
+                home.slicerProfile = current
+            }
+            return
+        }
+        if let cc2 = printSetup.printerProfiles.first(where: {
+            $0.localizedCaseInsensitiveContains("Centauri Carbon 2") && $0.contains("0.4") && !$0.contains("+")
+        }) ?? printSetup.printerProfiles.first(where: {
+            $0.localizedCaseInsensitiveContains("Centauri Carbon") && $0.contains("0.4") && !$0.contains("C")
+        }) ?? printSetup.printerProfiles.first {
+            printSetup.setSetupPrinter(cc2)
+            home.slicerProfile = cc2
+        }
+    }
+}
+
+private struct LiveSourceListHost: View {
+    @ObservedObject var browser: ModelBrowser
+    let source: ModelSource
+    let onBack: () -> Void
+
+    @Environment(\.appColorScheme) private var colors
+
+    var body: some View {
+        let section = browser.state.sections.first(where: { $0.source == source })
+            ?? SourceSection(source: source, loading: true, results: [])
+        let favorited = Set(browser.favorites.compactMap { fav in
+            fav.listingId.isEmpty ? nil : "\(fav.source)|\(fav.listingId)"
+        })
+        SourceListOverlay(
+            section: section,
+            onBack: onBack,
+            favoritedListings: favorited,
+            onLoadMore: { browser.loadMore(source) },
+            onOpen: { browser.openDetail($0) }
+        )
+        .background(colors.background)
+    }
+}
+
+private struct GlobalDownloadBannerHost: View {
+    @ObservedObject var browser: ModelBrowser
+
+    var body: some View {
+        if let file = browser.state.downloadingFile {
+            DownloadProgressBanner(name: file, progress: browser.state.downloadProgress)
+                .padding(.horizontal, Space.md)
+                .padding(.top, Space.xs)
+        }
+    }
+}
+
+/// App-wide overlay host mirroring Android `MainActivity`'s `ModelDetailHost` above `Scaffold`, so
+/// tapping any model listing from Home, Browse, or `SourceListOverlay` opens one shared detail sheet.
+private struct ModelDetailOverlayHost: View {
+    @ObservedObject var browser: ModelBrowser
+    @ObservedObject var printer: PrinterViewModel
+    var onRequestLoadModel: (String) -> Void
+
+    private var presented: Binding<Bool> {
+        Binding(
+            get: { browser.state.detail != nil || browser.state.loadingDetail },
+            set: { if !$0 { browser.closeDetail() } }
+        )
+    }
+
+    var body: some View {
+        Color.clear
+            .fullScreenCover(isPresented: presented) {
+                ModelDetailView(
+                    browser: browser,
+                    onRequestLoadModel: onRequestLoadModel,
+                    nexprintSignedIn: printer.cloudLoggedIn,
+                    nexprintGoogleAvailable: printer.socialSignInAvailable,
+                    onNexprintSignIn: { email, password, done in
+                        Task { @MainActor in
+                            do {
+                                try await printer.cloudLogin(email: email, password: password)
+                                done(nil)
+                            } catch {
+                                done(error.localizedDescription)
+                            }
+                        }
+                    },
+                    onNexprintSendEmailCode: { email, done in
+                        Task { @MainActor in
+                            do {
+                                _ = try await printer.cloudSendEmailCode(email: email)
+                                done(nil)
+                            } catch {
+                                done(error.localizedDescription)
+                            }
+                        }
+                    },
+                    onNexprintSignInWithCode: { email, code, done in
+                        Task { @MainActor in
+                            do {
+                                try await printer.cloudLoginWithEmailCode(email: email, code: code)
+                                done(nil)
+                            } catch {
+                                done(error.localizedDescription)
+                            }
+                        }
+                    },
+                    onNexprintGoogleSignIn: { done in
+                        Task { @MainActor in
+                            guard let url = printer.cloudSocialSignInURL() else {
+                                done("Google sign-in is not configured for this region.")
+                                return
+                            }
+                            do {
+                                let callbackURL = try await WebAuthSession.authenticate(
+                                    url: url,
+                                    callbackURLScheme: CloudSocialLogin.callbackScheme
+                                )
+                                try await printer.cloudCompleteSocialLogin(callbackURL: callbackURL)
+                                done(nil)
+                            } catch WebAuthSessionError.cancelled {
+                                done("")
+                            } catch {
+                                done(error.localizedDescription)
+                            }
+                        }
+                    }
+                )
+            }
+    }
+}
+
+/// Top-level bottom bar destinations matching Android's `AppTabBar` (Home, Printer, Files).
+enum Tab: String, CaseIterable {
+    case home, printer, files
+
+    var title: String {
+        switch self {
+        case .home: "Home"
+        case .printer: "Printer"
+        case .files: "Files"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .home: "house.fill"
+        case .printer: "printer.fill"
+        case .files: "folder.fill"
+        }
+    }
+}

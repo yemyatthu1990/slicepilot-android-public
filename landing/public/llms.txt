@@ -7,7 +7,7 @@
 - Source code (public mirror): https://github.com/yemyatthu1990/slicepilot-android-public
 - Current version: v1.11.0 (Android arm64-v8a)
 - Price: Free
-- Privacy policy: http://yemyat.world/apps/slicepilot/privacy.html
+- Privacy policy: https://slicepilot.eu/privacy.html
 - Contact: thu.yemyat@gmail.com
 
 ## What SlicePilot Does

@@ -1,0 +1,812 @@
+//
+//  LanPrinterMonitors.swift
+//
+//  Phase 5.3 port of `LanPrintMonitor.kt` (Elegoo CC2 LAN MQTT 1883) and
+//  `LanPrintMonitorCC1.kt` (Elegoo CC1 SDCP WebSocket 3030).
+//
+
+import Foundation
+
+public protocol LanLiveMonitor: AnyObject, Sendable {
+    var cameraNeedsArm: Bool { get }
+    var cameraWarmupMs: Int { get }
+    var cameraStreamURL: String { get }
+
+    func start() async -> Bool
+    func pausePrint()
+    func resumePrint()
+    func stopPrint()
+    func setTemperature(extruder: Int?, bed: Int?)
+    func setFanSpeed(target: String, speed: Int)
+    func setLight(on: Bool)
+    func setCamera(enable: Bool)
+    func armAutoResume()
+    func resetForNewPrint(filename: String, totalLayers: Int, estimatedSeconds: Int?)
+    func shutdown()
+}
+
+// MARK: - Elegoo CC2 LAN MQTT Live Monitor (`LanPrintMonitor.kt`)
+
+public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
+    public static let defaultMqttUser = "elegoo"
+    public static let defaultAccessCode = "123456"
+
+    private let ip: String
+    private let serial: String
+    private let accessCode: String
+    private let mqttPort: UInt16
+
+    private let lock = NSLock()
+    private var client: MqttWireClient?
+    private var clientId: String = ""
+    private var requestId: String = ""
+    private var currentStatus: PrintStatus = PrintStatus(state: .connecting)
+    private var running: Bool = false
+    private var connectGeneration: Int = 0
+    private var desiredCameraEnabled: Bool? = nil
+    private var heartbeatTask: Task<Void, Never>?
+    private var pollTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var controlRetryTask: Task<Void, Never>?
+    private var lightRetryTask: Task<Void, Never>?
+
+    public var onStatus: (@Sendable (PrintStatus) -> Void)?
+    public var onFilament: (@Sendable (FilamentInfo) -> Void)?
+
+    public var cameraNeedsArm: Bool { true }
+    public var cameraWarmupMs: Int { 2500 }
+    public var cameraStreamURL: String { "http://\(ip):8080/?action=stream" }
+
+    public init(ip: String, serial: String, accessCode: String = defaultAccessCode, mqttPort: UInt16 = 1883) {
+        self.ip = ip
+        self.serial = serial
+        let trimmed = accessCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.accessCode = trimmed.isEmpty ? Self.defaultAccessCode : trimmed
+        self.mqttPort = mqttPort
+    }
+
+    public func start() async -> Bool {
+        shutdown()
+        guard !ip.isEmpty, !serial.isEmpty else { return false }
+        lock.withLock {
+            running = true
+            currentStatus = PrintStatus(state: .connecting)
+        }
+        onStatus?(PrintStatus(state: .connecting))
+        let ok = await connectAndRegister()
+        if !ok {
+            shutdown()
+        }
+        return ok
+    }
+
+    private func connectAndRegister() async -> Bool {
+        stopTimersAndClient()
+        let myGen: Int = lock.withLock {
+            connectGeneration += 1
+            return connectGeneration
+        }
+        let cid = "1_PC_\(Int.random(in: 100_000...999_999))"
+        let rid = "\(cid)_req"
+        lock.withLock {
+            clientId = cid
+            requestId = rid
+        }
+
+        let mqtt = MqttWireClient(
+            endpoint: .tcp(host: ip, port: mqttPort),
+            version: .v311,
+            clientId: cid,
+            username: Self.defaultMqttUser,
+            password: accessCode,
+            keepAlive: 30
+        )
+
+        let regBox = LockedBox<String?>(nil)
+        mqtt.onMessage = { [weak self] msg in
+            guard let self else { return }
+            if msg.topic.hasSuffix("/register_response") {
+                regBox.set(msg.text)
+            } else {
+                self.handlePayload(msg.text)
+            }
+        }
+        mqtt.onDisconnect = { [weak self] _ in
+            guard let self else { return }
+            let shouldReconnect = self.lock.withLock { () -> Bool in
+                if self.connectGeneration != myGen || self.clientId != cid { return false }
+                self.currentStatus.live = false
+                return self.running
+            }
+            if shouldReconnect {
+                self.onStatus?(self.lock.withLock { self.currentStatus })
+                self.scheduleReconnect()
+            }
+        }
+
+        lock.withLock { client = mqtt }
+
+        do {
+            try await mqtt.connect(timeoutSeconds: 8)
+            guard !Task.isCancelled, lock.withLock({ running && connectGeneration == myGen }) else {
+                mqtt.disconnect()
+                return false
+            }
+            try await mqtt.subscribe(topics: [
+                "elegoo/\(serial)/\(cid)/api_response",
+                "elegoo/\(serial)/\(rid)/register_response",
+                "elegoo/\(serial)/api_status",
+            ], timeoutSeconds: 6)
+
+            let regPayload = Self.jsonString(["client_id": cid, "request_id": rid])
+            try await mqtt.publish(topic: "elegoo/\(serial)/api_register", text: regPayload)
+
+            let regDeadline = Date().addingTimeInterval(4.0)
+            while Date() < regDeadline && regBox.get() == nil {
+                guard !Task.isCancelled, lock.withLock({ running && connectGeneration == myGen }) else {
+                    mqtt.disconnect()
+                    return false
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard !Task.isCancelled, lock.withLock({ running && connectGeneration == myGen }) else {
+                mqtt.disconnect()
+                return false
+            }
+            if let regText = regBox.get(),
+               let data = regText.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let err = ModelBrowserHTTP.stringValue(obj["error"]),
+               !err.isEmpty && err.lowercased() != "ok"
+            {
+                mqtt.disconnect()
+                return false
+            }
+
+            requestStatus()
+            requestCanvas()
+            if let camDesired = lock.withLock({ desiredCameraEnabled }) {
+                publishMethod(1042, params: ["enable": camDesired])
+            }
+
+            let hb = Task.detached(priority: .utility) { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(10))
+                    guard let self, !Task.isCancelled else { break }
+                    self.publishRawRequest(#"{"type":"PING"}"#)
+                }
+            }
+            let poll = Task.detached(priority: .utility) { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(30))
+                    guard let self, !Task.isCancelled else { break }
+                    self.requestStatus()
+                }
+            }
+            let accepted: Bool = lock.withLock {
+                guard running && connectGeneration == myGen else { return false }
+                heartbeatTask = hb
+                pollTask = poll
+                return true
+            }
+            if !accepted {
+                hb.cancel()
+                poll.cancel()
+                mqtt.disconnect()
+                return false
+            }
+            return true
+        } catch {
+            mqtt.disconnect()
+            lock.withLock {
+                if client === mqtt { client = nil }
+            }
+            return false
+        }
+    }
+
+    private func scheduleReconnect() {
+        let alreadyScheduled = lock.withLock { reconnectTask != nil }
+        if alreadyScheduled { return }
+        let task = Task.detached(priority: .utility) { [weak self] in
+            let backoffs: [Double] = [2, 4, 8, 15]
+            var attempt = 0
+            while !Task.isCancelled {
+                let waitSec = backoffs[min(attempt, backoffs.count - 1)]
+                try? await Task.sleep(for: .seconds(waitSec))
+                guard let self, !Task.isCancelled else { break }
+                let stillRunning = self.lock.withLock { self.running }
+                if !stillRunning { break }
+                if await self.connectAndRegister() { break }
+                attempt += 1
+            }
+            self?.lock.withLock { self?.reconnectTask = nil }
+        }
+        lock.withLock { reconnectTask = task }
+    }
+
+    public func pausePrint() {
+        updateOptimistic { $0.state = .pausing }
+        publishMethod(1021, params: [:])
+        resendControl(method: 1021) { $0 == .paused }
+    }
+
+    public func resumePrint() {
+        updateOptimistic { $0.state = .resuming }
+        publishMethod(1023, params: [:])
+        resendControl(method: 1023) { $0 == .printing }
+    }
+
+    public func stopPrint() {
+        updateOptimistic { $0.state = .stopping }
+        publishMethod(1022, params: [:])
+        resendControl(method: 1022) { $0 == .stopped || $0 == .completed }
+    }
+
+    public func setTemperature(extruder: Int?, bed: Int?) {
+        var params: [String: Any] = [:]
+        if let extruder { params["extruder"] = max(0, extruder) }
+        if let bed { params["heater_bed"] = max(0, bed) }
+        guard !params.isEmpty else { return }
+        publishMethod(1028, params: params)
+    }
+
+    public func setFanSpeed(target: String, speed: Int) {
+        let clamped = min(255, max(0, speed))
+        publishMethod(1030, params: [target: clamped])
+    }
+
+    public func setLight(on: Bool) {
+        let params: [String: Any] = ["power": on ? 1 : 0, "brightness": on ? 255 : 0]
+        publishMethod(1029, params: params)
+        lock.withLock { lightRetryTask?.cancel() }
+        let retry = Task.detached(priority: .utility) { [weak self] in
+            for _ in 0..<2 {
+                try? await Task.sleep(for: .milliseconds(2500))
+                guard let self, !Task.isCancelled else { return }
+                let confirmed = self.lock.withLock { self.currentStatus.lightOn == on }
+                if confirmed { return }
+                self.publishMethod(1029, params: ["power": on ? 1 : 0, "brightness": on ? 255 : 0])
+                self.requestStatus()
+            }
+        }
+        lock.withLock { lightRetryTask = retry }
+    }
+
+    public func setCamera(enable: Bool) {
+        lock.withLock { desiredCameraEnabled = enable }
+        publishMethod(1042, params: ["enable": enable])
+    }
+
+    public func armAutoResume() {}
+
+    public func resetForNewPrint(filename: String, totalLayers: Int, estimatedSeconds: Int?) {
+        let updated: PrintStatus = lock.withLock {
+            var next = currentStatus
+            next.state = .printing
+            next.filename = filename
+            next.progress = 0
+            next.currentLayer = 0
+            next.totalLayer = max(1, totalLayers)
+            next.elapsedSec = 0
+            next.remainingSec = estimatedSeconds
+            next.isLeveling = false
+            next.live = true
+            currentStatus = next
+            return next
+        }
+        onStatus?(updated)
+    }
+
+    public func shutdown() {
+        let tasks = lock.withLock { () -> [Task<Void, Never>?] in
+            running = false
+            let t = [reconnectTask, controlRetryTask, lightRetryTask]
+            reconnectTask = nil
+            controlRetryTask = nil
+            lightRetryTask = nil
+            return t
+        }
+        for t in tasks { t?.cancel() }
+        stopTimersAndClient()
+    }
+
+    private func stopTimersAndClient() {
+        let (hb, poll, c) = lock.withLock { () -> (Task<Void, Never>?, Task<Void, Never>?, MqttWireClient?) in
+            let h = heartbeatTask
+            let p = pollTask
+            let cl = client
+            heartbeatTask = nil
+            pollTask = nil
+            client = nil
+            return (h, p, cl)
+        }
+        hb?.cancel()
+        poll?.cancel()
+        c?.disconnect()
+    }
+
+    private func requestStatus() {
+        publishMethod(1002, params: [:])
+    }
+
+    private func requestCanvas() {
+        publishMethod(2005, params: [:])
+    }
+
+    private func publishMethod(_ method: Int, params: [String: Any]) {
+        let msg = Self.jsonString([
+            "id": Int.random(in: 1000...9999),
+            "method": method,
+            "params": params,
+        ])
+        publishRawRequest(msg)
+    }
+
+    private func publishRawRequest(_ text: String) {
+        let (c, cid, sn) = lock.withLock { (client, clientId, serial) }
+        guard let c, !cid.isEmpty, !sn.isEmpty else { return }
+        let topic = "elegoo/\(sn)/\(cid)/api_request"
+        Task.detached(priority: .utility) {
+            try? await c.publish(topic: topic, text: text)
+        }
+    }
+
+    private func resendControl(method: Int, confirmed: @escaping @Sendable (PrintJobState) -> Bool) {
+        lock.withLock { controlRetryTask?.cancel() }
+        let task = Task.detached(priority: .utility) { [weak self] in
+            for _ in 0..<2 {
+                try? await Task.sleep(for: .seconds(6))
+                guard let self, !Task.isCancelled else { return }
+                let state = self.lock.withLock { self.currentStatus.state }
+                if confirmed(state) { return }
+                self.publishMethod(method, params: [:])
+            }
+        }
+        lock.withLock { controlRetryTask = task }
+    }
+
+    private func updateOptimistic(_ transform: (inout PrintStatus) -> Void) {
+        let updated: PrintStatus = lock.withLock {
+            transform(&currentStatus)
+            return currentStatus
+        }
+        onStatus?(updated)
+    }
+
+    private func handlePayload(_ text: String) {
+        guard let data = text.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return }
+
+        if let filament = LanStatusMerger.parseLanFilamentMessage(json: json),
+           filament.present || !filament.trays.isEmpty
+        {
+            onFilament?(filament)
+        }
+
+        let method = ModelBrowserHTTP.intValue(json["method"]) ?? -1
+        if method == 1002 || method == 6000 {
+            if let result = json["result"] as? [String: Any] {
+                let merged: PrintStatus = lock.withLock {
+                    currentStatus = LanStatusMerger.mergeCC2Status(base: currentStatus, json: result)
+                    return currentStatus
+                }
+                onStatus?(merged)
+            }
+        }
+    }
+
+    private static func jsonString(_ dict: [String: Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              let s = String(data: data, encoding: .utf8)
+        else { return "{}" }
+        return s
+    }
+}
+
+// MARK: - Elegoo CC1 SDCP WebSocket Live Monitor (`LanPrintMonitorCC1.kt`)
+
+public final class CC1LanMonitor: LanLiveMonitor, @unchecked Sendable {
+    public static let wsPort: Int = 3030
+    public static let cmdGetStatus = 0
+    public static let cmdGetAttributes = 1
+    public static let cmdGetCanvas = 324
+    public static let cmdStartPrint = 128
+    public static let cmdPause = 129
+    public static let cmdStop = 130
+    public static let cmdResume = 131
+    public static let cmdChangeParams = 403
+    public static let cmdSubscribe = 512
+
+    private let ip: String
+    private let mainboardId: String
+    private let port: Int
+
+    private let lock = NSLock()
+    private var session: URLSession?
+    private var wsTask: URLSessionWebSocketTask?
+    private var readTask: Task<Void, Never>?
+    private var pollTask: Task<Void, Never>?
+    private var controlRetryTask: Task<Void, Never>?
+    private var running: Bool = false
+    private var canvasSupported: Bool = false
+    private var autoResumeStart: Bool = false
+    private var autoResumeEnd: Bool = false
+    private var autoResumeDeadline: Date = .distantPast
+    private var currentStatus: PrintStatus = PrintStatus(state: .connecting)
+
+    public var onStatus: (@Sendable (PrintStatus) -> Void)?
+    public var onFilament: (@Sendable (FilamentInfo) -> Void)?
+
+    public var cameraNeedsArm: Bool { false }
+    public var cameraWarmupMs: Int { 0 }
+    public var cameraStreamURL: String { "http://\(ip):3031/video" }
+
+    public init(ip: String, serial: String, wsPort: Int = CC1LanMonitor.wsPort) {
+        self.ip = ip
+        self.mainboardId = serial
+        self.port = wsPort
+    }
+
+    public func armAutoResume() {
+        lock.withLock {
+            autoResumeStart = true
+            autoResumeEnd = true
+            autoResumeDeadline = Date().addingTimeInterval(60)
+        }
+    }
+
+    public func resetForNewPrint(filename: String, totalLayers: Int, estimatedSeconds: Int?) {
+        let updated: PrintStatus = lock.withLock {
+            var next = currentStatus
+            next.state = .printing
+            next.filename = filename
+            next.progress = 0
+            next.currentLayer = 0
+            next.totalLayer = max(1, totalLayers)
+            next.elapsedSec = 0
+            next.remainingSec = estimatedSeconds
+            next.isLeveling = false
+            next.live = true
+            currentStatus = next
+            return next
+        }
+        onStatus?(updated)
+    }
+
+    public func start() async -> Bool {
+        shutdown()
+        guard !ip.isEmpty, let url = URL(string: "ws://\(ip):\(port)/websocket") else { return false }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 8
+        let sess = URLSession(configuration: config)
+        let ws = sess.webSocketTask(with: url)
+
+        lock.withLock {
+            running = true
+            session = sess
+            wsTask = ws
+            currentStatus = PrintStatus(state: .connecting)
+        }
+        onStatus?(PrintStatus(state: .connecting))
+        ws.resume()
+
+        // Verify socket opens by sending initial subscribe + attributes commands.
+        do {
+            try await sendCmdAsync(Self.cmdSubscribe, data: ["TimePeriod": 1000])
+            try await sendCmdAsync(Self.cmdGetAttributes, data: [:])
+        } catch {
+            shutdown()
+            return false
+        }
+
+        let reader = Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                guard let socket = self.lock.withLock({ self.wsTask }) else { break }
+                do {
+                    let message = try await socket.receive()
+                    switch message {
+                    case .string(let text):
+                        self.handleFrame(text)
+                    case .data(let data):
+                        if let text = String(data: data, encoding: .utf8) {
+                            self.handleFrame(text)
+                        }
+                    @unknown default:
+                        break
+                    }
+                } catch {
+                    let shouldRetry: Bool = self.lock.withLock {
+                        self.currentStatus.live = false
+                        return self.wsTask === socket
+                    }
+                    if shouldRetry {
+                        self.onStatus?(self.lock.withLock { self.currentStatus })
+                        Task.detached(priority: .utility) { [weak self] in
+                            try? await Task.sleep(for: .seconds(3))
+                            guard let self else { return }
+                            _ = await self.start()
+                        }
+                    }
+                    break
+                }
+            }
+        }
+
+        let poller = Task.detached(priority: .utility) { [weak self] in
+            var tick = 0
+            while !Task.isCancelled {
+                guard let self else { break }
+                self.sendCmd(Self.cmdGetStatus, data: [:])
+                if tick % 7 == 0, let ws = self.lock.withLock({ self.wsTask }) {
+                    ws.sendPing { _ in }
+                }
+                let canCanvas = self.lock.withLock { self.canvasSupported }
+                if canCanvas && tick % 10 == 0 {
+                    self.sendCmd(Self.cmdGetCanvas, data: [:])
+                }
+                tick += 1
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+
+        lock.withLock {
+            readTask = reader
+            pollTask = poller
+        }
+        return true
+    }
+
+    public func pausePrint() {
+        updateOptimistic { $0.state = .pausing }
+        sendCmd(Self.cmdPause, data: [:])
+        resendControl(cmd: Self.cmdPause) { $0 == .paused }
+    }
+
+    public func resumePrint() {
+        updateOptimistic { $0.state = .resuming }
+        sendCmd(Self.cmdResume, data: [:])
+        resendControl(cmd: Self.cmdResume) { $0 == .printing }
+    }
+
+    public func stopPrint() {
+        updateOptimistic { $0.state = .stopping }
+        sendCmd(Self.cmdStop, data: [:])
+        resendControl(cmd: Self.cmdStop) { $0 == .stopped || $0 == .completed }
+    }
+
+    public func setTemperature(extruder: Int?, bed: Int?) {
+        var params: [String: Any] = [:]
+        if let extruder { params["TempTargetNozzle"] = max(0, extruder) }
+        if let bed { params["TempTargetHotbed"] = max(0, bed) }
+        guard !params.isEmpty else { return }
+        sendCmd(Self.cmdChangeParams, data: params)
+    }
+
+    public func setFanSpeed(target: String, speed: Int) {
+        let cc1Key: String
+        switch target {
+        case "fan": cc1Key = "ModelFan"
+        case "aux_fan": cc1Key = "AuxiliaryFan"
+        case "box_fan": cc1Key = "BoxFan"
+        default: return
+        }
+        let pct = min(100, max(0, speed * 100 / 255))
+        sendCmd(Self.cmdChangeParams, data: ["TargetFanSpeed": [cc1Key: pct]])
+    }
+
+    public func setLight(on: Bool) {
+        sendCmd(Self.cmdChangeParams, data: ["LightStatus": ["SecondLight": on ? 1 : 0]])
+    }
+
+    public func setCamera(enable _: Bool) {}
+
+    public func shutdown() {
+        let (r, p, cr, ws, sess) = lock.withLock { () -> (Task<Void, Never>?, Task<Void, Never>?, Task<Void, Never>?, URLSessionWebSocketTask?, URLSession?) in
+            running = false
+            autoResumeStart = false
+            autoResumeEnd = false
+            let rt = readTask
+            let pt = pollTask
+            let crt = controlRetryTask
+            let w = wsTask
+            let s = session
+            readTask = nil
+            pollTask = nil
+            controlRetryTask = nil
+            wsTask = nil
+            session = nil
+            return (rt, pt, crt, w, s)
+        }
+        r?.cancel()
+        p?.cancel()
+        cr?.cancel()
+        ws?.cancel(with: .normalClosure, reason: nil)
+        sess?.invalidateAndCancel()
+    }
+
+    private func handleFrame(_ text: String) {
+        guard let data = text.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return }
+        let topic = ModelBrowserHTTP.stringValue(json["Topic"]) ?? ""
+        let payloadData = json["Data"] as? [String: Any]
+
+        if topic.contains("/attributes/") {
+            let fw = ModelBrowserHTTP.stringValue((payloadData?["Attributes"] as? [String: Any])?["FirmwareVersion"]) ?? ""
+            if Self.supportsCanvas(firmwareVersion: fw) {
+                lock.withLock { canvasSupported = true }
+                sendCmd(Self.cmdGetCanvas, data: [:])
+            }
+            return
+        }
+        if topic.contains("/response/") {
+            if let payloadData, ModelBrowserHTTP.intValue(payloadData["Cmd"]) == Self.cmdGetCanvas,
+               let info = LanStatusMerger.parseCC1CanvasPayload(data: payloadData)
+            {
+                onFilament?(info)
+            }
+            return
+        }
+        guard topic.contains("/status/"),
+              let statusObj = payloadData?["Status"] as? [String: Any]
+        else { return }
+
+        let (merged, shouldAutoResume): (PrintStatus, Bool) = lock.withLock {
+            let next = LanStatusMerger.mergeCC1Status(base: currentStatus, status: statusObj)
+            currentStatus = next
+            var resume = false
+            if next.state == .paused {
+                if autoResumeStart && next.progress <= 1 && Date() < autoResumeDeadline {
+                    autoResumeStart = false
+                    autoResumeEnd = false
+                    resume = true
+                } else if autoResumeEnd && next.progress >= 99 {
+                    autoResumeEnd = false
+                    resume = true
+                }
+            }
+            return (next, resume)
+        }
+        onStatus?(merged)
+        if shouldAutoResume {
+            sendCmd(Self.cmdResume, data: [:])
+        }
+    }
+
+    private func sendCmd(_ cmd: Int, data: [String: Any]) {
+        let envelope = Self.buildSdcpEnvelope(mainboardId: mainboardId, cmd: cmd, data: data)
+        Task.detached(priority: .utility) { [weak self] in
+            try? await self?.sendRawEnvelopeAsync(envelope)
+        }
+    }
+
+    private func sendCmdAsync(_ cmd: Int, data: [String: Any]) async throws {
+        let envelope = Self.buildSdcpEnvelope(mainboardId: mainboardId, cmd: cmd, data: data)
+        try await sendRawEnvelopeAsync(envelope)
+    }
+
+    private func sendRawEnvelopeAsync(_ envelope: String) async throws {
+        guard let ws = lock.withLock({ wsTask }) else { return }
+        try await ws.send(.string(envelope))
+    }
+
+    private func resendControl(cmd: Int, confirmed: @escaping @Sendable (PrintJobState) -> Bool) {
+        lock.withLock { controlRetryTask?.cancel() }
+        let task = Task.detached(priority: .utility) { [weak self] in
+            for _ in 0..<2 {
+                try? await Task.sleep(for: .seconds(6))
+                guard let self, !Task.isCancelled else { return }
+                let state = self.lock.withLock { self.currentStatus.state }
+                if confirmed(state) { return }
+                self.sendCmd(cmd, data: [:])
+            }
+        }
+        lock.withLock { controlRetryTask = task }
+    }
+
+    private func updateOptimistic(_ transform: (inout PrintStatus) -> Void) {
+        let updated: PrintStatus = lock.withLock {
+            transform(&currentStatus)
+            return currentStatus
+        }
+        onStatus?(updated)
+    }
+
+    public static func buildSdcpEnvelope(mainboardId: String, cmd: Int, data: [String: Any]) -> String {
+        let reqId = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16))
+        let msg: [String: Any] = [
+            "Id": mainboardId,
+            "Topic": "sdcp/request/\(mainboardId)",
+            "Data": [
+                "Cmd": cmd,
+                "Data": data,
+                "RequestID": reqId,
+                "MainboardID": mainboardId,
+                "TimeStamp": Int64(Date().timeIntervalSince1970 * 1000),
+                "From": 1,
+            ],
+        ]
+        guard let d = try? JSONSerialization.data(withJSONObject: msg),
+              let s = String(data: d, encoding: .utf8)
+        else { return "{}" }
+        return s
+    }
+
+    /// SDK gate (`elegoo-link`): Canvas/AMS Cmd 324 exists for firmware > 1.1.x.
+    /// Never probe older firmware with unknown Cmd codes.
+    public static func supportsCanvas(firmwareVersion: String) -> Bool {
+        let parts = firmwareVersion.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        guard parts.count >= 2 else { return false }
+        return parts[0] > 1 || (parts[0] == 1 && parts[1] > 1)
+    }
+
+    /// One-shot SDCP WebSocket command (used for `CMD_START_PRINT` 128 after HTTP upload).
+    public static func oneShotCommand(
+        ip: String,
+        mainboard: String,
+        cmd: Int,
+        data: [String: Any],
+        port: Int = CC1LanMonitor.wsPort,
+        timeoutSeconds: TimeInterval = 12
+    ) async -> Bool {
+        guard let url = URL(string: "ws://\(ip):\(port)/websocket") else { return false }
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 8
+        let session = URLSession(configuration: config)
+        let ws = session.webSocketTask(with: url)
+        ws.resume()
+        defer {
+            ws.cancel(with: .normalClosure, reason: nil)
+            session.invalidateAndCancel()
+        }
+
+        let envelope = buildSdcpEnvelope(mainboardId: mainboard, cmd: cmd, data: data)
+        do {
+            try await ws.send(.string(envelope))
+            let deadline = Date().addingTimeInterval(timeoutSeconds)
+            while Date() < deadline {
+                let remaining = max(0.2, deadline.timeIntervalSinceNow)
+                let msg = try await withThrowingTaskGroup(of: URLSessionWebSocketTask.Message.self) { group in
+                    group.addTask { try await ws.receive() }
+                    group.addTask {
+                        try await Task.sleep(for: .milliseconds(Int(remaining * 1000)))
+                        throw URLError(.timedOut)
+                    }
+                    guard let first = try await group.next() else { throw URLError(.timedOut) }
+                    group.cancelAll()
+                    return first
+                }
+                let text: String
+                switch msg {
+                case .string(let s): text = s
+                case .data(let d): text = String(data: d, encoding: .utf8) ?? ""
+                @unknown default: continue
+                }
+                guard let raw = text.data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+                      let topic = ModelBrowserHTTP.stringValue(json["Topic"]),
+                      topic.contains("/response/"),
+                      let outer = json["Data"] as? [String: Any],
+                      let inner = outer["Data"] as? [String: Any],
+                      let ack = ModelBrowserHTTP.intValue(inner["Ack"])
+                else { continue }
+                return ack == 0
+            }
+        } catch {
+            return false
+        }
+        return false
+    }
+}
+
+final class LockedBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: T
+    init(_ value: T) { self.value = value }
+    func get() -> T { lock.withLock { value } }
+    func set(_ next: T) { lock.withLock { value = next } }
+}

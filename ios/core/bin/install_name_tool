@@ -1,0 +1,19 @@
+#!/bin/sh
+# Stub install_name_tool for the Linux-built iOS toolchain (no Xcode here).
+#
+# CMake's Darwin platform module requires CMAKE_INSTALL_NAME_TOOL to exist as soon as a Mach-O
+# target is configured (see CMakeFindBinUtils.cmake); oneTBB trips over it in src/tbbmalloc when it
+# calls enable_language(C). The tool rewrites install names of *dynamic* libraries, which this
+# project never produces for iOS: every iOS artefact is a static archive that the app binary links
+# (an iOS app ships exactly one Mach-O executable, built and signed by xtool).
+#
+# So: validate the invocation shape instead of silently succeeding, and fail loudly if anything
+# ever asks for the behaviour we do not have.
+set -e
+[ "${1:-}" = "-arch" ] || { echo "install_name_tool stub: unsupported arguments: $*" >&2; exit 1; }
+shift 2  # -arch <arch>
+[ -n "${1:-}" ] || { echo "install_name_tool stub: missing operation" >&2; exit 1; }
+case "$1" in
+  -id | -change) exit 0 ;;  # identity/target rewrite: nothing to do for a static archive
+  *) echo "install_name_tool stub: unsupported operation: $*" >&2; exit 1 ;;
+esac

@@ -26,5 +26,6 @@ secrets/debug-keystore.properties
 android/app/google-services.json
 .venv-play/
 AGENTS.md
+knowledge
 knowledge/
 __pycache__/

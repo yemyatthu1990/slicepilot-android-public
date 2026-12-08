@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy Policy — SlicePilot</title>
+  <meta name="description" content="Privacy Policy for SlicePilot on iOS and Android." />
+  <style>
+    :root {
+      --bg: #0d0f12;
+      --surface: #151920;
+      --border: #252b36;
+      --text: #f2ece1;
+      --muted: #a69f93;
+      --accent: #f59e2e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 48px 20px 80px;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 24px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 32px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.15rem;
+      color: var(--text);
+    }
+    .brand img { width: 32px; height: 32px; border-radius: 8px; }
+    .brand span { color: var(--accent); }
+    h1 { font-size: 2rem; margin: 0 0 8px; }
+    .updated { color: var(--muted); font-size: 0.9rem; margin: 0 0 28px; }
+    h2 {
+      font-size: 1.2rem;
+      margin: 32px 0 10px;
+      color: var(--text);
+    }
+    p, li { color: #d8d1c5; }
+    ul { padding-left: 20px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin: 20px 0;
+    }
+    footer {
+      margin-top: 48px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <a class="brand" href="/">
+        <img src="/icon-512.png" alt="SlicePilot" />
+        Slice<span>Pilot</span>
+      </a>
+      <a href="/">← Back to SlicePilot</a>
+    </header>
+
+    <h1>Privacy Policy</h1>
+    <p class="updated">Effective date: December 8, 2026 · Applies to SlicePilot for iOS and Android</p>
+
+    <div class="card">
+      <strong>Summary:</strong> SlicePilot slices 3D models directly on your device. We do not sell your
+      personal data, do not display ads, and do not track you across apps or websites.
+    </div>
+
+    <h2>1. On-Device 3D Slicing &amp; Local Files</h2>
+    <p>
+      All 3D mesh parsing, model editing, slicing, and G-code preview happen locally on your device.
+      Your STL, 3MF, OBJ, and G-code files stay on your device unless you explicitly choose to send a
+      print job to your own 3D printer over your local Wi-Fi network or through your linked Elegoo Cloud
+      account.
+    </p>
+
+    <h2>2. Optional Third-Party Accounts &amp; Services</h2>
+    <p>
+      SlicePilot does not require a SlicePilot account. You may optionally sign in to third-party services
+      to connect printers or download models:
+    </p>
+    <ul>
+      <li><strong>Elegoo Cloud &amp; Nexprint:</strong> Authentication tokens are exchanged directly with
+        Elegoo's servers and stored locally on your device to list printers, send cloud print jobs, and
+        connect to your printer's live camera via Agora RTC/RTM.</li>
+      <li><strong>MakerWorld (Bambu Lab), Printables, and Thingiverse:</strong> Requests go directly from
+        your device to the respective model repository's API. Any optional session token is stored locally
+        on your device.</li>
+      <li><strong>Local Wi-Fi / LAN Printers (Elegoo CC1/CC2, OpenCentauri COSMOS, Klipper / Moonraker):</strong>
+        All communication stays strictly on your local network.</li>
+    </ul>
+
+    <h2>3. Device Permissions</h2>
+    <ul>
+      <li><strong>Camera:</strong> Used only when you scan the pairing QR code on your 3D printer's screen.</li>
+      <li><strong>Local Network:</strong> Used to discover, monitor, control, and upload G-code to 3D printers
+        on your local Wi-Fi network.</li>
+      <li><strong>Notifications:</strong> Optional local notifications for print progress and completion alerts.</li>
+      <li><strong>Microphone (iOS notice):</strong> SlicePilot never records or transmits microphone audio.
+        Audio capture is disabled in the Agora RTC viewer used for cloud printer cameras.</li>
+    </ul>
+
+    <h2>4. Diagnostics &amp; Anonymous Analytics</h2>
+    <p>
+      To diagnose crashes and improve stability, SlicePilot uses <strong>Firebase Crashlytics</strong>,
+      <strong>Firebase Analytics</strong>, and <strong>Firebase Remote Config</strong> (Google LLC).
+      Collected diagnostics include anonymous crash stack traces, device model/OS version, and coarse
+      feature events (such as slice completion or error categories). We explicitly scrub personal
+      identifiers, local IP addresses, filenames, and custom printer names from diagnostic events.
+      SlicePilot does not use Apple's Advertising Identifier (IDFA) or track users across third-party apps.
+    </p>
+
+    <h2>5. Data Retention &amp; Deletion</h2>
+    <p>
+      Local files, favorites, and signed-in third-party tokens live exclusively on your device and are
+      removed immediately when you sign out inside the app or uninstall SlicePilot. Anonymous Firebase
+      diagnostic logs follow Google Firebase's standard retention schedule.
+    </p>
+
+    <h2>6. Contact</h2>
+    <p>
+      If you have any questions about this Privacy Policy or SlicePilot's privacy practices, contact
+      <a href="mailto:thu.yemyat@gmail.com">thu.yemyat@gmail.com</a> or open an issue on
+      <a href="https://github.com/yemyatthu1990/slicepilot-android-public/issues">GitHub</a>.
+    </p>
+
+    <footer>
+      SlicePilot is an independent application and is not affiliated with Elegoo, Bambu Lab, Prusa Research,
+      or MakerBot. © 2026 Yemyat Thu.
+    </footer>
+  </main>
+</body>
+</html>

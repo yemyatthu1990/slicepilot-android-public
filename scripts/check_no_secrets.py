@@ -20,6 +20,9 @@ FORBIDDEN_EXACT = {
     "AGENTS.md",
     "android/app/google-services.json",
     "android/local.properties",
+    "ios/GoogleService-Info.plist",
+    "ios/Sources/SlicePilot/Resources/GoogleService-Info.plist",
+    "ios/Sources/SliceKit/Resources/config/build-secrets.json",
 }
 
 FORBIDDEN_PREFIXES = (
@@ -32,6 +35,9 @@ FORBIDDEN_SUFFIXES = (
     ".keystore",
     ".p12",
     ".pfx",
+    ".p8",
+    ".mobileprovision",
+    ".cer",
 )
 
 PRIVATE_KEY_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")

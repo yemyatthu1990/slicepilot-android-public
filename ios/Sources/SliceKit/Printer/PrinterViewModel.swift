@@ -1,0 +1,1349 @@
+import Foundation
+import UIKit
+
+/// `ui/AppViewModel.kt`'s printer group as one observable object: the printers the app knows, the
+/// selected one, its last status, its filament, and the camera that belongs to it.
+///
+/// Wires all four real printer transports + live local/cloud camera streaming:
+/// - **Elegoo Cloud**: REST auth/devices/report-data + live MQTT 5.0 WebSocket push (`CloudMqttManager`)
+///   + Agora RTM commands (`CloudRtmManager`) + Agora RTC live camera (`CloudRtcCamera`)
+/// - **Elegoo CC2 LAN**: UDP 52700 discovery + chunked HTTP PUT `/upload` + TCP MQTT 3.1.1 monitor (`CC2LanMonitor`) + `:8080/?action=stream` MJPEG camera (armed via method 1042)
+/// - **Elegoo CC1 LAN**: UDP 3000 discovery + multipart HTTP POST `/uploadFile/upload` + SDCP WebSocket monitor (`CC1LanMonitor`) + `:3031/video` MJPEG camera
+/// - **OpenCentauri COSMOS / Moonraker**: HTTP probe + status polling + controls + multipart `/server/files/upload` + `/server/webcams/list` MJPEG camera
+/// - **Demo mode**: simulated Centauri Carbon 2 + 4-spool Canvas for offline slicing verification
+@MainActor
+public final class PrinterViewModel: ObservableObject {
+    @Published public var availablePrinters: [ConnectedPrinter] = []
+    @Published public var selectedPrinter: ConnectedPrinter?
+    @Published public var printStatus: PrintStatus? {
+        didSet {
+            if let status = printStatus {
+                let name = selectedPrinter.map { $0.name.isEmpty ? $0.model : $0.name } ?? "Printer"
+                printNotifications.onStatus(printerName: name, status: status)
+            }
+        }
+    }
+    @Published public var demoMode: Bool = false
+
+    @Published public var cameraOn: Bool = false
+    @Published public var cameraFullscreen: Bool = false
+    @Published public var cameraFrameData: Data?
+    @Published public var cameraRtcView: UIView?
+    @Published public var cameraVideoReady: Bool = false
+    @Published public var cameraError: String?
+    @Published public var activeCameraURL: String?
+    @Published public var capturedPhotoCount: Int = 0
+
+    public var hasLiveCameraPicture: Bool {
+        cameraFrameData != nil || (cameraRtcView != nil && cameraVideoReady)
+    }
+
+    @Published public var filaments: [String: FilamentInfo] = [:]
+
+    public let cloudClient: ElegooCloudClient
+    public let cloudMqtt: CloudMqttManager
+    public let cloudRtm: CloudRtmManager
+    private let cloudRtc: CloudRtcCamera
+    public let printNotifications: PrintNotificationManager
+
+    @Published public var cloudLoggedIn: Bool = false
+    @Published public var cloudEmail: String = ""
+    @Published public var cloudMqttConnected: Bool = false
+    @Published public var cloudPrinters: [CloudPrinter] = []
+    @Published public var lanPrinters: [DiscoveredPrinter] = []
+    @Published public var scanningLan: Bool = false
+
+    private var pendingLight: (state: Bool, until: ContinuousClock.Instant)?
+    private var justStartedPrintUntil: Date? = nil
+    private var watchTask: Task<Void, Never>?
+    private var watchingPrinterId: String?
+    private var cameraTask: Task<Void, Never>?
+    private var cameraHeartbeatTask: Task<Void, Never>?
+    private var cameraGen: Int = 0
+    private var cloudCameraRtcUid: Int?
+    private var cloudCameraSerial: String?
+    private var activeLanMonitor: LanLiveMonitor?
+
+    public init(cloudClient: ElegooCloudClient = .shared) {
+        self.cloudClient = cloudClient
+        self.cloudMqtt = CloudMqttManager()
+        self.cloudRtm = CloudRtmManager(cloud: cloudClient)
+        self.cloudRtc = CloudRtcCamera()
+        self.printNotifications = PrintNotificationManager()
+        self.cloudLoggedIn = cloudClient.isLoggedIn
+        self.cloudEmail = cloudClient.email
+        self.capturedPhotoCount = Self.countSavedPhotos()
+        self.printNotifications.onControlAction = { [weak self] action in
+            switch action {
+            case .pause: self?.pausePrint()
+            case .resume: self?.resumePrint()
+            case .stop: self?.stopPrintJob()
+            }
+        }
+        wireCloudMqttCallbacks()
+        if cloudClient.isLoggedIn {
+            Task { [weak self] in
+                await self?.refreshCloudPrinters()
+                await self?.startCloudMqttIfNeeded()
+            }
+        }
+    }
+
+    // MARK: - Selection & lifecycle
+
+    public func selectPrinter(_ printer: ConnectedPrinter) {
+        guard selectedPrinter?.id != printer.id else { return }
+        stopCamera(force: true)
+        stopActiveMonitor()
+        if printer.id != "demo-cc2" { demoMode = false }
+        selectedPrinter = printer
+        printStatus = nil
+        cameraError = nil
+        cameraFrameData = nil
+        activeCameraURL = nil
+        if !availablePrinters.contains(where: { $0.id == printer.id }) {
+            availablePrinters.insert(printer, at: 0)
+        }
+        watchSelectedPrinter()
+    }
+
+    public func clearSelectedPrinter() {
+        stopCamera(force: true)
+        stopActiveMonitor()
+        printNotifications.reset(clearDelivered: true)
+        selectedPrinter = nil
+        printStatus = nil
+        cameraError = nil
+        cameraFrameData = nil
+        activeCameraURL = nil
+        demoMode = false
+    }
+
+    private func stopActiveMonitor() {
+        watchTask?.cancel()
+        watchTask = nil
+        watchingPrinterId = nil
+        activeLanMonitor?.shutdown()
+        activeLanMonitor = nil
+    }
+
+    // MARK: - Elegoo Cloud Auth, Printers & MQTT 5.0 Live Push
+
+    private func wireCloudMqttCallbacks() {
+        cloudMqtt.onConnectionChange = { [weak self] connected in
+            Task { @MainActor [weak self] in
+                self?.cloudMqttConnected = connected
+            }
+        }
+        cloudMqtt.onStatusUpdate = { [weak self] deviceCode, status in
+            Task { @MainActor [weak self] in
+                guard let self, let active = self.selectedPrinter, !active.isLocal, !self.demoMode else { return }
+                if active.id == deviceCode || active.serial == deviceCode {
+                    self.printStatus = self.applyLightHold(prev: self.printStatus, incoming: status)
+                }
+            }
+        }
+        cloudMqtt.onOnlineUpdate = { [weak self] deviceCode, isOnline in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                for idx in self.availablePrinters.indices {
+                    if self.availablePrinters[idx].id == deviceCode || self.availablePrinters[idx].serial == deviceCode {
+                        self.availablePrinters[idx].online = isOnline
+                    }
+                }
+                if let idx = self.cloudPrinters.firstIndex(where: { $0.id == deviceCode }) {
+                    let old = self.cloudPrinters[idx]
+                    self.cloudPrinters[idx] = CloudPrinter(id: old.id, name: old.name, model: old.model, online: isOnline)
+                }
+                if var sel = self.selectedPrinter, sel.id == deviceCode || sel.serial == deviceCode {
+                    sel.online = isOnline
+                    self.selectedPrinter = sel
+                }
+            }
+        }
+        cloudMqtt.onFilamentUpdate = { [weak self] deviceCode, info in
+            Task { @MainActor [weak self] in
+                self?.filaments[deviceCode] = info
+            }
+        }
+    }
+
+    public func startCloudMqttIfNeeded() async {
+        guard cloudClient.isLoggedIn, !cloudMqtt.connected else { return }
+        if let cfg = try? await cloudClient.getMqttConfig() {
+            cloudMqtt.start(config: cfg)
+        }
+    }
+
+    public func cloudLogin(email: String, password: String) async throws {
+        let user = try await cloudClient.login(email: email, password: password)
+        cloudLoggedIn = true
+        cloudEmail = user.email
+        await refreshCloudPrinters()
+        await startCloudMqttIfNeeded()
+    }
+
+    public func cloudSendEmailCode(email: String) async throws -> Int {
+        try await cloudClient.sendEmailLoginCode(email: email)
+    }
+
+    public func cloudLoginWithEmailCode(email: String, code: String) async throws {
+        let user = try await cloudClient.loginWithEmailCode(email: email, code: code)
+        cloudLoggedIn = true
+        cloudEmail = user.email
+        await refreshCloudPrinters()
+        await startCloudMqttIfNeeded()
+    }
+
+    public var socialSignInAvailable: Bool {
+        cloudClient.socialSignInSupported
+    }
+
+    public func cloudSocialSignInURL(provider: String = CloudSocialLogin.providerGoogle) -> URL? {
+        cloudClient.socialSignInURL(provider: provider)
+    }
+
+    public func cloudCompleteSocialLogin(
+        callbackURL: URL,
+        provider: String = CloudSocialLogin.providerGoogle
+    ) async throws {
+        if let err = CloudSocialLogin.error(from: callbackURL), !err.isEmpty {
+            throw CloudClientError.message(err)
+        }
+        guard let token = CloudSocialLogin.token(from: callbackURL), !token.isEmpty else {
+            throw CloudClientError.message("Google sign-in didn't return a token. Please try again.")
+        }
+        let user = try await cloudClient.loginWithSocial(provider: provider, providerToken: token)
+        cloudLoggedIn = true
+        cloudEmail = user.email
+        await refreshCloudPrinters()
+        await startCloudMqttIfNeeded()
+    }
+
+    public func refreshCloudPrinters() async {
+        guard cloudClient.isLoggedIn else { return }
+        do {
+            let list = try await cloudClient.listPrinters()
+            cloudPrinters = list
+            for cp in list {
+                let connected = cp.toConnectedPrinter()
+                if let idx = availablePrinters.firstIndex(where: { $0.id == connected.id }) {
+                    availablePrinters[idx] = connected
+                } else {
+                    availablePrinters.append(connected)
+                }
+                if let filament = await cloudClient.getFilament(deviceCode: cp.id) {
+                    filaments[cp.id] = filament
+                }
+            }
+            if selectedPrinter == nil, let first = list.first(where: \.online) ?? list.first {
+                selectPrinter(first.toConnectedPrinter())
+            }
+            await startCloudMqttIfNeeded()
+        } catch {
+            // Keep prior state on transient network failure.
+        }
+    }
+
+    public func cloudLogout() {
+        stopCamera(force: true)
+        cloudMqtt.stop()
+        cloudRtm.release()
+        cloudClient.logout()
+        cloudLoggedIn = false
+        cloudEmail = ""
+        cloudMqttConnected = false
+        cloudPrinters = []
+        if let sel = selectedPrinter, !sel.isLocal, !demoMode {
+            clearSelectedPrinter()
+        }
+    }
+
+    // MARK: - Local Network (LAN) Discovery & Direct Connect (Moonraker / CC2 / CC1)
+
+    public func scanLanPrinters() async {
+        guard !scanningLan else { return }
+        scanningLan = true
+        defer { scanningLan = false }
+        let found = await LanPrinterClient.discoverAll(timeoutSeconds: 2.5)
+        lanPrinters = found
+        for dp in found {
+            let connected = dp.toConnectedPrinter()
+            if let idx = availablePrinters.firstIndex(where: { $0.id == connected.id }) {
+                availablePrinters[idx] = connected
+            } else {
+                availablePrinters.append(connected)
+            }
+        }
+    }
+
+    /// Pairs a new Elegoo Cloud printer using the PIN from its settings screen (or a scanned QR
+    /// payload carrying `pcode` / `serialNo` / `pincode`), matching Android's `AppViewModel.pairPrinter`.
+    @discardableResult
+    public func pairCloudPrinter(
+        pincode: String,
+        pcode: String = "",
+        serialNo: String = ""
+    ) async throws -> CloudPrinter {
+        guard let initial = PairingCode.typed(pincode: pincode, pcode: pcode, serialNo: serialNo) else {
+            throw CloudClientError.message("Enter a valid 4–8 character PIN code.")
+        }
+        var resolved = initial
+        if resolved.pcode.isEmpty || resolved.serialNo.isEmpty {
+            let detail = try await cloudClient.pincodeDetail(resolved.pincode)
+            resolved = detail.orElse(resolved)
+        }
+        if resolved.isComplete {
+            let checked = try await cloudClient.checkPincode(resolved)
+            resolved = checked.orElse(resolved)
+        }
+        let bound = try await cloudClient.bindPrinter(resolved)
+        await refreshCloudPrinters()
+        if let fresh = cloudPrinters.first(where: { $0.id == bound.id }) {
+            selectPrinter(fresh.toConnectedPrinter())
+            return fresh
+        }
+        selectPrinter(bound.toConnectedPrinter())
+        return bound
+    }
+
+    @discardableResult
+    public func connectMoonraker(host: String, apiKey: String = "") async throws -> ConnectedPrinter {
+        let discovered = try await LanPrinterClient.probeMoonraker(rawHost: host, apiKey: apiKey)
+        if let idx = lanPrinters.firstIndex(where: { $0.id == discovered.id }) {
+            lanPrinters[idx] = discovered
+        } else {
+            lanPrinters.insert(discovered, at: 0)
+        }
+        let connected = discovered.toConnectedPrinter()
+        selectPrinter(connected)
+        if let status = await LanPrinterClient.queryMoonrakerStatus(printer: connected) {
+            printStatus = applyLightHold(prev: printStatus, incoming: status)
+        }
+        return connected
+    }
+
+    /// Direct manual LAN connect for an Elegoo Centauri Carbon 2 (MQTT 1883) or Centauri Carbon 1
+    /// (SDCP WS 3030) when UDP broadcast isn't available (across subnets, VPN, or simulator).
+    @discardableResult
+    public func connectDirectLan(
+        protocolKind: PrinterProtocol,
+        rawHost: String,
+        serial: String,
+        accessCode: String = ""
+    ) async throws -> ConnectedPrinter {
+        let (host, explicitPort) = LanPrinterClient.parseHostAndPort(rawHost)
+        guard !host.isEmpty else {
+            throw LanPrinterError.message("Enter a printer IP address or hostname.")
+        }
+        let cleanSerial = serial.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedSerial = cleanSerial.isEmpty ? host : cleanSerial
+
+        switch protocolKind {
+        case .moonraker:
+            return try await connectMoonraker(host: rawHost, apiKey: accessCode)
+
+        case .cc2Mqtt:
+            let mqttPort = UInt16(clamping: explicitPort ?? 1883)
+            let token = accessCode.trimmingCharacters(in: .whitespacesAndNewlines)
+            let discovered: DiscoveredPrinter
+            if cleanSerial.isEmpty {
+                discovered = try await LanPrinterClient.probeCC2(host: host, mqttPort: mqttPort, accessCode: token)
+            } else {
+                discovered = DiscoveredPrinter(
+                    id: cleanSerial,
+                    ip: host,
+                    port: Int(mqttPort),
+                    serial: cleanSerial,
+                    model: "Centauri Carbon 2",
+                    name: "Centauri Carbon 2 (\(host))",
+                    lanMode: true,
+                    needsAccessCode: !token.isEmpty && token != CC2LanMonitor.defaultAccessCode,
+                    lanProtocol: .cc2Mqtt,
+                    apiKey: token
+                )
+            }
+            let connected = discovered.toConnectedPrinter()
+            if let idx = lanPrinters.firstIndex(where: { $0.id == discovered.id }) {
+                lanPrinters[idx] = discovered
+            } else {
+                lanPrinters.insert(discovered, at: 0)
+            }
+            selectPrinter(connected)
+            return connected
+
+        case .cc1Sdcp:
+            let wsPort = explicitPort ?? CC1LanMonitor.wsPort
+            let discovered = DiscoveredPrinter(
+                id: "cc1-\(resolvedSerial)",
+                ip: host,
+                port: wsPort,
+                serial: resolvedSerial,
+                model: "Centauri Carbon",
+                name: "Centauri Carbon (\(host))",
+                lanMode: true,
+                needsAccessCode: false,
+                lanProtocol: .cc1Sdcp,
+                apiKey: ""
+            )
+            let connected = discovered.toConnectedPrinter()
+            let probe = CC1LanMonitor(ip: host, serial: resolvedSerial, wsPort: wsPort)
+            let ok = await probe.start()
+            probe.shutdown()
+            guard ok else {
+                throw LanPrinterError.message("Couldn't connect to CC1 SDCP WebSocket on \(host):\(wsPort).")
+            }
+            if let idx = lanPrinters.firstIndex(where: { $0.id == discovered.id }) {
+                lanPrinters[idx] = discovered
+            } else {
+                lanPrinters.insert(discovered, at: 0)
+            }
+            selectPrinter(connected)
+            return connected
+        }
+    }
+
+    // MARK: - Upload & Start Print (All 4 Transports + Demo)
+
+    public func sendGcodeToPrinter(
+        gcodeURL: URL,
+        totalLayers: Int,
+        estimatedSeconds: Int?,
+        slots: [PrintSlot] = [],
+        bedLeveling: Bool = false,
+        onStatus: (@Sendable (String) -> Void)? = nil
+    ) async throws {
+        guard let printer = selectedPrinter else {
+            throw LanPrinterError.message("No printer connected.")
+        }
+        printNotifications.begin(justStarted: true)
+        if demoMode {
+            startDemoPrint(
+                filename: gcodeURL.lastPathComponent,
+                totalLayers: totalLayers,
+                estimatedSeconds: estimatedSeconds
+            )
+            return
+        }
+        if printer.isLocal {
+            switch printer.lanProtocol {
+            case .moonraker:
+                onStatus?("Uploading G-code…")
+                try await LanPrinterClient.uploadAndPrintMoonraker(printer: printer, gcodeURL: gcodeURL)
+                justStartedPrintUntil = Date().addingTimeInterval(30)
+                printStatus = optimisticPrintStatus(file: gcodeURL.lastPathComponent, totalLayers: totalLayers, estimatedSeconds: estimatedSeconds)
+                if let fresh = await LanPrinterClient.queryMoonrakerStatus(printer: printer) {
+                    printStatus = applyGraceAndLightHold(prev: printStatus, incoming: fresh)
+                }
+
+            case .cc2Mqtt:
+                let mqttPort = UInt16(clamping: printer.port == 80 ? 1883 : printer.port)
+                try await LanPrinterClient.uploadAndPrintCC2(
+                    printer: printer,
+                    gcodeURL: gcodeURL,
+                    slots: slots,
+                    bedLeveling: bedLeveling,
+                    httpPort: 80,
+                    mqttPort: mqttPort,
+                    onStatus: onStatus
+                )
+                justStartedPrintUntil = Date().addingTimeInterval(30)
+                activeLanMonitor?.resetForNewPrint(
+                    filename: gcodeURL.lastPathComponent,
+                    totalLayers: totalLayers,
+                    estimatedSeconds: estimatedSeconds
+                )
+                printStatus = optimisticPrintStatus(file: gcodeURL.lastPathComponent, totalLayers: totalLayers, estimatedSeconds: estimatedSeconds)
+
+            case .cc1Sdcp:
+                let wsPort = printer.port == 80 ? CC1LanMonitor.wsPort : printer.port
+                try await LanPrinterClient.uploadAndPrintCC1(
+                    printer: printer,
+                    gcodeURL: gcodeURL,
+                    slots: slots,
+                    bedLeveling: bedLeveling,
+                    httpPort: 80,
+                    wsPort: wsPort,
+                    onStatus: onStatus
+                )
+                justStartedPrintUntil = Date().addingTimeInterval(30)
+                activeLanMonitor?.armAutoResume()
+                activeLanMonitor?.resetForNewPrint(
+                    filename: gcodeURL.lastPathComponent,
+                    totalLayers: totalLayers,
+                    estimatedSeconds: estimatedSeconds
+                )
+                printStatus = optimisticPrintStatus(file: gcodeURL.lastPathComponent, totalLayers: totalLayers, estimatedSeconds: estimatedSeconds)
+            }
+        } else {
+            guard printer.online else {
+                throw LanPrinterError.message("Printer is offline — power it on and wait for it to reconnect.")
+            }
+            guard let serial = printer.serial, !serial.isEmpty else {
+                throw LanPrinterError.message("Printer serial number missing.")
+            }
+            onStatus?("Uploading to Elegoo Cloud…")
+            let cred = try await cloudClient.getAgoraCredential()
+            let oss = try await cloudClient.uploadGcodeToOss(
+                deviceCode: serial,
+                gcodeURL: gcodeURL,
+                userId: cred.userId
+            )
+            try await cloudRtm.sendPrintJob(
+                serial: serial,
+                filename: gcodeURL.lastPathComponent,
+                accessUrl: oss.accessUrl,
+                md5Hex: oss.md5Hex,
+                bedLeveling: bedLeveling,
+                slots: slots,
+                onStatus: onStatus
+            )
+            justStartedPrintUntil = Date().addingTimeInterval(30)
+            cloudMqtt.resetForNewPrint(
+                deviceCode: serial,
+                filename: gcodeURL.lastPathComponent,
+                totalLayers: totalLayers,
+                estimatedSeconds: estimatedSeconds
+            )
+            printStatus = optimisticPrintStatus(
+                file: gcodeURL.lastPathComponent,
+                totalLayers: totalLayers,
+                estimatedSeconds: estimatedSeconds
+            )
+            if let fresh = await cloudClient.getReportStatus(deviceCode: serial) {
+                let merged = cloudMqtt.seedPrintStatus(deviceCode: serial, snapshot: fresh)
+                printStatus = applyGraceAndLightHold(prev: printStatus, incoming: merged)
+            }
+        }
+    }
+
+    private func optimisticPrintStatus(file: String, totalLayers: Int, estimatedSeconds: Int?) -> PrintStatus {
+        var next = printStatus ?? PrintStatus()
+        next.state = .printing
+        next.filename = file
+        next.progress = 0
+        next.currentLayer = 0
+        next.totalLayer = max(1, totalLayers)
+        next.elapsedSec = 0
+        next.remainingSec = estimatedSeconds
+        next.isLeveling = false
+        next.live = true
+        return next
+    }
+
+    // MARK: - Demo Mode
+
+    public func enterDemoMode() {
+        stopCamera(force: true)
+        stopActiveMonitor()
+        let demo = ConnectedPrinter(
+            id: "demo-cc2",
+            name: "Centauri Carbon 2 (Demo)",
+            model: "Centauri Carbon 2",
+            online: true,
+            isLocal: false,
+            serial: "DEMO-CC2-001"
+        )
+        demoMode = true
+        if !availablePrinters.contains(where: { $0.id == demo.id }) {
+            availablePrinters.insert(demo, at: 0)
+        }
+        selectedPrinter = demo
+        filaments[demo.id] = FilamentInfo(
+            present: true,
+            name: "PLA",
+            colorHex: "#F5F5F5",
+            remaining: 84,
+            trays: [
+                LoadedTray(trayId: 0, name: "PLA White", type: "PLA", colorHex: "#F5F5F5", canvasId: 0),
+                LoadedTray(trayId: 1, name: "PLA Black", type: "PLA", colorHex: "#222428", canvasId: 0),
+                LoadedTray(trayId: 2, name: "PLA Vermillion", type: "PLA", colorHex: "#D94F3D", canvasId: 0),
+                LoadedTray(trayId: 3, name: "PLA Teal", type: "PLA", colorHex: "#2E7D74", canvasId: 0),
+            ]
+        )
+        printStatus = PrintStatus(
+            state: .idle,
+            nozzleTemp: 28,
+            nozzleTarget: 0,
+            bedTemp: 25,
+            bedTarget: 0,
+            chamberTemp: 26,
+            partFanSpeed: 0,
+            auxFanSpeed: 0,
+            lightOn: true,
+            live: true
+        )
+    }
+
+    public func startDemoPrint(filename: String, totalLayers: Int, estimatedSeconds: Int? = nil) {
+        let layers = max(1, totalLayers)
+        let totalSecs = max(60, estimatedSeconds ?? 1500)
+        let progressPct = 12
+        let elapsed = max(1, (totalSecs * progressPct) / 100)
+        let remaining = max(60, totalSecs - elapsed)
+        printStatus = PrintStatus(
+            state: .printing,
+            filename: filename,
+            progress: progressPct,
+            currentLayer: max(1, (layers * progressPct) / 100),
+            totalLayer: layers,
+            elapsedSec: elapsed,
+            remainingSec: remaining,
+            nozzleTemp: 220,
+            nozzleTarget: 220,
+            bedTemp: 60,
+            bedTarget: 60,
+            chamberTemp: 34,
+            partFanSpeed: 180,
+            auxFanSpeed: 102,
+            lightOn: true,
+            live: true
+        )
+    }
+
+    // MARK: - Live Printer Status Watcher (CC2 MQTT / CC1 SDCP / Moonraker / Cloud MQTT + REST)
+
+    public func watchSelectedPrinter() {
+        guard let printer = selectedPrinter, !demoMode else {
+            stopActiveMonitor()
+            return
+        }
+        if watchingPrinterId == printer.id && watchTask != nil { return }
+        stopActiveMonitor()
+        watchingPrinterId = printer.id
+
+        if printer.isLocal {
+            switch printer.lanProtocol {
+            case .cc2Mqtt:
+                guard let ip = printer.ip, !ip.isEmpty, let serial = printer.serial, !serial.isEmpty else { return }
+                let mqttPort = UInt16(clamping: printer.port == 80 ? 1883 : printer.port)
+                let monitor = CC2LanMonitor(ip: ip, serial: serial, accessCode: printer.apiKey, mqttPort: mqttPort)
+                monitor.onStatus = { [weak self] status in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.selectedPrinter?.id == printer.id else { return }
+                        self.printStatus = self.applyGraceAndLightHold(prev: self.printStatus, incoming: status)
+                    }
+                }
+                monitor.onFilament = { [weak self] info in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.filaments[printer.id] = info
+                        self.filaments[serial] = info
+                    }
+                }
+                activeLanMonitor = monitor
+                watchTask = Task {
+                    let delays: [Double] = [0, 3, 5, 9]
+                    for wait in delays {
+                        if Task.isCancelled { return }
+                        if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                        if Task.isCancelled { return }
+                        if await monitor.start() { return }
+                    }
+                }
+
+            case .cc1Sdcp:
+                guard let ip = printer.ip, !ip.isEmpty, let serial = printer.serial, !serial.isEmpty else { return }
+                let wsPort = printer.port == 80 ? CC1LanMonitor.wsPort : printer.port
+                let monitor = CC1LanMonitor(ip: ip, serial: serial, wsPort: wsPort)
+                monitor.onStatus = { [weak self] status in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.selectedPrinter?.id == printer.id else { return }
+                        self.printStatus = self.applyGraceAndLightHold(prev: self.printStatus, incoming: status)
+                    }
+                }
+                monitor.onFilament = { [weak self] info in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.filaments[printer.id] = info
+                        self.filaments[serial] = info
+                    }
+                }
+                activeLanMonitor = monitor
+                watchTask = Task {
+                    let delays: [Double] = [0, 3, 5, 9]
+                    for wait in delays {
+                        if Task.isCancelled { return }
+                        if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                        if Task.isCancelled { return }
+                        if await monitor.start() { return }
+                    }
+                }
+
+            case .moonraker:
+                watchTask = Task { [weak self] in
+                    while !Task.isCancelled {
+                        guard let self, let active = self.selectedPrinter, active.id == printer.id else { break }
+                        let base = self.printStatus ?? PrintStatus()
+                        if let status = await LanPrinterClient.queryMoonrakerStatus(printer: active, base: base) {
+                            self.printStatus = self.applyGraceAndLightHold(prev: self.printStatus, incoming: status)
+                        }
+                        try? await Task.sleep(for: .seconds(2))
+                    }
+                }
+            }
+        } else if let serial = printer.serial, !serial.isEmpty {
+            // Cloud printer: combine live MQTT 5.0 push with periodic REST full-snapshot resync
+            // so deltas never clobber totalLayer / filename / light state.
+            watchTask = Task { [weak self] in
+                guard let self else { return }
+                await self.startCloudMqttIfNeeded()
+                while !Task.isCancelled {
+                    guard let active = self.selectedPrinter, active.id == printer.id else { break }
+                    if let snapshot = await self.cloudClient.getReportStatus(deviceCode: serial) {
+                        let merged = self.cloudMqtt.seedPrintStatus(deviceCode: serial, snapshot: snapshot)
+                        self.printStatus = self.applyGraceAndLightHold(prev: self.printStatus, incoming: merged)
+                    }
+                    if let filament = await self.cloudClient.getFilament(deviceCode: serial) {
+                        self.filaments[active.id] = filament
+                    }
+                    // When cloud MQTT live push is connected, back off REST snapshot resync to 10s.
+                    let interval = self.cloudMqtt.connected ? 10 : 4
+                    try? await Task.sleep(for: .seconds(interval))
+                }
+            }
+        }
+    }
+
+    /// Re-syncs active monitor and (if the Printer tab is visible) camera when the app returns to foreground.
+    public func onAppForegrounded(cameraVisible: Bool) {
+        if selectedPrinter != nil {
+            if printStatus?.live != true {
+                watchingPrinterId = nil
+                watchSelectedPrinter()
+            }
+            if cameraVisible {
+                startCamera()
+            }
+        }
+    }
+
+    public func supportsStandaloneBedLeveling() -> Bool {
+        guard let printer = selectedPrinter else { return false }
+        if demoMode { return true }
+        return printer.isLocal && printer.lanProtocol == .moonraker
+    }
+
+    public func levelBed() {
+        guard let printer = selectedPrinter else { return }
+        if var s = printStatus {
+            s.isLeveling = true
+            printStatus = s
+        }
+        if demoMode {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, var s = self.printStatus else { return }
+                s.isLeveling = false
+                self.printStatus = s
+            }
+            return
+        }
+        if printer.isLocal && printer.lanProtocol == .moonraker {
+            Task {
+                await LanPrinterClient.levelBedMoonraker(printer: printer)
+                await MainActor.run { [weak self] in
+                    guard let self, var s = self.printStatus else { return }
+                    s.isLeveling = false
+                    self.printStatus = s
+                }
+            }
+        }
+    }
+
+    /// Cancels a single object mid-print on Klipper/Moonraker printers with `[exclude_object]`.
+    public func excludePrintObject(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let printer = selectedPrinter else { return }
+        if var status = printStatus {
+            status.excludedObjects.insert(trimmed)
+            printStatus = status
+        }
+        if demoMode { return }
+        if printer.isLocal && printer.lanProtocol == .moonraker {
+            Task {
+                await LanPrinterClient.excludeMoonrakerObject(printer: printer, name: trimmed)
+            }
+        }
+    }
+
+    // MARK: - Live Camera Lifecycle (LAN MJPEG + Cloud Agora RTC/RTM)
+
+    public func startCamera(force: Bool = false) {
+        guard let printer = selectedPrinter, !demoMode else { return }
+        if !force && printStatus?.cameraConnected == false { return }
+        if !force && (cameraTask != nil || (cameraOn && (cameraFrameData != nil || cameraRtcView != nil))) {
+            return
+        }
+
+        cameraTask?.cancel()
+        cameraTask = nil
+        cameraHeartbeatTask?.cancel()
+        cameraHeartbeatTask = nil
+        cameraGen += 1
+        let gen = cameraGen
+        cameraError = nil
+        cameraFrameData = nil
+        cameraRtcView = nil
+        cameraVideoReady = false
+        cameraOn = true
+
+        if printer.isLocal {
+            guard let ip = printer.ip, !ip.isEmpty else {
+                cameraOn = false
+                cameraError = "Printer IP address is missing."
+                return
+            }
+            let monitor = activeLanMonitor
+            cameraTask = Task { [weak self] in
+                guard let self else { return }
+                let streamURL: String
+                switch printer.lanProtocol {
+                case .moonraker:
+                    streamURL = await LanPrinterClient.resolveMoonrakerCameraURL(printer: printer)
+                        ?? "http://\(ip):8080/stream"
+                case .cc2Mqtt:
+                    monitor?.setCamera(enable: true)
+                    streamURL = monitor?.cameraStreamURL ?? "http://\(ip):8080/?action=stream"
+                    if monitor?.cameraNeedsArm == true {
+                        try? await Task.sleep(for: .milliseconds(monitor?.cameraWarmupMs ?? 2500))
+                    }
+                case .cc1Sdcp:
+                    streamURL = monitor?.cameraStreamURL ?? "http://\(ip):3031/video"
+                }
+
+                guard !Task.isCancelled, self.cameraGen == gen, self.cameraOn else { return }
+                self.activeCameraURL = streamURL
+
+                do {
+                    for try await jpeg in CameraStreamClient.frames(from: streamURL) {
+                        if Task.isCancelled || self.cameraGen != gen { break }
+                        self.cameraFrameData = jpeg
+                        self.cameraError = nil
+                    }
+                    if !Task.isCancelled && self.cameraGen == gen && self.cameraFrameData == nil {
+                        self.cameraOn = false
+                        self.cameraError = "Camera stream closed before delivering a frame."
+                    }
+                } catch {
+                    if !Task.isCancelled && self.cameraGen == gen {
+                        self.cameraOn = false
+                        self.cameraError = error.localizedDescription
+                    }
+                }
+            }
+        } else {
+            startCloudCamera(printer: printer, gen: gen)
+        }
+    }
+
+    /// Cloud camera: Agora RTC audience stream + RTM method 1054 start / 30 s heartbeat / stop
+    /// (`AppViewModel.kt:1993 startCloudCamera`).
+    private func startCloudCamera(printer: ConnectedPrinter, gen: Int) {
+        let serial = (printer.serial?.isEmpty == false ? printer.serial! : printer.id)
+        guard !serial.isEmpty else {
+            cameraOn = false
+            cameraError = "Cloud printer serial is missing."
+            return
+        }
+        let appId = BuildSecrets.shared.agoraAppId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !appId.isEmpty else {
+            cameraOn = false
+            cameraError = "Agora App ID is not configured in this build."
+            return
+        }
+        activeCameraURL = "agora://\(serial)"
+
+        cameraTask = Task { [weak self] in
+            guard let self else { return }
+            let cred: AgoraCredential
+            do {
+                cred = try await self.cloudClient.getAgoraCredential()
+            } catch {
+                guard !Task.isCancelled, self.cameraGen == gen, self.cameraOn else { return }
+                self.cameraOn = false
+                self.cameraError = "Couldn't get cloud camera credentials — \(error.localizedDescription)"
+                return
+            }
+            guard !Task.isCancelled, self.cameraGen == gen, self.cameraOn else { return }
+            guard let rtcToken = cred.rtcToken, !rtcToken.isEmpty, let rtcUid = cred.rtcUserId else {
+                self.cameraOn = false
+                self.cameraError = "Cloud camera credentials are missing RTC access — try again."
+                return
+            }
+
+            // Matrix RtcHelper (CC2): device-rpc/direct prepare → RTM connect → RTC join →
+            // RTM method 1054 {action:"start"} → 30 s {action:"heartbeat"} loop.
+            do {
+                try await self.cloudClient.deviceRpcPrepare(serial: serial)
+            } catch {
+                print("CloudRtc: device-rpc prepare warning: \(error.localizedDescription)")
+            }
+            guard !Task.isCancelled, self.cameraGen == gen, self.cameraOn else { return }
+
+            // Connect RTM before starting RTC so publishRaw doesn't recreate RTM over shared aosl.
+            await self.cloudRtm.ensureConnected(cred: cred)
+            guard !Task.isCancelled, self.cameraGen == gen, self.cameraOn else { return }
+
+            let hostView = UIView()
+            hostView.backgroundColor = .black
+            hostView.clipsToBounds = true
+            self.cameraVideoReady = false
+            self.cameraRtcView = hostView
+            self.cloudCameraRtcUid = rtcUid
+            self.cloudCameraSerial = serial
+
+            let started = await self.cloudRtc.start(
+                appId: appId,
+                token: rtcToken,
+                channel: serial,
+                uid: rtcUid,
+                view: hostView,
+                onFirstFrame: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.cameraGen == gen, self.cameraOn else { return }
+                        self.cameraVideoReady = true
+                        self.cameraError = nil
+                    }
+                },
+                onError: { [weak self] msg in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.cameraGen == gen else { return }
+                        self.stopCamera(force: true)
+                        self.cameraError = msg
+                    }
+                }
+            )
+            guard started, !Task.isCancelled, self.cameraGen == gen, self.cameraOn else {
+                self.cloudRtc.stop()
+                if self.cameraGen == gen {
+                    self.cameraRtcView = nil
+                    self.cameraVideoReady = false
+                    self.cameraOn = false
+                    if self.cameraError == nil {
+                        self.cameraError = "Couldn't start cloud camera — try again."
+                    }
+                }
+                return
+            }
+
+            let startPayload = Self.encodeJSON(["action": "start", "client_rtc_uid": rtcUid])
+            let pubRes = await self.cloudRtm.publishRaw(serial: serial, payloadJSON: startPayload)
+            if case .failure(let err) = pubRes {
+                print("CloudRtc: start publish warning: \(err.localizedDescription)")
+            }
+            guard !Task.isCancelled, self.cameraGen == gen, self.cameraOn else {
+                self.cloudRtc.stop()
+                let stopPayload = Self.encodeJSON(["action": "stop", "client_rtc_uid": rtcUid])
+                let rtm = self.cloudRtm
+                Task { _ = await rtm.publishRaw(serial: serial, payloadJSON: stopPayload) }
+                return
+            }
+
+            self.cameraHeartbeatTask?.cancel()
+            self.cameraHeartbeatTask = Task { [weak self] in
+                let hbPayload = Self.encodeJSON(["action": "heartbeat", "client_rtc_uid": rtcUid])
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(30))
+                    guard let self, !Task.isCancelled, self.cameraGen == gen, self.cameraOn else { break }
+                    _ = await self.cloudRtm.publishRaw(serial: serial, payloadJSON: hbPayload)
+                }
+            }
+        }
+    }
+
+    public func stopCamera(force: Bool = false) {
+        if !force && cameraFullscreen { return }
+        cameraGen += 1
+        cameraTask?.cancel()
+        cameraTask = nil
+        cameraHeartbeatTask?.cancel()
+        cameraHeartbeatTask = nil
+        let wasCloudSerial = cloudCameraSerial
+        let wasCloudUid = cloudCameraRtcUid
+        cloudCameraSerial = nil
+        cloudCameraRtcUid = nil
+
+        if let monitor = activeLanMonitor, monitor.cameraNeedsArm {
+            monitor.setCamera(enable: false)
+        }
+        if cameraRtcView != nil || wasCloudSerial != nil {
+            cloudRtc.stop()
+            if let serial = wasCloudSerial {
+                var stopMap: [String: Any] = ["action": "stop"]
+                if let uid = wasCloudUid { stopMap["client_rtc_uid"] = uid }
+                let stopPayload = Self.encodeJSON(stopMap)
+                let rtm = cloudRtm
+                Task {
+                    _ = await rtm.publishRaw(serial: serial, payloadJSON: stopPayload)
+                }
+            }
+        }
+        cameraFrameData = nil
+        cameraRtcView = nil
+        cameraVideoReady = false
+        cameraOn = false
+    }
+
+    public func openCameraFull() {
+        cameraFullscreen = true
+    }
+
+    public func closeCameraFull() {
+        cameraFullscreen = false
+    }
+
+    public func refreshPhotoCount() {
+        capturedPhotoCount = Self.countSavedPhotos()
+    }
+
+    @discardableResult
+    public func captureCameraSnapshot(onSaved: (@MainActor (URL?) -> Void)? = nil) -> URL? {
+        let dir = Self.photosDirectory()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let dest = dir.appendingPathComponent("camera_\(stamp).jpg")
+
+        if let data = cameraFrameData {
+            do {
+                try data.write(to: dest, options: .atomic)
+                capturedPhotoCount = Self.countSavedPhotos()
+                onSaved?(dest)
+                return dest
+            } catch {
+                onSaved?(nil)
+                return nil
+            }
+        }
+
+        if cameraRtcView != nil && cameraVideoReady {
+            let started = cloudRtc.captureSnapshot(to: dest) { [weak self] ok in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if ok {
+                        self.capturedPhotoCount = Self.countSavedPhotos()
+                        onSaved?(dest)
+                    } else {
+                        onSaved?(nil)
+                    }
+                }
+            }
+            if started {
+                return dest
+            }
+        }
+
+        onSaved?(nil)
+        return nil
+    }
+
+    private static func photosDirectory() -> URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return docs.appendingPathComponent("PrinterPhotos", isDirectory: true)
+    }
+
+    private static func countSavedPhotos() -> Int {
+        let items = try? FileManager.default.contentsOfDirectory(atPath: photosDirectory().path)
+        return items?.filter { $0.hasSuffix(".jpg") || $0.hasSuffix(".jpeg") || $0.hasSuffix(".png") }.count ?? 0
+    }
+
+    // MARK: - Filament lookup
+
+    public func filament(for printer: ConnectedPrinter) -> FilamentInfo? {
+        if let info = filaments[printer.id] { return info }
+        if let serial = printer.serial, let info = filaments[serial] { return info }
+        if let ip = printer.ip, let info = filaments[ip] { return info }
+        if let serial = printer.serial, let info = cloudMqtt.filament(for: serial) { return info }
+        // Fallback to any manually saved LAN filament choice.
+        let keyPrefix = "slicepilot.lan_filament.\(printer.id)"
+        if let mat = UserDefaults.standard.string(forKey: "\(keyPrefix).mat"), !mat.isEmpty {
+            let hex = UserDefaults.standard.string(forKey: "\(keyPrefix).hex") ?? "#FFFFFF"
+            let tray = UserDefaults.standard.integer(forKey: "\(keyPrefix).tray")
+            return FilamentInfo(
+                present: true,
+                name: mat,
+                colorHex: hex,
+                trays: [LoadedTray(trayId: tray, name: mat, type: mat, colorHex: hex, canvasId: 0)]
+            )
+        }
+        return nil
+    }
+
+    /// Manually sets the loaded filament material, colour, and spool slot for a LAN printer
+    /// (`ConnectSheet.kt: setLanPrinterFilament`) and persists it in `UserDefaults`.
+    public func setLanPrinterFilament(material: String, colorHex: String, trayId: Int) {
+        guard let printer = selectedPrinter else { return }
+        let cleanMat = material.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "PLA"
+            : material.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanHex = colorHex.hasPrefix("#") ? colorHex : "#\(colorHex)"
+        var updatedTrays = filament(for: printer)?.trays ?? []
+        let replacement = LoadedTray(trayId: trayId, name: cleanMat, type: cleanMat, colorHex: cleanHex, canvasId: 0)
+        if let idx = updatedTrays.firstIndex(where: { $0.trayId == trayId }) {
+            updatedTrays[idx] = replacement
+        } else {
+            updatedTrays.append(replacement)
+            updatedTrays.sort { $0.trayId < $1.trayId }
+        }
+        let info = FilamentInfo(
+            present: true,
+            name: cleanMat,
+            colorHex: cleanHex,
+            trays: updatedTrays
+        )
+        filaments[printer.id] = info
+        if let serial = printer.serial, !serial.isEmpty { filaments[serial] = info }
+        if let ip = printer.ip, !ip.isEmpty { filaments[ip] = info }
+
+        let keyPrefix = "slicepilot.lan_filament.\(printer.id)"
+        UserDefaults.standard.set(cleanMat, forKey: "\(keyPrefix).mat")
+        UserDefaults.standard.set(cleanHex, forKey: "\(keyPrefix).hex")
+        UserDefaults.standard.set(trayId, forKey: "\(keyPrefix).tray")
+    }
+
+    // MARK: - Control surface
+
+    public func pausePrint() { control(job: .pause) }
+    public func resumePrint() { control(job: .resume) }
+    public func stopPrintJob() { control(job: .stop) }
+
+    private enum JobCommand {
+        case pause, resume, stop
+        var method: Int {
+            switch self {
+            case .pause: 1021
+            case .stop: 1022
+            case .resume: 1023
+            }
+        }
+    }
+
+    private func control(job command: JobCommand) {
+        guard let printer = selectedPrinter else { return }
+        if demoMode {
+            switch command {
+            case .pause: printStatus?.state = .paused
+            case .resume: printStatus?.state = .printing
+            case .stop: printStatus?.state = .stopped
+            }
+            return
+        }
+        if printer.isLocal {
+            if let monitor = activeLanMonitor {
+                switch command {
+                case .pause: monitor.pausePrint()
+                case .resume: monitor.resumePrint()
+                case .stop: monitor.stopPrint()
+                }
+                return
+            }
+            if printer.lanProtocol == .moonraker {
+                switch command {
+                case .pause:
+                    printStatus?.state = .pausing
+                    Task { await LanPrinterClient.sendMoonrakerJobCommand(printer: printer, action: "pause") }
+                case .resume:
+                    printStatus?.state = .resuming
+                    Task { await LanPrinterClient.sendMoonrakerJobCommand(printer: printer, action: "resume") }
+                case .stop:
+                    printStatus?.state = .stopping
+                    Task { await LanPrinterClient.sendMoonrakerJobCommand(printer: printer, action: "cancel") }
+                }
+                return
+            }
+        }
+        if !printer.isLocal, !demoMode {
+            let serial = (printer.serial?.isEmpty == false ? printer.serial! : printer.id)
+            if !serial.isEmpty {
+                switch command {
+                case .pause: printStatus?.state = .pausing
+                case .resume: printStatus?.state = .resuming
+                case .stop: printStatus?.state = .stopping
+                }
+                let rtm = cloudRtm
+                let method = command.method
+                Task {
+                    let res = await rtm.control(serial: serial, method: method)
+                    if case .failure(let err) = res {
+                        print("CloudRtm: job control(\(method)) failed: \(err.localizedDescription)")
+                    }
+                }
+                return
+            }
+        }
+        logUnported(command == .pause ? "print_paused" : command == .resume ? "print_resumed" : "print_stopped", method: command.method)
+    }
+
+    public func setNozzleTarget(_ tempC: Int) { setTemperature(extruder: tempC, bed: nil) }
+    public func setBedTarget(_ tempC: Int) { setTemperature(extruder: nil, bed: tempC) }
+
+    public func setTemperature(extruder: Int?, bed: Int?) {
+        guard let printer = selectedPrinter else { return }
+        if var status = printStatus {
+            if let extruder { status.nozzleTarget = Float(extruder) }
+            if let bed { status.bedTarget = Float(bed) }
+            printStatus = status
+        }
+        if printer.isLocal {
+            if let monitor = activeLanMonitor {
+                monitor.setTemperature(extruder: extruder, bed: bed)
+                return
+            }
+            if printer.lanProtocol == .moonraker {
+                var cmds: [String] = []
+                if let extruder { cmds.append("M104 S\(max(0, extruder))") }
+                if let bed { cmds.append("M140 S\(max(0, bed))") }
+                if !cmds.isEmpty {
+                    let script = cmds.joined(separator: "\n")
+                    Task { await LanPrinterClient.sendMoonrakerGcode(printer: printer, script: script) }
+                }
+                return
+            }
+        }
+        if !demoMode {
+            let serial = (printer.serial?.isEmpty == false ? printer.serial! : printer.id)
+            if !serial.isEmpty {
+                var params: [String: Any] = [:]
+                if let extruder { params["extruder"] = extruder }
+                if let bed { params["heater_bed"] = bed }
+                let payload = Self.encodeJSON(params)
+                let rtm = cloudRtm
+                Task {
+                    let res = await rtm.control(serial: serial, method: 1028, paramsJSON: payload)
+                    if case .failure(let err) = res {
+                        print("CloudRtm: setTemperature failed: \(err.localizedDescription)")
+                    }
+                }
+            }
+        }
+    }
+
+    public func setFanSpeed(_ percent: Int) { setFan(kind: "fan", percent: percent) }
+    public func setAuxFanSpeed(_ percent: Int) { setFan(kind: "aux_fan", percent: percent) }
+
+    public func setFan(kind: String, percent: Int) {
+        guard let printer = selectedPrinter else { return }
+        let clamped = min(max(percent, 0), 100)
+        let speed = clamped * 255 / 100
+        if var status = printStatus {
+            if kind == "aux_fan" { status.auxFanSpeed = speed } else { status.partFanSpeed = speed }
+            printStatus = status
+        }
+        if printer.isLocal {
+            if let monitor = activeLanMonitor {
+                monitor.setFanSpeed(target: kind, speed: speed)
+                return
+            }
+            if printer.lanProtocol == .moonraker {
+                let script: String
+                if kind == "aux_fan" {
+                    let frac = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), Double(clamped) / 100.0)
+                    script = "SET_FAN_SPEED FAN=aux_fan SPEED=\(frac)"
+                } else {
+                    script = "M106 S\(speed)"
+                }
+                Task { await LanPrinterClient.sendMoonrakerGcode(printer: printer, script: script) }
+                return
+            }
+        }
+        if !demoMode {
+            let serial = (printer.serial?.isEmpty == false ? printer.serial! : printer.id)
+            if !serial.isEmpty {
+                let payload = Self.encodeJSON([kind: speed])
+                let rtm = cloudRtm
+                Task {
+                    let res = await rtm.control(serial: serial, method: 1030, paramsJSON: payload)
+                    if case .failure(let err) = res {
+                        print("CloudRtm: setFan failed: \(err.localizedDescription)")
+                    }
+                }
+            }
+        }
+    }
+
+    public func setCaseLight(_ on: Bool) {
+        guard let printer = selectedPrinter else { return }
+        pendingLight = (on, ContinuousClock.now + .seconds(12))
+        if var status = printStatus {
+            status.lightOn = on
+            printStatus = status
+        }
+        if printer.isLocal {
+            if let monitor = activeLanMonitor {
+                monitor.setLight(on: on)
+                return
+            }
+            if printer.lanProtocol == .moonraker {
+                let v = on ? 1 : 0
+                Task { await LanPrinterClient.sendMoonrakerGcode(printer: printer, script: "SET_LED LED=case WHITE=\(v)") }
+                return
+            }
+        }
+        if !demoMode {
+            let serial = (printer.serial?.isEmpty == false ? printer.serial! : printer.id)
+            if !serial.isEmpty {
+                let payload = Self.encodeJSON([
+                    "power": on ? 1 : 0,
+                    "brightness": on ? 255 : 0,
+                ])
+                let rtm = cloudRtm
+                Task {
+                    let res = await rtm.control(serial: serial, method: 1029, paramsJSON: payload)
+                    if case .failure(let err) = res {
+                        print("CloudRtm: setCaseLight failed: \(err.localizedDescription)")
+                    }
+                }
+            }
+        }
+    }
+
+    private static func encodeJSON(_ dict: [String: Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              let text = String(data: data, encoding: .utf8)
+        else { return "{}" }
+        return text
+    }
+
+    private func applyGraceAndLightHold(prev: PrintStatus?, incoming: PrintStatus) -> PrintStatus {
+        var result = applyLightHold(prev: prev, incoming: incoming)
+        // Guard against stale previous-job COMPLETED/STOPPED/ERROR/IDLE snapshots arriving right after starting a new print.
+        if let until = justStartedPrintUntil {
+            if Date() < until && (result.state == .completed || result.state == .stopped || result.state == .idle || result.state == .error) {
+                if let prev, prev.state.isInProgress {
+                    result.state = prev.state
+                    result.filename = prev.filename
+                    result.totalLayer = prev.totalLayer
+                }
+            } else if result.state == .printing || Date() >= until {
+                justStartedPrintUntil = nil
+            }
+        }
+        return result
+    }
+
+    public func applyLightHold(prev: PrintStatus?, incoming: PrintStatus) -> PrintStatus {
+        if let pending = pendingLight {
+            if incoming.lightOn == pending.state {
+                pendingLight = nil
+                return incoming
+            }
+            if ContinuousClock.now < pending.until {
+                var held = incoming
+                held.lightOn = pending.state
+                return held
+            }
+            pendingLight = nil
+        }
+        if incoming.lightOn == nil, let previous = prev?.lightOn {
+            var carried = incoming
+            carried.lightOn = previous
+            return carried
+        }
+        return incoming
+    }
+
+    private func logUnported(_ event: String, method: Int, _ detail: String = "") {
+        print("SliceCore/\(event) method=\(method) \(detail)".trimmingCharacters(in: .whitespaces))
+    }
+}

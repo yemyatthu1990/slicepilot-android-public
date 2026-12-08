@@ -1,0 +1,89 @@
+name: SlicePilot
+options:
+  bundleIdPrefix: world.yemyat
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "16.0"
+  minimumXcodeGenVersion: "2.38.0"
+
+packages:
+  SlicePilotLocal:
+    path: .
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_OBJC_INTEROP_MODE: objcxx
+    DEVELOPMENT_TEAM: 8BC4Z7G48G
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1,2"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+  configs:
+    Release:
+      DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+      SWIFT_COMPILATION_MODE: wholemodule
+
+targets:
+  SlicePilot:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    info:
+      path: Info.plist
+    sources:
+      - path: Sources/SlicePilot
+      - path: Assets.xcassets
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: GoogleService-Info.plist
+        optional: true
+        buildPhase: resources
+    dependencies:
+      - package: SlicePilotLocal
+        product: SliceKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: world.yemyat.slicepilot
+        PRODUCT_NAME: SlicePilot
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-ObjC"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+    postBuildScripts:
+      - name: Upload Crashlytics dSYMs
+        basedOnDependencyAnalysis: false
+        script: |
+          if [ "$CONFIGURATION" != "Release" ]; then
+            exit 0
+          fi
+          if [ ! -f "$SRCROOT/GoogleService-Info.plist" ]; then
+            echo "note: GoogleService-Info.plist absent; skipping Crashlytics dSYM upload"
+            exit 0
+          fi
+          CRASHLYTICS_RUN="${BUILD_DIR%/Build/*}/SourcePackages/checkouts/firebase-ios-sdk/Crashlytics/run"
+          if [ -x "$CRASHLYTICS_RUN" ]; then
+            "$CRASHLYTICS_RUN"
+          else
+            echo "warning: Firebase Crashlytics run script not found at $CRASHLYTICS_RUN"
+          fi
+        inputFiles:
+          - "${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}"
+          - "${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Resources/DWARF/${PRODUCT_NAME}"
+          - "${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Info.plist"
+          - "$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"
+
+schemes:
+  SlicePilot:
+    build:
+      targets:
+        SlicePilot: all
+    archive:
+      config: Release

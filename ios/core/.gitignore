@@ -1,0 +1,10 @@
+# CMake output of the iOS engine build (125 MB of Mach-O objects and archives).
+build
+build/
+
+# Produced by build-deps.sh: downloaded upstream sources (deps-src/) and the built iOS prefix.
+deps-src
+deps-src/
+prefix
+prefix/
+boost-user-config.jam
