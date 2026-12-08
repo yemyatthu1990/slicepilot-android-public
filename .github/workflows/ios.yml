@@ -77,13 +77,36 @@ jobs:
           path: ios/core/prefix/ios-arm64
           key: ${{ steps.ios-deps-cache.outputs.cache-primary-key }}
 
+      - name: Restore libslice_core_ios.a cache
+        uses: actions/cache/restore@v4
+        id: ios-core-cache
+        with:
+          path: |
+            ios/core/build/libslice_core_ios.a
+            ios/core/build/liblibslic3r_cgal.a
+            ios/core/build/deps
+            ios/core/build/lib
+          key: ios-core-libs-arm64-${{ hashFiles('ios/core/CMakeLists.txt', 'ios/core/slice_engine.*', 'ios/core/compat/**', 'src/libslic3r/**', 'deps_src/**', 'android/core/jni/preview_parse.*', 'android/core/stubs/**') }}
+
       - name: Build libslice_core_ios.a
+        if: steps.ios-core-cache.outputs.cache-hit != 'true'
         run: |
           cmake -S ios/core -B ios/core/build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/ios/core/toolchain-arm64-apple-ios.cmake" \
             -DCMAKE_MAKE_PROGRAM="$(command -v ninja)" \
             -DSLICE_IOS_BUILD_DEPS=ON
           cmake --build ios/core/build -j "$(sysctl -n hw.ncpu)"
+
+      - name: Save libslice_core_ios.a cache immediately
+        if: steps.ios-core-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ios/core/build/libslice_core_ios.a
+            ios/core/build/liblibslic3r_cgal.a
+            ios/core/build/deps
+            ios/core/build/lib
+          key: ${{ steps.ios-core-cache.outputs.cache-primary-key }}
 
       - name: Apply version / build number
         env:
