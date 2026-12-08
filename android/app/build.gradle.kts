@@ -269,10 +269,11 @@ dependencies {
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("com.hivemq:hivemq-mqtt-client:1.3.3")
     implementation("io.netty:netty-codec-http:4.1.99.Final")
-    // Use rtm-sdk-lite alongside full-sdk (RTC) per Agora's co-integration guide so only
-    // RTC's newer aosl (1.3.7) is pulled in rather than conflicting with rtm-sdk's aosl 1.3.0.
-    implementation("io.agora.rtm:rtm-sdk-lite:2.2.8")
-    implementation("io.agora.rtc:full-sdk:4.5.3")
+    // Co-integrate RTM and RTC on a matching aosl version: rtm-sdk-lite 2.3.0 and
+    // full-sdk 4.6.4 both target io.agora.infra:aosl:1.3.5 (previously 2.2.8 targeted
+    // aosl 1.3.0 while 4.5.3 pulled aosl 1.3.7, causing libaosl.so MPQ SIGSEGVs).
+    implementation("io.agora.rtm:rtm-sdk-lite:2.3.0")
+    implementation("io.agora.rtc:full-sdk:4.6.4")
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-analytics-ktx")
     implementation("com.google.firebase:firebase-config-ktx")

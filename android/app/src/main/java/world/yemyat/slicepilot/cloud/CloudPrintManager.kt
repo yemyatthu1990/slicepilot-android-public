@@ -43,8 +43,9 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
     private data class Res(val ok: Boolean, val message: String)
 
     private val rtmMutex = Mutex()
-    private var client: RtmClient? = null
-    private var currentRtmUser: String? = null
+    @Volatile private var client: RtmClient? = null
+    @Volatile private var currentRtmUser: String? = null
+    @Volatile private var currentRtmToken: String? = null
     private val subscribedChannels = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var cachedCred: ElegooCloudClient.AgoraCredential? = null
     @Volatile private var cachedCredAtMs: Long = 0L
@@ -129,6 +130,8 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                     is CloudResult.Err -> return@withContext CloudResult.Err(r.message)
                 }
                 Log.i(TAG, "Cloud credential acquired for user ${cred.rtmUserId}")
+                cachedCred = cred
+                cachedCredAtMs = System.currentTimeMillis()
                 ensureLoggedIn(cred)
         
                 val md5Hex = md5Hex(gcode)
@@ -393,7 +396,21 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
     ) =
         rtmMutex.withLock {
             val existing = client
-            if (!forceReconnect && existing != null && currentRtmUser == cred.rtmUserId) {
+            val action =
+                decideRtmSessionAction(
+                    hasClient = existing != null,
+                    currentUser = currentRtmUser,
+                    currentToken = currentRtmToken,
+                    targetUser = cred.rtmUserId,
+                    targetToken = cred.rtmToken,
+                    forceReconnect = forceReconnect,
+                )
+
+            if (action == RtmSessionAction.REUSE) {
+                return@withLock
+            }
+
+            if (action == RtmSessionAction.RENEW_TOKEN && existing != null) {
                 val latch = CountDownLatch(1)
                 var renewErr: String? = null
                 existing.renewToken(cred.rtmToken, object : ResultCallback<Void> {
@@ -405,6 +422,7 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                 })
                 val completed = latch.await(10, TimeUnit.SECONDS)
                 if (completed && renewErr == null) {
+                    currentRtmToken = cred.rtmToken
                     return@withLock
                 }
                 Log.w(TAG, "RTM renewToken failed (completed=$completed err=$renewErr), re-logging in")
@@ -420,18 +438,34 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                     l.await(5, TimeUnit.SECONDS)
                 } catch (_: Exception) {
                 }
+                currentRtmToken = null
+                subscribedChannels.clear()
+            }
+
+            // When re-logging in for the same RTM user, reuse the existing RtmClient instance
+            // instead of calling static RtmClient.release() while Agora RTC may be streaming
+            // over the shared libaosl.so MPQ runtime.
+            if (existing != null && action != RtmSessionAction.RECREATE_CLIENT) {
+                val reloginErr = loginClient(existing, cred.rtmToken)
+                if (reloginErr == null) {
+                    currentRtmToken = cred.rtmToken
+                    subscribeChannel(existing, cred.userId)
+                    return@withLock
+                }
+                Log.w(TAG, "RTM in-place re-login failed ($reloginErr), recreating client")
             }
 
             val c =
                 withContext(AgoraLifecycle.dispatcher) {
                     if (existing != null) {
                         try {
-                            RtmClient.release()
+                            existing.release()
                         } catch (_: Exception) {
                         }
                     }
                     client = null
                     currentRtmUser = null
+                    currentRtmToken = null
                     subscribedChannels.clear()
 
                     val config = RtmConfig.Builder(AGORA_APP_ID, cred.rtmUserId)
@@ -440,23 +474,29 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                     RtmClient.create(config)
                 }
 
-            val loginLatch = CountDownLatch(1)
-            var loginError: String? = null
-            c.login(cred.rtmToken, object : ResultCallback<Void> {
-                override fun onSuccess(responseInfo: Void?) { loginLatch.countDown() }
-                override fun onFailure(errorInfo: ErrorInfo) {
-                    loginError = errorInfo.toString()
-                    loginLatch.countDown()
-                }
-            })
-            if (!loginLatch.await(15, TimeUnit.SECONDS)) throw RuntimeException("RTM login timed out")
-            loginError?.let { throw RuntimeException("RTM login failed: $it") }
+            val loginErr = loginClient(c, cred.rtmToken)
+            if (loginErr != null) throw RuntimeException(loginErr)
 
             client = c
             currentRtmUser = cred.rtmUserId
+            currentRtmToken = cred.rtmToken
 
             subscribeChannel(c, cred.userId)
         }
+
+    private fun loginClient(c: RtmClient, token: String): String? {
+        val loginLatch = CountDownLatch(1)
+        var loginError: String? = null
+        c.login(token, object : ResultCallback<Void> {
+            override fun onSuccess(responseInfo: Void?) { loginLatch.countDown() }
+            override fun onFailure(errorInfo: ErrorInfo) {
+                loginError = errorInfo.toString()
+                loginLatch.countDown()
+            }
+        })
+        if (!loginLatch.await(15, TimeUnit.SECONDS)) return "RTM login timed out"
+        return loginError?.let { "RTM login failed: $it" }
+    }
 
     private suspend fun subscribeChannel(c: RtmClient, channel: String) {
         if (subscribedChannels.contains(channel)) return
@@ -489,11 +529,12 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
             } catch (_: Exception) {
             }
             try {
-                RtmClient.release()
+                existing.release()
             } catch (_: Exception) {
             }
             client = null
             currentRtmUser = null
+            currentRtmToken = null
             subscribedChannels.clear()
         }
     }
@@ -530,6 +571,32 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
         private val AGORA_APP_ID = BuildConfig.AGORA_APP_ID
         private const val TAG = "CloudPrint"
         private const val CRED_TTL_MS = 5 * 60_000L
+
+        internal enum class RtmSessionAction {
+            /** Already logged in as this user with this exact token — skip renewToken/recreate. */
+            REUSE,
+            /** Already logged in as this user with an older token — call renewToken(newToken). */
+            RENEW_TOKEN,
+            /** Same user, existing RtmClient — logout + login in place without RtmClient.release(). */
+            RELOGIN_SAME_CLIENT,
+            /** Cold start or RTM user changed — release any old client and create a new RtmClient. */
+            RECREATE_CLIENT,
+        }
+
+        internal fun decideRtmSessionAction(
+            hasClient: Boolean,
+            currentUser: String?,
+            currentToken: String?,
+            targetUser: String,
+            targetToken: String,
+            forceReconnect: Boolean,
+        ): RtmSessionAction =
+            when {
+                !hasClient || currentUser != targetUser -> RtmSessionAction.RECREATE_CLIENT
+                forceReconnect -> RtmSessionAction.RELOGIN_SAME_CLIENT
+                currentToken == targetToken -> RtmSessionAction.REUSE
+                else -> RtmSessionAction.RENEW_TOKEN
+            }
 
         internal fun friendlyErrorCode(code: Int): String =
             when (code) {
