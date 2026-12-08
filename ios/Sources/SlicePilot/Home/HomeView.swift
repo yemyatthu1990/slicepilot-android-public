@@ -320,11 +320,14 @@ struct PrintInProgressBanner: View {
             parts.append("Layer \(status.currentLayer)/\(status.totalLayer)")
         }
         if let remaining = status.remainingSec, remaining > 0 {
-            parts.append(
-                remaining >= 3600
-                    ? "\(remaining / 3600)h \((remaining % 3600) / 60)m left"
-                    : "\(remaining / 60)m left"
-            )
+            let roundedMin = (remaining + 30) / 60
+            if roundedMin <= 0 {
+                parts.append("< 1m left")
+            } else if roundedMin >= 60 {
+                parts.append("\(roundedMin / 60)h \(roundedMin % 60)m left")
+            } else {
+                parts.append("\(roundedMin)m left")
+            }
         }
         return parts.joined(separator: " · ")
     }

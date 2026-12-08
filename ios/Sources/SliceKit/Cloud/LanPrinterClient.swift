@@ -92,6 +92,7 @@ public enum LanStatusMerger {
         let ps = json["print_status"] as? [String: Any]
         var stateStr: String? = nil
         if let ps {
+            let prevElapsed = s.elapsedSec
             if let file = ModelBrowserHTTP.stringValue(ps["filename"]) { s.filename = file }
             if let cur = ModelBrowserHTTP.intValue(ps["current_layer"]) { s.currentLayer = max(0, cur) }
             if let tot = ModelBrowserHTTP.intValue(ps["total_layer"]) { s.totalLayer = max(0, tot) }
@@ -100,6 +101,11 @@ public enum LanStatusMerger {
                 s.remainingSec = max(0, rem)
             } else if let totalDur = ModelBrowserHTTP.intValue(ps["total_duration"]), ps["print_duration"] != nil {
                 s.remainingSec = max(0, totalDur - s.elapsedSec)
+            } else if ps["print_duration"] != nil, let prevRem = s.remainingSec {
+                let deltaElapsed = s.elapsedSec - prevElapsed
+                if deltaElapsed > 0 {
+                    s.remainingSec = max(0, prevRem - deltaElapsed)
+                }
             }
             if let pct = ModelBrowserHTTP.intValue(ps["progress"]) { s.progress = min(100, max(0, pct)) }
             if let st = ModelBrowserHTTP.stringValue(ps["state"])?.lowercased(), !st.isEmpty {
@@ -163,7 +169,7 @@ public enum LanStatusMerger {
             else if let b = ModelBrowserHTTP.intValue(led["brightness"]) { s.lightOn = b > 0 }
         }
         s.live = true
-        return blendRemainingEstimate(s)
+        return s
     }
 
     /// Merges a CC1 SDCP `Data.Status` object into `PrintStatus` (`LanPrintMonitorCC1.kt:528`).
@@ -225,7 +231,7 @@ public enum LanStatusMerger {
             }
         }
         s.live = true
-        return blendRemainingEstimate(s)
+        return s
     }
 
     /// Parses CC1 SDCP `Cmd 324` canvas response (`LanPrintMonitorCC1.kt:379`).
@@ -329,16 +335,6 @@ public enum LanStatusMerger {
         return nil
     }
 
-    private static func blendRemainingEstimate(_ s: PrintStatus) -> PrintStatus {
-        guard let reported = s.remainingSec, (5...95).contains(s.progress), reported > 0, s.elapsedSec > 0 else {
-            return s
-        }
-        let observed = (s.elapsedSec / s.progress) * (100 - s.progress)
-        var copy = s
-        copy.remainingSec = min(48 * 3600, max(reported, observed))
-        return copy
-    }
-
     public static func latchState(_ mapped: PrintJobState, previous: PrintJobState) -> PrintJobState {
         if mapped == .idle { return .idle }
         if previous.isTerminal && mapped != previous { return previous }
@@ -396,9 +392,9 @@ public enum LanStatusMerger {
         if let sd = status["virtual_sdcard"] as? [String: Any], let prog = floatVal(sd["progress"]) {
             let pct = min(100, max(0, Int((prog * 100).rounded())))
             s.progress = pct
-            if pct > 0 && s.elapsedSec > 0 && s.state == .printing {
-                let totalEst = Int(Float(s.elapsedSec) / max(prog, 0.01))
-                s.remainingSec = max(0, totalEst - s.elapsedSec)
+            if prog >= 0.05 && s.elapsedSec >= 60 && s.state == .printing {
+                let totalEst = Int((Double(s.elapsedSec) / Double(prog)).rounded())
+                s.remainingSec = min(48 * 3600, max(0, totalEst - s.elapsedSec))
             }
         }
         if let ds = status["display_status"] as? [String: Any], let prog = floatVal(ds["progress"]), s.progress == 0 {

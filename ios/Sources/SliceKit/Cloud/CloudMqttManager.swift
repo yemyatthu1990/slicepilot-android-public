@@ -206,9 +206,17 @@ public final class CloudMqttManager: @unchecked Sendable {
         if out.filename.isEmpty, sameActiveJob { out.filename = live.filename }
         if out.totalLayer <= 0, sameActiveJob { out.totalLayer = live.totalLayer }
         if sameActiveJob {
+            let liveAhead = live.elapsedSec > snapshot.elapsedSec
+                || live.progress > snapshot.progress
+                || live.currentLayer > snapshot.currentLayer
             out.currentLayer = max(snapshot.currentLayer, live.currentLayer)
             out.progress = max(snapshot.progress, live.progress)
             out.elapsedSec = max(snapshot.elapsedSec, live.elapsedSec)
+            if liveAhead, let liveRem = live.remainingSec {
+                out.remainingSec = liveRem
+            } else if out.remainingSec == nil {
+                out.remainingSec = live.remainingSec
+            }
         }
         if out.lightOn == nil { out.lightOn = live.lightOn }
         out.live = true

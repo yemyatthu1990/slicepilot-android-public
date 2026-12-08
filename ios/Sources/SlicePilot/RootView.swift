@@ -31,6 +31,8 @@ struct RootView: View {
     @StateObject private var printSetup: PrintSetupViewModel
     @StateObject private var historySliceFlow = SliceFlowViewModel()
 
+    @Environment(\.scenePhase) private var scenePhase
+
     @State private var selection: Tab = .home
     @State private var showPrintSetup = false
     @State private var expandedSource: ModelSource? = nil
@@ -68,7 +70,12 @@ struct RootView: View {
 
                 PrinterView(
                     vm: printer,
-                    isTabActive: !showPrintSetup && expandedSource == nil && selection == .printer,
+                    isTabActive: !showPrintSetup
+                        && expandedSource == nil
+                        && !showHistoryGcodePreview
+                        && historyPrintJob == nil
+                        && home.route != .printMonitor
+                        && selection == .printer,
                     darkTheme: home.darkTheme,
                     animateBackground: animateAmbient,
                     selectedNozzle: printSetup.selectedNozzle,
@@ -167,6 +174,13 @@ struct RootView: View {
         }
         .onAppear {
             wireNavigationCallbacks()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                printer.onAppBackgrounded()
+            } else if phase == .active {
+                printer.onAppForegrounded()
+            }
         }
         .onOpenURL { url in
             guard url.isFileURL else { return }

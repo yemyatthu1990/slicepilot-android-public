@@ -11,6 +11,13 @@ import UIKit
 /// - **Elegoo CC1 LAN**: UDP 3000 discovery + multipart HTTP POST `/uploadFile/upload` + SDCP WebSocket monitor (`CC1LanMonitor`) + `:3031/video` MJPEG camera
 /// - **OpenCentauri COSMOS / Moonraker**: HTTP probe + status polling + controls + multipart `/server/files/upload` + `/server/webcams/list` MJPEG camera
 /// - **Demo mode**: simulated Centauri Carbon 2 + 4-spool Canvas for offline slicing verification
+/// Inline surfaces that can host the shared live camera view (`cameraRtcView` / `cameraFrameData`).
+/// Agora RTC renders into one shared `UIView`, so only the active owner may attach it at a time.
+public enum CameraSurface: Hashable, Sendable {
+    case printerTab
+    case printMonitor
+}
+
 @MainActor
 public final class PrinterViewModel: ObservableObject {
     @Published public var availablePrinters: [ConnectedPrinter] = []
@@ -26,13 +33,18 @@ public final class PrinterViewModel: ObservableObject {
     @Published public var demoMode: Bool = false
 
     @Published public var cameraOn: Bool = false
-    @Published public var cameraFullscreen: Bool = false
+    @Published public private(set) var activeCameraSurface: CameraSurface? = nil
+    @Published public private(set) var cameraFullscreenOwner: CameraSurface? = nil
     @Published public var cameraFrameData: Data?
     @Published public var cameraRtcView: UIView?
     @Published public var cameraVideoReady: Bool = false
     @Published public var cameraError: String?
     @Published public var activeCameraURL: String?
     @Published public var capturedPhotoCount: Int = 0
+
+    public var cameraFullscreen: Bool {
+        cameraFullscreenOwner != nil
+    }
 
     public var hasLiveCameraPicture: Bool {
         cameraFrameData != nil || (cameraRtcView != nil && cameraVideoReady)
@@ -55,6 +67,8 @@ public final class PrinterViewModel: ObservableObject {
 
     private var pendingLight: (state: Bool, until: ContinuousClock.Instant)?
     private var justStartedPrintUntil: Date? = nil
+    private var remainingTimeEstimator = RemainingTimeEstimator()
+    private var cameraClaimants: Set<CameraSurface> = []
     private var watchTask: Task<Void, Never>?
     private var watchingPrinterId: String?
     private var cameraTask: Task<Void, Never>?
@@ -95,6 +109,7 @@ public final class PrinterViewModel: ObservableObject {
         guard selectedPrinter?.id != printer.id else { return }
         stopCamera(force: true)
         stopActiveMonitor()
+        remainingTimeEstimator.reset()
         if printer.id != "demo-cc2" { demoMode = false }
         selectedPrinter = printer
         printStatus = nil
@@ -110,6 +125,7 @@ public final class PrinterViewModel: ObservableObject {
     public func clearSelectedPrinter() {
         stopCamera(force: true)
         stopActiveMonitor()
+        remainingTimeEstimator.reset()
         printNotifications.reset(clearDelivered: true)
         selectedPrinter = nil
         printStatus = nil
@@ -139,7 +155,7 @@ public final class PrinterViewModel: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self, let active = self.selectedPrinter, !active.isLocal, !self.demoMode else { return }
                 if active.id == deviceCode || active.serial == deviceCode {
-                    self.printStatus = self.applyLightHold(prev: self.printStatus, incoming: status)
+                    self.printStatus = self.applyIncomingStatus(status)
                 }
             }
         }
@@ -318,7 +334,7 @@ public final class PrinterViewModel: ObservableObject {
         let connected = discovered.toConnectedPrinter()
         selectPrinter(connected)
         if let status = await LanPrinterClient.queryMoonrakerStatus(printer: connected) {
-            printStatus = applyLightHold(prev: printStatus, incoming: status)
+            printStatus = applyIncomingStatus(status, applyGrace: false)
         }
         return connected
     }
@@ -431,9 +447,10 @@ public final class PrinterViewModel: ObservableObject {
                 onStatus?("Uploading G-code…")
                 try await LanPrinterClient.uploadAndPrintMoonraker(printer: printer, gcodeURL: gcodeURL)
                 justStartedPrintUntil = Date().addingTimeInterval(30)
+                remainingTimeEstimator.reset(filename: gcodeURL.lastPathComponent, estimatedSeconds: estimatedSeconds)
                 printStatus = optimisticPrintStatus(file: gcodeURL.lastPathComponent, totalLayers: totalLayers, estimatedSeconds: estimatedSeconds)
                 if let fresh = await LanPrinterClient.queryMoonrakerStatus(printer: printer) {
-                    printStatus = applyGraceAndLightHold(prev: printStatus, incoming: fresh)
+                    printStatus = applyIncomingStatus(fresh)
                 }
 
             case .cc2Mqtt:
@@ -448,6 +465,7 @@ public final class PrinterViewModel: ObservableObject {
                     onStatus: onStatus
                 )
                 justStartedPrintUntil = Date().addingTimeInterval(30)
+                remainingTimeEstimator.reset(filename: gcodeURL.lastPathComponent, estimatedSeconds: estimatedSeconds)
                 activeLanMonitor?.resetForNewPrint(
                     filename: gcodeURL.lastPathComponent,
                     totalLayers: totalLayers,
@@ -467,6 +485,7 @@ public final class PrinterViewModel: ObservableObject {
                     onStatus: onStatus
                 )
                 justStartedPrintUntil = Date().addingTimeInterval(30)
+                remainingTimeEstimator.reset(filename: gcodeURL.lastPathComponent, estimatedSeconds: estimatedSeconds)
                 activeLanMonitor?.armAutoResume()
                 activeLanMonitor?.resetForNewPrint(
                     filename: gcodeURL.lastPathComponent,
@@ -499,6 +518,7 @@ public final class PrinterViewModel: ObservableObject {
                 onStatus: onStatus
             )
             justStartedPrintUntil = Date().addingTimeInterval(30)
+            remainingTimeEstimator.reset(filename: gcodeURL.lastPathComponent, estimatedSeconds: estimatedSeconds)
             cloudMqtt.resetForNewPrint(
                 deviceCode: serial,
                 filename: gcodeURL.lastPathComponent,
@@ -512,7 +532,7 @@ public final class PrinterViewModel: ObservableObject {
             )
             if let fresh = await cloudClient.getReportStatus(deviceCode: serial) {
                 let merged = cloudMqtt.seedPrintStatus(deviceCode: serial, snapshot: fresh)
-                printStatus = applyGraceAndLightHold(prev: printStatus, incoming: merged)
+                printStatus = applyIncomingStatus(merged)
             }
         }
     }
@@ -536,6 +556,7 @@ public final class PrinterViewModel: ObservableObject {
     public func enterDemoMode() {
         stopCamera(force: true)
         stopActiveMonitor()
+        remainingTimeEstimator.reset()
         let demo = ConnectedPrinter(
             id: "demo-cc2",
             name: "Centauri Carbon 2 (Demo)",
@@ -621,7 +642,7 @@ public final class PrinterViewModel: ObservableObject {
                 monitor.onStatus = { [weak self] status in
                     Task { @MainActor [weak self] in
                         guard let self, self.selectedPrinter?.id == printer.id else { return }
-                        self.printStatus = self.applyGraceAndLightHold(prev: self.printStatus, incoming: status)
+                        self.printStatus = self.applyIncomingStatus(status)
                     }
                 }
                 monitor.onFilament = { [weak self] info in
@@ -649,7 +670,7 @@ public final class PrinterViewModel: ObservableObject {
                 monitor.onStatus = { [weak self] status in
                     Task { @MainActor [weak self] in
                         guard let self, self.selectedPrinter?.id == printer.id else { return }
-                        self.printStatus = self.applyGraceAndLightHold(prev: self.printStatus, incoming: status)
+                        self.printStatus = self.applyIncomingStatus(status)
                     }
                 }
                 monitor.onFilament = { [weak self] info in
@@ -676,7 +697,7 @@ public final class PrinterViewModel: ObservableObject {
                         guard let self, let active = self.selectedPrinter, active.id == printer.id else { break }
                         let base = self.printStatus ?? PrintStatus()
                         if let status = await LanPrinterClient.queryMoonrakerStatus(printer: active, base: base) {
-                            self.printStatus = self.applyGraceAndLightHold(prev: self.printStatus, incoming: status)
+                            self.printStatus = self.applyIncomingStatus(status)
                         }
                         try? await Task.sleep(for: .seconds(2))
                     }
@@ -692,7 +713,7 @@ public final class PrinterViewModel: ObservableObject {
                     guard let active = self.selectedPrinter, active.id == printer.id else { break }
                     if let snapshot = await self.cloudClient.getReportStatus(deviceCode: serial) {
                         let merged = self.cloudMqtt.seedPrintStatus(deviceCode: serial, snapshot: snapshot)
-                        self.printStatus = self.applyGraceAndLightHold(prev: self.printStatus, incoming: merged)
+                        self.printStatus = self.applyIncomingStatus(merged)
                     }
                     if let filament = await self.cloudClient.getFilament(deviceCode: serial) {
                         self.filaments[active.id] = filament
@@ -705,14 +726,20 @@ public final class PrinterViewModel: ObservableObject {
         }
     }
 
-    /// Re-syncs active monitor and (if the Printer tab is visible) camera when the app returns to foreground.
-    public func onAppForegrounded(cameraVisible: Bool) {
+    /// Stops live camera cleanly when the app moves to the background while remembering active surfaces.
+    public func onAppBackgrounded() {
+        stopCamera(force: true)
+    }
+
+    /// Re-syncs active monitor and restarts camera if any surface (`printerTab` or `printMonitor`) is visible.
+    public func onAppForegrounded(cameraVisible: Bool = false) {
         if selectedPrinter != nil {
             if printStatus?.live != true {
                 watchingPrinterId = nil
                 watchSelectedPrinter()
             }
-            if cameraVisible {
+            if cameraVisible || !cameraClaimants.isEmpty {
+                recomputeActiveCameraSurface()
                 startCamera()
             }
         }
@@ -769,6 +796,44 @@ public final class PrinterViewModel: ObservableObject {
 
     // MARK: - Live Camera Lifecycle (LAN MJPEG + Cloud Agora RTC/RTM)
 
+    /// Claims ownership of the shared camera view for `surface` and ensures the stream is running.
+    /// `printMonitor` takes priority over `printerTab` so an inactive Printer tab never steals `cameraRtcView`.
+    public func claimCamera(_ surface: CameraSurface) {
+        cameraClaimants.insert(surface)
+        recomputeActiveCameraSurface()
+        startCamera()
+    }
+
+    /// Releases `surface`'s claim on the shared camera view; stops the stream only when no surface remains.
+    public func releaseCamera(_ surface: CameraSurface) {
+        // Presenting `.fullScreenCover` fires `.onDisappear` on the presenting view in UIKit/SwiftUI.
+        // Keep the claim alive while this surface owns fullscreen so closing fullscreen restores it directly.
+        if cameraFullscreenOwner == surface {
+            return
+        }
+        cameraClaimants.remove(surface)
+        recomputeActiveCameraSurface()
+        if cameraClaimants.isEmpty {
+            stopCamera()
+        }
+    }
+
+    private func recomputeActiveCameraSurface() {
+        let next: CameraSurface?
+        if cameraFullscreenOwner != nil {
+            next = nil
+        } else if cameraClaimants.contains(.printMonitor) {
+            next = .printMonitor
+        } else if cameraClaimants.contains(.printerTab) {
+            next = .printerTab
+        } else {
+            next = nil
+        }
+        if activeCameraSurface != next {
+            activeCameraSurface = next
+        }
+    }
+
     public func startCamera(force: Bool = false) {
         guard let printer = selectedPrinter, !demoMode else { return }
         if !force && printStatus?.cameraConnected == false { return }
@@ -797,6 +862,11 @@ public final class PrinterViewModel: ObservableObject {
             let monitor = activeLanMonitor
             cameraTask = Task { [weak self] in
                 guard let self else { return }
+                defer {
+                    if self.cameraGen == gen {
+                        self.cameraTask = nil
+                    }
+                }
                 let streamURL: String
                 switch printer.lanProtocol {
                 case .moonraker:
@@ -856,6 +926,11 @@ public final class PrinterViewModel: ObservableObject {
 
         cameraTask = Task { [weak self] in
             guard let self else { return }
+            defer {
+                if self.cameraGen == gen {
+                    self.cameraTask = nil
+                }
+            }
             let cred: AgoraCredential
             do {
                 cred = try await self.cloudClient.getAgoraCredential()
@@ -954,6 +1029,9 @@ public final class PrinterViewModel: ObservableObject {
 
     public func stopCamera(force: Bool = false) {
         if !force && cameraFullscreen { return }
+        if force && cameraFullscreenOwner != nil {
+            cameraFullscreenOwner = nil
+        }
         cameraGen += 1
         cameraTask?.cancel()
         cameraTask = nil
@@ -983,14 +1061,23 @@ public final class PrinterViewModel: ObservableObject {
         cameraRtcView = nil
         cameraVideoReady = false
         cameraOn = false
+        recomputeActiveCameraSurface()
     }
 
-    public func openCameraFull() {
-        cameraFullscreen = true
+    public func openCameraFull(from surface: CameraSurface? = nil) {
+        let owner = surface ?? activeCameraSurface ?? (cameraClaimants.contains(.printMonitor) ? .printMonitor : .printerTab)
+        cameraClaimants.insert(owner)
+        cameraFullscreenOwner = owner
+        recomputeActiveCameraSurface()
     }
 
     public func closeCameraFull() {
-        cameraFullscreen = false
+        guard cameraFullscreenOwner != nil else { return }
+        cameraFullscreenOwner = nil
+        recomputeActiveCameraSurface()
+        if cameraClaimants.isEmpty {
+            stopCamera()
+        }
     }
 
     public func refreshPhotoCount() {
@@ -1303,6 +1390,13 @@ public final class PrinterViewModel: ObservableObject {
               let text = String(data: data, encoding: .utf8)
         else { return "{}" }
         return text
+    }
+
+    private func applyIncomingStatus(_ incoming: PrintStatus, applyGrace: Bool = true) -> PrintStatus {
+        let held = applyGrace
+            ? applyGraceAndLightHold(prev: printStatus, incoming: incoming)
+            : applyLightHold(prev: printStatus, incoming: incoming)
+        return remainingTimeEstimator.smooth(held)
     }
 
     private func applyGraceAndLightHold(prev: PrintStatus?, incoming: PrintStatus) -> PrintStatus {

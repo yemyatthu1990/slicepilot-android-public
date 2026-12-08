@@ -19,8 +19,9 @@ private final class RtcHostContainerView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if let hostedView, hostedView.superview === self {
+        if let hostedView, hostedView.superview === self, hostedView.frame != bounds {
             hostedView.frame = bounds
+            hostedView.setNeedsLayout()
         }
     }
 }
@@ -58,8 +59,11 @@ struct SharedRtcVideoView: UIViewRepresentable {
             hosted.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             hosted.frame = container.bounds
             container.addSubview(hosted)
+            hosted.setNeedsLayout()
+            hosted.layoutIfNeeded()
         } else if hosted.frame != container.bounds {
             hosted.frame = container.bounds
+            hosted.setNeedsLayout()
         }
         container.hostedView = hosted
     }
@@ -157,6 +161,7 @@ struct CameraStageView: View {
 
 struct CameraOverlayControls: View {
     @ObservedObject var vm: PrinterViewModel
+    var surface: CameraSurface? = nil
     var showFullscreenButton: Bool = true
     @State private var shutterFlash: Bool = false
 
@@ -197,7 +202,7 @@ struct CameraOverlayControls: View {
 
             if showFullscreenButton {
                 Button {
-                    vm.openCameraFull()
+                    vm.openCameraFull(from: surface)
                 } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 16, weight: .semibold))

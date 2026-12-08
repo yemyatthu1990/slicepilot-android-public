@@ -29,7 +29,6 @@ struct PrinterView: View {
     var onOpenConnect: () -> Void = {}
 
     @Environment(\.appColorScheme) private var colors
-    @Environment(\.scenePhase) private var scenePhase
 
     @State private var controlsOpen = false
 
@@ -108,29 +107,27 @@ struct PrinterView: View {
         .task(id: vm.selectedPrinter?.id) {
             vm.watchSelectedPrinter()
             if isTabActive, vm.selectedPrinter != nil {
-                vm.startCamera()
+                vm.claimCamera(.printerTab)
+            } else {
+                vm.releaseCamera(.printerTab)
             }
         }
         .onChange(of: isTabActive) { _, active in
             if active, vm.selectedPrinter != nil {
-                vm.startCamera()
-            } else if !active {
-                vm.stopCamera()
+                vm.claimCamera(.printerTab)
+            } else {
+                vm.releaseCamera(.printerTab)
             }
         }
-        .onDisappear { vm.stopCamera() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background {
-                vm.stopCamera(force: true)
-            } else if phase == .active {
-                vm.onAppForegrounded(cameraVisible: isTabActive)
-            }
-        }
+        .onDisappear { vm.releaseCamera(.printerTab) }
         .sheet(isPresented: $controlsOpen) {
             // Compose: `if (controlsOpen) PrinterControlsSheet(vm = vm, onDismiss = { controlsOpen = false })`.
             PrinterControlsSheet(vm: vm, onDismiss: { controlsOpen = false })
         }
-        .fullScreenCover(isPresented: $vm.cameraFullscreen) {
+        .fullScreenCover(isPresented: Binding(
+            get: { vm.cameraFullscreenOwner == .printerTab },
+            set: { if !$0 { vm.closeCameraFull() } }
+        )) {
             CameraFullscreenView(vm: vm, onDismiss: { vm.closeCameraFull() })
         }
     }
@@ -405,11 +402,11 @@ private struct LiveCameraCard: View {
             ZStack(alignment: .bottomTrailing) {
                 CameraStageView(
                     frameData: vm.cameraFrameData,
-                    rtcView: vm.cameraFullscreen ? nil : vm.cameraRtcView,
+                    rtcView: vm.activeCameraSurface == .printerTab ? vm.cameraRtcView : nil,
                     videoReady: vm.cameraVideoReady,
                     interactiveZoom: true
                 )
-                CameraOverlayControls(vm: vm, showFullscreenButton: true)
+                CameraOverlayControls(vm: vm, surface: .printerTab, showFullscreenButton: true)
                     .padding(8)
             }
         } else if vm.printStatus?.cameraConnected == false {

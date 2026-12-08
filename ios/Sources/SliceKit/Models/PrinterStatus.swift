@@ -403,9 +403,14 @@ public struct PrintStatus: Hashable, Sendable {
         var parts: [String] = []
         if currentLayer > 0 && totalLayer > 0 { parts.append("Layer \(currentLayer)/\(totalLayer)") }
         if let remainingSec, remainingSec > 0 {
-            parts.append(remainingSec >= 3600
-                ? "\(remainingSec / 3600)h \((remainingSec % 3600) / 60)m left"
-                : "\(remainingSec / 60)m left")
+            let roundedMin = (remainingSec + 30) / 60
+            if roundedMin <= 0 {
+                parts.append("< 1m left")
+            } else if roundedMin >= 60 {
+                parts.append("\(roundedMin / 60)h \(roundedMin % 60)m left")
+            } else {
+                parts.append("\(roundedMin)m left")
+            }
         }
         if !filename.isEmpty { parts.append(filename) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")

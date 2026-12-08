@@ -74,7 +74,7 @@ struct PrintMonitorView: View {
             await runSendFlow()
         }
         .onDisappear {
-            printerVM.stopCamera()
+            printerVM.releaseCamera(.printMonitor)
         }
         .sheet(isPresented: $skipSheetOpen) {
             if let st = printerVM.printStatus {
@@ -85,7 +85,10 @@ struct PrintMonitorView: View {
                 )
             }
         }
-        .fullScreenCover(isPresented: $printerVM.cameraFullscreen) {
+        .fullScreenCover(isPresented: Binding(
+            get: { printerVM.cameraFullscreenOwner == .printMonitor },
+            set: { if !$0 { printerVM.closeCameraFull() } }
+        )) {
             CameraFullscreenView(vm: printerVM, onDismiss: { printerVM.closeCameraFull() })
         }
     }
@@ -309,7 +312,10 @@ struct PrintMonitorView: View {
                 .frame(maxWidth: .infinity)
             }
             .onAppear {
-                printerVM.startCamera()
+                printerVM.claimCamera(.printMonitor)
+            }
+            .onDisappear {
+                printerVM.releaseCamera(.printMonitor)
             }
         }
     }
@@ -370,7 +376,7 @@ struct PrintMonitorView: View {
                     DetailRow(label: "Elapsed", value: Self.formatDuration(status.elapsedSec))
                 }
                 if let rem = status.remainingSec {
-                    DetailRow(label: "Remaining", value: rem <= 0 ? "< 1 min" : "~\(Self.formatDuration(rem))")
+                    DetailRow(label: "Remaining", value: rem < 60 ? "< 1 min" : "~\(Self.formatDuration(rem))")
                 }
 
                 if status.printing {
@@ -429,11 +435,11 @@ struct PrintMonitorView: View {
                 ZStack(alignment: .bottomTrailing) {
                     CameraStageView(
                         frameData: printerVM.cameraFrameData,
-                        rtcView: printerVM.cameraFullscreen ? nil : printerVM.cameraRtcView,
+                        rtcView: printerVM.activeCameraSurface == .printMonitor ? printerVM.cameraRtcView : nil,
                         videoReady: printerVM.cameraVideoReady,
                         interactiveZoom: true
                     )
-                    CameraOverlayControls(vm: printerVM, showFullscreenButton: true)
+                    CameraOverlayControls(vm: printerVM, surface: .printMonitor, showFullscreenButton: true)
                         .padding(8)
                 }
             } else if status.cameraConnected == false {
@@ -465,9 +471,8 @@ struct PrintMonitorView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .frame(maxWidth: .infinity)
-        .frame(height: 198)
+        .aspectRatio(16.0 / 9.0, contentMode: .fit)
         .background(printerVM.demoMode ? colors.surfaceVariant : .black)
         .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .circular))
     }
@@ -556,8 +561,9 @@ struct PrintMonitorView: View {
 
     private static func formatDuration(_ sec: Int) -> String {
         let clamped = max(0, sec)
-        let h = clamped / 3600
-        let m = (clamped % 3600) / 60
+        let totalMin = (clamped + 30) / 60
+        let h = totalMin / 60
+        let m = totalMin % 60
         if h > 0 { return "\(h)h \(m)m" }
         return "\(max(1, m)) min"
     }
