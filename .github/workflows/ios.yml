@@ -127,7 +127,11 @@ jobs:
 
       - name: Generate Xcode project
         working-directory: ios
-        run: xcodegen generate
+        run: |
+          xcodegen generate
+          plutil -p Info.plist | grep -q "UISupportedInterfaceOrientations"
+          plutil -p Info.plist | grep -q "UILaunchScreen"
+          plutil -p Info.plist | grep -q "ITSAppUsesNonExemptEncryption"
 
       - name: Configure App Store signing (if credentials present)
         id: signing

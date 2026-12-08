@@ -33,8 +33,6 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
-    info:
-      path: Info.plist
     sources:
       - path: Sources/SlicePilot
       - path: Assets.xcassets
@@ -50,6 +48,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: world.yemyat.slicepilot
         PRODUCT_NAME: SlicePilot
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         OTHER_LDFLAGS:
           - "$(inherited)"
