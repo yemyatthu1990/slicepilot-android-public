@@ -126,6 +126,14 @@ android {
             "PRINTABLES_OAUTH_REDIRECT_URI",
             ktLiteral(optionalSecret("PRINTABLES_OAUTH_REDIRECT_URI")),
         )
+        // The browser sign-in comes back on the redirect registered for the client id, so the manifest
+        // listens on that redirect's scheme/host. Without one configured it repeats the app's own
+        // scheme, which the existing callback filter already covers.
+        val printablesRedirect = optionalSecret("PRINTABLES_OAUTH_REDIRECT_URI")
+        manifestPlaceholders["printablesRedirectScheme"] =
+            printablesRedirect.substringBefore("://", "").ifBlank { "world.yemyat.slicepilot" }
+        manifestPlaceholders["printablesRedirectHost"] =
+            printablesRedirect.substringAfter("://", "").substringBefore('/').substringBefore('?').ifBlank { "oauth" }
         buildConfigField(
             "String",
             "THINGIVERSE_TOKEN",

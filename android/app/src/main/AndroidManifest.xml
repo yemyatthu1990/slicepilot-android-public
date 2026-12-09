@@ -68,6 +68,17 @@
                 <data android:scheme="world.yemyat.slicepilot" />
             </intent-filter>
 
+            <!-- Printables (Prusa Account) browser sign-in: the redirect registered for the configured
+                 OAuth client id (PRINTABLES_OAUTH_REDIRECT_URI), read by MainActivity.handleAuthLink. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="${printablesRedirectScheme}"
+                    android:host="${printablesRedirectHost}" />
+            </intent-filter>
+
             <!-- Match content:// URIs with .3mf and .stl extensions with wildcard or binary MIME types -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

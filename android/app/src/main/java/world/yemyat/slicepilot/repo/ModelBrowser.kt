@@ -323,6 +323,8 @@ class ModelBrowser(
                 printablesEmail = printablesAuth.savedEmail,
             )
         PrintablesApi.accessToken = printablesAuth.stored?.accessToken.orEmpty()
+        // A Google sign-in whose answer arrived after the process was recreated.
+        PrintablesAuth.takeStashedCallback()?.let { onPrintablesCallback(it) }
         // Debug aid: `touch cache/dump-html` to capture scraped MakerWorld pages.
         MakerworldApi.dumpDir = File(cacheDir, "dump").takeIf { File(cacheDir, "dump-html").exists() }
     }
@@ -534,11 +536,13 @@ class ModelBrowser(
      */
     fun printablesStartGoogleSignIn(context: Context) {
         if (_state.value.printablesSigningIn) return
-        val url = printablesAuth.startSignIn() ?: return
+        val url = printablesAuth.startSignIn(service = "google") ?: return
         PrintablesAuth.armCallback { callback -> onPrintablesCallback(callback) }
         try {
             CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url))
-            _state.value = _state.value.copy(printablesSigningIn = true, error = null)
+            // Not marked as signing in: backing out of the tab sends no answer, and a busy flag nobody
+            // clears would lock the form. The dialog resumes on its own once printablesSignedIn flips.
+            _state.value = _state.value.copy(error = null)
             EventNotifier.trackEvent("printables_social_sign_in_started", mapOf("provider" to "google"))
         } catch (_: ActivityNotFoundException) {
             PrintablesAuth.clearCallback()

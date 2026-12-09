@@ -265,11 +265,11 @@ class MainActivity : ComponentActivity() {
         // `world.yemyat.slicepilot://oauth/callback?code=…`. The browser instance that started the flow
         // arms itself for it, exactly like BambuSocialLogin's return signal, because `browser` lives in
         // the composition and this method cannot reach it. `deliverCallback` says false when no Printables
-        // sign-in is waiting, so the legacy token handoff below still owns every other deep link.
-        if (world.yemyat.slicepilot.repo.PrintablesAuth.isAppCallback(data.toString()) &&
-            world.yemyat.slicepilot.repo.PrintablesAuth.deliverCallback(data.toString())
-        ) {
-            return true
+        // sign-in is waiting. When none is (the process died while the browser was in front),
+        // `deliverCallback` stashes the answer for the next browser instance instead of letting its
+        // `code` fall through to the legacy Elegoo token handoff below.
+        if (world.yemyat.slicepilot.repo.PrintablesAuth.isAppCallback(data.toString())) {
+            return world.yemyat.slicepilot.repo.PrintablesAuth.deliverCallback(data.toString())
         }
         if (data.scheme == "http" ||
             data.scheme == "https" ||

@@ -232,7 +232,7 @@ class PrintablesAuth(
      * and persisted, because the browser round trip can outlive the screen that started it (and the
      * released app posts the same `state` back, so step 2 can check it).
      */
-    fun startSignIn(): String? {
+    fun startSignIn(service: String? = null): String? {
         if (!isBrowserSignInConfigured) return null
         val verifier = newCodeVerifier(random)
         val state = newCodeVerifier(random)
@@ -241,7 +241,11 @@ class PrintablesAuth(
             .putString(KEY_VERIFIER, verifier)
             .putString(KEY_STATE, state)
             .apply()
-        return authorizeUrl(clientId, redirectUri, verifier, state)
+        return if (service.isNullOrBlank()) {
+            authorizeUrl(clientId, redirectUri, verifier, state)
+        } else {
+            socialLoginUrl(service, clientId, redirectUri, verifier, state)
+        }
     }
 
     /**
@@ -291,7 +295,8 @@ class PrintablesAuth(
         private const val KEY_VERIFIER = "printables_pkce_verifier"
         private const val KEY_STATE = "printables_oauth_state"
 
-        const val AUTHORIZE_URL = "https://account.prusa3d.com/o/authorize/"
+        const val ACCOUNT_URL = "https://account.prusa3d.com"
+        const val AUTHORIZE_URL = "$ACCOUNT_URL/o/authorize/"
         const val TOKEN_URL = "https://account.prusa3d.com/o/token/"
 
         /** The redirect this app is registered with (its own custom scheme, already in the manifest). */
@@ -305,12 +310,24 @@ class PrintablesAuth(
         const val APP_CALLBACK_HOST =
             "oauth"
 
-        /** True when [url] is this app's OAuth callback - the Custom Tab's answer, whatever the client. */
-        fun isAppCallback(url: String): Boolean {
+        /**
+         * True when [url] is the Prusa Account's OAuth answer: this app's own `oauth` callback, or the
+         * redirect registered for the configured client id (PRINTABLES_OAUTH_REDIRECT_URI), which the
+         * manifest listens on too.
+         */
+        fun isAppCallback(
+            url: String,
+            configuredRedirect: String = BuildConfig.PRINTABLES_OAUTH_REDIRECT_URI,
+        ): Boolean {
             val scheme = url.substringBefore("://", "")
-            if (scheme != "world.yemyat.slicepilot") return false
             val host = url.substringAfter("://", "").substringBefore('/').substringBefore('?')
-            return host.equals(APP_CALLBACK_HOST, ignoreCase = true)
+            if (scheme == "world.yemyat.slicepilot" && host.equals(APP_CALLBACK_HOST, ignoreCase = true)) return true
+            if (configuredRedirect.isBlank()) return false
+            val wantScheme = configuredRedirect.substringBefore("://", "")
+            val wantHost = configuredRedirect.substringAfter("://", "").substringBefore('/').substringBefore('?')
+            return wantScheme.isNotBlank() &&
+                scheme.equals(wantScheme, ignoreCase = true) &&
+                host.equals(wantHost, ignoreCase = true)
         }
 
         /**
@@ -329,12 +346,29 @@ class PrintablesAuth(
             pendingCallback.set(handler)
         }
 
-        /** Hands [url] to the waiting sign-in; false when nothing is waiting (e.g. the flow was abandoned). */
+        /**
+         * An answer that arrived with no handler armed - the process was killed while the browser was in
+         * front, so the browser instance that started the flow is gone. Kept until the next one asks for
+         * it ([takeStashedCallback]); the verifier and state it needs are in prefs.
+         */
+        private val stashedCallback = AtomicReference<String?>(null)
+
+        /**
+         * Hands [url] to the waiting sign-in, or stashes it for the next browser instance when none is
+         * waiting. Always consumes the link: a Prusa `code` must never fall through to another handler.
+         */
         fun deliverCallback(url: String): Boolean {
-            val handler = pendingCallback.getAndSet(null) ?: return false
-            handler(url)
+            val handler = pendingCallback.getAndSet(null)
+            if (handler == null) {
+                stashedCallback.set(url)
+            } else {
+                handler(url)
+            }
             return true
         }
+
+        /** The answer [deliverCallback] stashed, once. */
+        fun takeStashedCallback(): String? = stashedCallback.getAndSet(null)
 
         /** Drops an armed handler, used when the browser could not be opened or the flow was abandoned. */
         fun clearCallback() {
@@ -369,8 +403,31 @@ class PrintablesAuth(
             redirectUri: String,
             codeVerifier: String,
             state: String,
+        ): String = "$AUTHORIZE_URL?" + authorizeQuery(clientId, redirectUri, codeVerifier, state)
+
+        /**
+         * The same authorize request entered through a social provider's button: Prusa Account's
+         * `/login/<service>` (google, apple, facebook) does the provider hop first and then continues to
+         * `next`, which is the authorize request - the URL PrusaSlicer's `on_log_in_request` builds for its
+         * "Continue with Google". `next` is percent-encoded whole so its `&`s stay inside it.
+         */
+        fun socialLoginUrl(
+            service: String,
+            clientId: String,
+            redirectUri: String,
+            codeVerifier: String,
+            state: String,
         ): String =
-            "$AUTHORIZE_URL?response_type=code" +
+            "$ACCOUNT_URL/login/${escape(service)}?next=" +
+                escape("/o/authorize/?" + authorizeQuery(clientId, redirectUri, codeVerifier, state))
+
+        private fun authorizeQuery(
+            clientId: String,
+            redirectUri: String,
+            codeVerifier: String,
+            state: String,
+        ): String =
+            "response_type=code" +
                 "&client_id=${escape(clientId)}" +
                 "&redirect_uri=${escape(redirectUri)}" +
                 "&code_challenge=${escape(pkceChallenge(codeVerifier))}" +

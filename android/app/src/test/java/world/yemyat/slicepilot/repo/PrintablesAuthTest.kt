@@ -168,4 +168,44 @@ class PrintablesAuthTest {
     fun aResponseWithoutAnAccessTokenIsNotASession() {
         assertNull(PrintablesTokens.fromJson(JSONObject("""{"token_type":"Bearer"}"""), now = 1_000L))
     }
+
+    @Test
+    fun socialLoginUrlWrapsTheWholeAuthorizeRequestInNext() {
+        val url =
+            PrintablesAuth.socialLoginUrl(
+                service = "google",
+                clientId = "client",
+                redirectUri = "example://login",
+                codeVerifier = "v".repeat(43),
+                state = "st",
+            )
+        assertTrue(url.startsWith("https://account.prusa3d.com/login/google?next="))
+        // Exactly one top-level parameter: every & of the authorize request is encoded inside next.
+        val query = url.substringAfter('?')
+        assertFalse(query.contains('&'))
+        val next = java.net.URLDecoder.decode(query.removePrefix("next="), "UTF-8")
+        assertTrue(next.startsWith("/o/authorize/?response_type=code"))
+        assertTrue(next.contains("client_id=client"))
+        assertTrue(next.contains("redirect_uri=example%3A%2F%2Flogin"))
+        assertTrue(next.contains("code_challenge_method=S256"))
+        assertTrue(next.contains("state=st"))
+    }
+
+    @Test
+    fun appCallbackMatchesOwnSchemeAndTheConfiguredRedirectOnly() {
+        assertTrue(PrintablesAuth.isAppCallback("world.yemyat.slicepilot://oauth/callback?code=x", ""))
+        assertTrue(PrintablesAuth.isAppCallback("example://login?code=x&state=s", "example://login"))
+        assertFalse(PrintablesAuth.isAppCallback("example://login?code=x", ""))
+        assertFalse(PrintablesAuth.isAppCallback("example://other?code=x", "example://login"))
+        assertFalse(PrintablesAuth.isAppCallback("world.yemyat.slicepilot://social/google?token=x", "example://login"))
+    }
+
+    @Test
+    fun aCallbackWithNoSignInWaitingIsStashedNotDropped() {
+        PrintablesAuth.clearCallback()
+        PrintablesAuth.takeStashedCallback()
+        assertTrue(PrintablesAuth.deliverCallback("example://login?code=late"))
+        assertEquals("example://login?code=late", PrintablesAuth.takeStashedCallback())
+        assertNull(PrintablesAuth.takeStashedCallback())
+    }
 }
