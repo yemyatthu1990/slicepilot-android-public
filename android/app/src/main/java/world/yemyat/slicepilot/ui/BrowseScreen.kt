@@ -559,6 +559,9 @@ fun ModelDetailHost(
             bambuSigningIn = st.bambuSigningIn,
             bambuNeedsCode = st.bambuNeedsCode,
             bambuPendingEmail = st.bambuPendingEmail,
+            printablesSignedIn = st.printablesSignedIn,
+            printablesSigningIn = st.printablesSigningIn,
+            printablesEmail = st.printablesEmail,
             nexprintSignedIn = nexprintSignedIn,
             onBack = { browser.closeDetail() },
             onDownload = { file ->
@@ -577,6 +580,13 @@ fun ModelDetailHost(
             },
             onBambuVerify = { code, onDone -> browser.bambuVerify(code, onDone) },
             onBambuUseAnotherAccount = { browser.bambuCancelVerification() },
+            onPrintablesSignIn = { email, pass, onDone -> browser.printablesLogin(email, pass, onDone) },
+            onPrintablesGoogleSignIn =
+                if (browser.printablesOauthConfigured) {
+                    { browser.printablesStartGoogleSignIn(context) }
+                } else {
+                    null
+                },
             onNexprintSignIn = { email, pass, onResult ->
                 vm.nativeLogin(email, pass) { ok ->
                     onResult(if (ok) null else vm.cloudMessage.value)
@@ -901,6 +911,17 @@ private fun ModelDetailScreen(
     onBambuVerify: (code: String, onDone: () -> Unit) -> Unit,
     /** Drops a pending code so the MakerWorld dialog returns to its email + password step. */
     onBambuUseAnotherAccount: () -> Unit,
+    /**
+     * Prusa Account sign-in for Printables, in the same two shapes MakerWorld offers above: a form
+     * (repo/PrintablesAuth's `password` grant) and the provider's own Google page in a Custom Tab. No
+     * code stage - Prusa has no emailed-code sign-in, only a password and the social hop.
+     */
+    printablesSignedIn: Boolean = false,
+    printablesSigningIn: Boolean = false,
+    /** The Prusa Account last used, offered back by the form. Never the password. */
+    printablesEmail: String = "",
+    onPrintablesSignIn: (email: String, password: String, onDone: () -> Unit) -> Unit = { _, _, _ -> },
+    onPrintablesGoogleSignIn: (() -> Unit)? = null,
     /** Elegoo sign-in for Nexprint: null result means signed in, else the failure text. */
     onNexprintSignIn: (email: String, password: String, onResult: (String?) -> Unit) -> Unit,
     onNexprintSendCode: (email: String, onResult: (cooldownSeconds: Int?, error: String?) -> Unit) -> Unit,
@@ -918,9 +939,11 @@ private fun ModelDetailScreen(
 
     // "Download & slice" is one button, like Home's "Local model" pill, instead of a list of
     // files: the files it offers live in a picker dialog, opened once the source's account
-    // requirement is met. Printables and Thingiverse serve files anonymously; MakerWorld
-    // wants a Bambu Lab account and Nexprint an Elegoo one, so those two show their sign-in
-    // dialog first and the picker follows a successful sign-in.
+    // requirement is met. Three of the four sources are account-gated now - MakerWorld a Bambu Lab
+    // account, Nexprint an Elegoo one, and Printables a Prusa Account ever since its API stopped
+    // handing a file to an anonymous caller (repo/PrintablesApi) - so each shows its own sign-in
+    // dialog first and the picker follows a successful sign-in. Thingiverse, the one that still
+    // answers openly, goes straight to the picker.
     var pickingFile by remember(listing.source, listing.id) { mutableStateOf(false) }
     var signingInFor by remember(listing.source, listing.id) { mutableStateOf<ModelSource?>(null) }
     var pendingCustomize by remember(listing.source, listing.id) { mutableStateOf(false) }
@@ -928,6 +951,7 @@ private fun ModelDetailScreen(
     val signedIn =
         when (listing.source) {
             ModelSource.MAKERWORLD.id -> bambuSignedIn
+            ModelSource.PRINTABLES.id -> printablesSignedIn
             ModelSource.NEXPRINT.id -> nexprintSignedIn
             else -> true
         }
@@ -943,9 +967,10 @@ private fun ModelDetailScreen(
     }
 
     // Resume automatically when an out-of-dialog Google sign-in completes in Chrome Custom Tabs.
-    LaunchedEffect(bambuSignedIn, nexprintSignedIn, signingInFor) {
+    LaunchedEffect(bambuSignedIn, nexprintSignedIn, printablesSignedIn, signingInFor) {
         if ((signingInFor == ModelSource.MAKERWORLD && bambuSignedIn) ||
-            (signingInFor == ModelSource.NEXPRINT && nexprintSignedIn)
+            (signingInFor == ModelSource.NEXPRINT && nexprintSignedIn) ||
+            (signingInFor == ModelSource.PRINTABLES && printablesSignedIn)
         ) {
             resumeAfterSignIn()
         }
@@ -1356,6 +1381,17 @@ private fun ModelDetailScreen(
             )
         }
 
+        ModelSource.PRINTABLES -> {
+            PrintablesSignInDialog(
+                signingIn = printablesSigningIn,
+                savedEmail = printablesEmail,
+                error = error,
+                onSignIn = { mail, pass -> onPrintablesSignIn(mail, pass) { resumeAfterSignIn() } },
+                onGoogleSignIn = onPrintablesGoogleSignIn,
+                onDismiss = { signingInFor = null },
+            )
+        }
+
         else -> {
             Unit
         }
@@ -1686,6 +1722,64 @@ private fun MakerworldSignInDialog(
             },
         secondaryActionLabel = if (!needsCode && onWebSignIn != null) "Other sign-in options (Apple / Web)" else null,
         onSecondaryAction = if (!needsCode) onWebSignIn else null,
+    )
+}
+
+/**
+ * Printables' credential window, shaped by the same rule as [MakerworldSignInDialog] and the Elegoo one:
+ * one window per source, opened from the model sheet, never a row in the browse feed. It is the
+ * credentials stage of [SignInDialog] with nothing to switch to, because the Prusa Account has no
+ * emailed-code sign-in: either the password works (repo/PrintablesAuth's `password` grant) or the
+ * provider's own Google page does, through the Custom Tab [ModelBrowser.printablesStartGoogleSignIn]
+ * opens.
+ */
+@Composable
+private fun PrintablesSignInDialog(
+    signingIn: Boolean,
+    /** The account the last sign-in used, offered back. The password is never kept. */
+    savedEmail: String,
+    error: String?,
+    onSignIn: (email: String, password: String) -> Unit,
+    onGoogleSignIn: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    var email by rememberSaveable { mutableStateOf(savedEmail) }
+    var password by rememberSaveable { mutableStateOf("") }
+    // Same rule as the other windows: the shared error channel can still hold an older failure (a
+    // failed search), so it appears only once this form has actually been used.
+    var attempted by rememberSaveable { mutableStateOf(false) }
+
+    SignInDialog(
+        title = "Sign in to Printables",
+        mark = Icons.Filled.Person,
+        message = "Printables hands its files to the Prusa Account the model was published under - " +
+            "sign in once and downloads stop asking.",
+        stage = SignInStage.Credentials,
+        emailLabel = "Prusa Account email",
+        email = email,
+        onEmail = { email = it },
+        password = password,
+        onPassword = { password = it },
+        busy = signingIn,
+        error = error?.takeIf { attempted },
+        submitLabel = "Sign in",
+        canSubmit = email.isNotBlank() && password.isNotBlank(),
+        onSubmit = {
+            attempted = true
+            onSignIn(email, password)
+        },
+        onDismiss = onDismiss,
+        code = "",
+        onCode = {},
+        onGoogleSignIn =
+            if (onGoogleSignIn != null) {
+                {
+                    attempted = true
+                    onGoogleSignIn()
+                }
+            } else {
+                null
+            },
     )
 }
 

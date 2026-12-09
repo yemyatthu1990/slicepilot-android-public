@@ -195,6 +195,15 @@ data class BrowseState(
     val bambuSigningIn: Boolean = false,
     val bambuNeedsCode: Boolean = false,
     val bambuPendingEmail: String = "",
+    /**
+     * Printables' account, in the same shape as the four fields above: the source is asked for its
+     * credential when a download needs it, and the answer is a token rather than a session (repo/
+     * PrintablesApi now refuses an anonymous `getDownloadLink`, so the bearer is what a file costs).
+     */
+    val printablesSignedIn: Boolean = false,
+    val printablesSigningIn: Boolean = false,
+    /** The Prusa Account last used, offered back by the form. The password is never kept. */
+    val printablesEmail: String = "",
 )
 
 /** Declaration order is the fixed section display order. */
@@ -299,13 +308,20 @@ class ModelBrowser(
             )
     }
 
+    /** The Prusa Account credential Printables needs, and the source of [printablesToken]. Declared here
+     * because [init] reads it before the members that use it are reached. */
+    private val printablesAuth = PrintablesAuth(prefs)
+
     init {
         val savedHistory = SearchHistory.decode(prefs.getString(SearchHistory.PREFS_KEY, null))
         _state.value =
             _state.value.copy(
                 searchHistory = savedHistory,
                 bambuSignedIn = bambuToken.isNotBlank(),
+                printablesSignedIn = printablesAuth.accessToken.isNotBlank(),
+                printablesEmail = printablesAuth.savedEmail,
             )
+        PrintablesApi.accessToken = printablesAuth.accessToken
         // Debug aid: `touch cache/dump-html` to capture scraped MakerWorld pages.
         MakerworldApi.dumpDir = File(cacheDir, "dump").takeIf { File(cacheDir, "dump-html").exists() }
     }
@@ -450,6 +466,109 @@ class ModelBrowser(
     fun setThingiverseToken(token: String) {
         world.yemyat.slicepilot.cloud.auth.SecureTokenStore.putString(prefs, "thingiverse_token", token.trim())
         _state.value = _state.value.copy(error = null)
+    }
+
+    // --- Printables: one credential, then every call carries it --------------------------------------
+    // MakerWorld answers with a Bambu bearer and Nexprint with an Elegoo one; Printables answers with a
+    // Prusa Account bearer (repo/PrintablesAuth). The account can be asked in two ways and the app uses
+    // both, exactly as those two sources are asked: [printablesLogin] types it (OAuth2's `password`
+    // grant), and [printablesStartGoogleSignIn] hands the provider's own page to a Chrome Custom Tab the
+    // way [bambuStartGoogleSignIn] does - the page does the Google/Apple/Facebook hop and comes back with
+    // an authorization code, because the token endpoint cannot trade a Google id_token we got ourselves.
+
+    /** True when this build carries a Prusa Account OAuth client, i.e. there is a way to sign in. */
+    val printablesOauthConfigured: Boolean
+        get() = printablesAuth.isConfigured
+
+    /** The bearer Printables' API is called with; empty when signed out, which still leaves search open. */
+    val printablesToken: String
+        get() = printablesAuth.accessToken
+
+    /** Keeps storage, the API and the UI on one token, whichever route produced it. */
+    private fun printablesAdopt(tokens: PrintablesTokens?) {
+        printablesAuth.save(tokens)
+        PrintablesApi.accessToken = tokens?.accessToken.orEmpty()
+        _state.value = _state.value.copy(printablesSignedIn = !tokens?.accessToken.isNullOrBlank(), error = null)
+    }
+
+    /**
+     * Signs in with an email and a password, then calls [onDone] so the file picker the user asked for can
+     * open - the same contract as [bampoline] and Nexprint's sign-in dialog use. A wrong password shows
+     * the account's own sentence and keeps the previous token: a typo must not sign anyone out.
+     */
+    fun printablesLogin(
+        email: String,
+        password: String,
+        onDone: () -> Unit = {},
+    ) {
+        if (_state.value.printablesSigningIn) return
+        _state.value = _state.value.copy(printablesSigningIn = true, error = null)
+        scope.launch {
+            when (val result = withContext(Dispatchers.IO) { printablesAuth.loginBlocking(email, password) }) {
+                is PrintablesLogin.Success -> {
+                    printablesAdopt(result.tokens)
+                    _state.value = _state.value.copy(printablesEmail = email.trim())
+                    EventNotifier.trackEvent("printables_login_success", mapOf("method" to "password"))
+                    onDone()
+                }
+
+                is PrintablesLogin.Failure ->
+                    _state.value = _state.value.copy(printablesSigningIn = false, error = result.message)
+            }
+        }
+    }
+
+    /**
+     * One-tap "Continue with Google" (the same page also offers Apple and Facebook): opens the Prusa
+     * Account authorize page in a Chrome Custom Tab with a fresh PKCE verifier, the route
+     * [bambuStartGoogleSignIn] uses for MakerWorld. The provider's page performs the social hop and
+     * answers with a code, which [onPrintablesCallback] trades for the bearer - a Google id_token this
+     * app fetched itself has nothing to be traded for, since the token endpoint knows only
+     * `authorization_code`, `password` and `refresh_token`.
+     */
+    fun printablesStartGoogleSignIn(context: Context) {
+        if (_state.value.printablesSigningIn) return
+        val url = printablesAuth.startSignIn() ?: return
+        PrintablesAuth.armCallback { callback -> onPrintablesCallback(callback) }
+        try {
+            CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url))
+            _state.value = _state.value.copy(printablesSigningIn = true, error = null)
+            EventNotifier.trackEvent("printables_social_sign_in_started", mapOf("provider" to "google"))
+        } catch (_: ActivityNotFoundException) {
+            PrintablesAuth.clearCallback()
+            _state.value =
+                _state.value.copy(
+                    printablesSigningIn = false,
+                    error = "No browser on this device for Google sign-in - use email and password.",
+                )
+        }
+    }
+
+    /**
+     * The Custom Tab's answer, routed here by `MainActivity.handleAuthLink` through the one-shot handler
+     * [printablesStartGoogleSignIn] armed. Spends the code at `/o/token/` and adopts the token.
+     */
+    fun onPrintablesCallback(url: String) {
+        scope.launch {
+            val tokens = withContext(Dispatchers.IO) { printablesAuth.completeSignIn(url) }
+            if (tokens == null) {
+                _state.value =
+                    _state.value.copy(
+                        printablesSigningIn = false,
+                        error = "Prusa Account did not finish the sign-in.",
+                    )
+            } else {
+                printablesAdopt(tokens)
+                _state.value = _state.value.copy(printablesEmail = printablesAuth.savedEmail)
+                EventNotifier.trackEvent("printables_login_success", mapOf("method" to "google"))
+            }
+        }
+    }
+
+    /** Forgets the Prusa Account. The source stays browsable; only downloads need the credential again. */
+    fun printablesSignOut() {
+        printablesAdopt(null)
+        _state.value = _state.value.copy(printablesEmail = "")
     }
 
     fun setQuery(q: String) {
@@ -1052,6 +1171,7 @@ class ModelBrowser(
     fun dispose() {
         bambuLoopbackServer?.close()
         bambuLoopbackServer = null
+        PrintablesAuth.clearCallback()
         scope.cancel()
     }
 

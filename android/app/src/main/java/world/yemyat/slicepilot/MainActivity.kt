@@ -261,6 +261,16 @@ class MainActivity : ComponentActivity() {
             world.yemyat.slicepilot.repo.BambuSocialLogin.notifyAppReturned()
             return true
         }
+        // Printables' Prusa Account OAuth answer (repo/PrintablesAuth): the Custom Tab comes back to
+        // `world.yemyat.slicepilot://oauth/callback?code=…`. The browser instance that started the flow
+        // arms itself for it, exactly like BambuSocialLogin's return signal, because `browser` lives in
+        // the composition and this method cannot reach it. `deliverCallback` says false when no Printables
+        // sign-in is waiting, so the legacy token handoff below still owns every other deep link.
+        if (world.yemyat.slicepilot.repo.PrintablesAuth.isAppCallback(data.toString()) &&
+            world.yemyat.slicepilot.repo.PrintablesAuth.deliverCallback(data.toString())
+        ) {
+            return true
+        }
         if (data.scheme == "http" ||
             data.scheme == "https" ||
             data.scheme == "content" ||

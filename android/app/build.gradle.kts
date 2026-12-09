@@ -114,6 +114,18 @@ android {
         buildConfigField("String", "CLOUD_COOKIE_DOMAINS", ktLiteral(secret("CLOUD_COOKIE_DOMAINS")))
         buildConfigField("String", "CLOUD_OAUTH_CLIENT_ID", ktLiteral(secret("CLOUD_OAUTH_CLIENT_ID")))
         buildConfigField("String", "AGORA_APP_ID", ktLiteral(secret("AGORA_APP_ID")))
+        // Prusa Account OAuth (Printables sign-in, repo/PrintablesAuth). Empty client id means the app
+        // has no OAuth client of its own yet and keeps the sign-in form off Printables.
+        buildConfigField(
+            "String",
+            "PRINTABLES_OAUTH_CLIENT_ID",
+            ktLiteral(optionalSecret("PRINTABLES_OAUTH_CLIENT_ID")),
+        )
+        buildConfigField(
+            "String",
+            "PRINTABLES_OAUTH_REDIRECT_URI",
+            ktLiteral(optionalSecret("PRINTABLES_OAUTH_REDIRECT_URI")),
+        )
         buildConfigField(
             "String",
             "THINGIVERSE_TOKEN",

@@ -11,12 +11,26 @@ import java.net.URLEncoder
 internal object PrintablesApi {
     private const val ENDPOINT = "https://api.printables.com/graphql/"
 
-    private val headers =
-        mapOf(
-            "Content-Type" to "application/json",
-            "Origin" to "https://www.printables.com",
-            "Referer" to "https://www.printables.com/",
-        )
+    /**
+     * The Prusa Account bearer sent on every call, empty until someone signs in (repo/PrintablesAuth).
+     * Set by `ModelBrowser`, the way `MakerworldApi.dumpDir` is handed to that API: the token changes
+     * while the app runs, and threading an argument through five call sites that mostly ignore it is noise.
+     *
+     * It matters for one call in particular: `getDownloadLink` answers
+     * `{"ok":false,"errors":[{"field":"non_field_error","messages":["turnstile_verification_failed"]}]}`
+     * to an anonymous request, because Printables moved that mutation behind a Cloudflare Turnstile
+     * proof - the bearer from the account that owns the model is the other proof the endpoint accepts.
+     */
+    var accessToken: String = ""
+
+    private val headers: Map<String, String>
+        get() =
+            buildMap {
+                put("Content-Type", "application/json")
+                put("Origin", "https://www.printables.com")
+                put("Referer", "https://www.printables.com/")
+                if (accessToken.isNotBlank()) put("Authorization", "Bearer $accessToken")
+            }
 
     private fun post(
         operation: String,
@@ -262,8 +276,15 @@ internal object PrintablesApi {
     ): String {
         val mutation =
             """
-            mutation GetDownloadLink(${'$'}id: ID!, ${'$'}modelId: ID!, ${'$'}fileType: DownloadFileTypeEnum!, ${'$'}source: DownloadSourceEnum!) {
-              getDownloadLink(id: ${'$'}id, printId: ${'$'}modelId, fileType: ${'$'}fileType, source: ${'$'}source) {
+            mutation GetDownloadLink(${'$'}id: ID!, ${'$'}modelId: ID!, ${'$'}fileType: DownloadFileTypeEnum!, ${'$'}source: DownloadSourceEnum!, ${'$'}turnstileToken: String, ${'$'}turnstileError: String) {
+              getDownloadLink(
+                id: ${'$'}id,
+                printId: ${'$'}modelId,
+                fileType: ${'$'}fileType,
+                source: ${'$'}source,
+                turnstileToken: ${'$'}turnstileToken,
+                turnstileError: ${'$'}turnstileError,
+              ) {
                 ok
                 errors { field messages }
                 output { link }
