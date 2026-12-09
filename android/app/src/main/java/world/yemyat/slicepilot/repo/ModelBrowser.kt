@@ -318,10 +318,11 @@ class ModelBrowser(
             _state.value.copy(
                 searchHistory = savedHistory,
                 bambuSignedIn = bambuToken.isNotBlank(),
-                printablesSignedIn = printablesAuth.accessToken.isNotBlank(),
+                // An expired token still counts as signed in: resolveUrl refreshes it before a download.
+                printablesSignedIn = printablesAuth.stored != null,
                 printablesEmail = printablesAuth.savedEmail,
             )
-        PrintablesApi.accessToken = printablesAuth.accessToken
+        PrintablesApi.accessToken = printablesAuth.stored?.accessToken.orEmpty()
         // Debug aid: `touch cache/dump-html` to capture scraped MakerWorld pages.
         MakerworldApi.dumpDir = File(cacheDir, "dump").takeIf { File(cacheDir, "dump-html").exists() }
     }
@@ -476,9 +477,9 @@ class ModelBrowser(
     // way [bambuStartGoogleSignIn] does - the page does the Google/Apple/Facebook hop and comes back with
     // an authorization code, because the token endpoint cannot trade a Google id_token we got ourselves.
 
-    /** True when this build carries a Prusa Account OAuth client, i.e. there is a way to sign in. */
+    /** True when this build can run the browser (Google) sign-in: a client id plus its registered redirect. */
     val printablesOauthConfigured: Boolean
-        get() = printablesAuth.isConfigured
+        get() = printablesAuth.isBrowserSignInConfigured
 
     /** The bearer Printables' API is called with; empty when signed out, which still leaves search open. */
     val printablesToken: String
@@ -488,7 +489,12 @@ class ModelBrowser(
     private fun printablesAdopt(tokens: PrintablesTokens?) {
         printablesAuth.save(tokens)
         PrintablesApi.accessToken = tokens?.accessToken.orEmpty()
-        _state.value = _state.value.copy(printablesSignedIn = !tokens?.accessToken.isNullOrBlank(), error = null)
+        _state.value =
+            _state.value.copy(
+                printablesSignedIn = !tokens?.accessToken.isNullOrBlank(),
+                printablesSigningIn = false,
+                error = null,
+            )
     }
 
     /**
@@ -1109,11 +1115,28 @@ class ModelBrowser(
         }
     }
 
+    /**
+     * Prusa Account access tokens are short-lived, so a download (the one call that needs the bearer)
+     * refreshes an expired one first. Blocking; [resolveUrl] runs off the main thread. When the refresh
+     * token is gone or refused, the account is dropped so the model sheet asks for it again.
+     */
+    private fun printablesEnsureFreshToken() {
+        val stored = printablesAuth.stored ?: return
+        if (!stored.isExpired(System.currentTimeMillis())) return
+        val fresh = runCatching { printablesAuth.refresh() }.getOrNull()
+        if (fresh == null) {
+            printablesAdopt(null)
+            throw IOException("Your Printables sign-in expired - sign in again to download.")
+        }
+        PrintablesApi.accessToken = fresh.accessToken
+    }
+
     /** Resolves printables:// file references to fresh https download URLs at click time. */
     private fun resolveUrl(file: ModelFile): String {
         if (file.url.startsWith("printables://")) {
             val parts = file.url.removePrefix("printables://file/").split("/")
             if (parts.size < 3) throw IOException("Bad Printables file reference.")
+            printablesEnsureFreshToken()
             return PrintablesApi.downloadLink(parts[0], parts[1], parts[2])
         }
         if (file.url.startsWith("nexprint://")) {

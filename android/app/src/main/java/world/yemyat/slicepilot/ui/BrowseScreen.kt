@@ -1752,7 +1752,7 @@ private fun PrintablesSignInDialog(
     SignInDialog(
         title = "Sign in to Printables",
         mark = Icons.Filled.Person,
-        message = "Printables hands its files to the Prusa Account the model was published under - " +
+        message = "Printables now asks for a Prusa Account before it hands out files - " +
             "sign in once and downloads stop asking.",
         stage = SignInStage.Credentials,
         emailLabel = "Prusa Account email",

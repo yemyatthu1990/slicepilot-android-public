@@ -87,7 +87,7 @@ sealed interface PrintablesLogin {
  * secret's value anywhere in tracked source.
  *
  * Prusa registers one OAuth client per app (PrusaSlicer's own is
- * `oamhmhZez7opFosnwzElIgE2oGgI2iJORSkw587O` in `ps/ServiceConfig.cpp`, the mobile app's is the
+ * the one in PrusaSlicer's `ps/ServiceConfig.cpp`, the mobile app's is the
  * `.env` value above), and the live endpoint validates `client_id`/`redirect_uri` only *after* the
  * login - so neither can be guessed: ours comes from `secrets/build.properties`
  * (`PRINTABLES_OAUTH_CLIENT_ID`, `PRINTABLES_OAUTH_REDIRECT_URI`). With no client id configured
@@ -133,6 +133,15 @@ class PrintablesAuth(
 
     /** False in a build that has no OAuth client: the caller then keeps the page-captured token. */
     val isConfigured: Boolean get() = clientId.isNotBlank()
+
+    /**
+     * True only when the build names a redirect registered for [clientId]. The password grant needs
+     * just a client id, but the browser route (authorize -> code -> token) is refused with
+     * `invalid_grant / session_unresolved` unless the redirect belongs to that client - so a build that
+     * borrows a public Prusa client id offers the form and keeps the Google button off.
+     */
+    val isBrowserSignInConfigured: Boolean
+        get() = isConfigured && BuildConfig.PRINTABLES_OAUTH_REDIRECT_URI.isNotBlank()
 
     /** The stored token, or null when signed out. */
     val stored: PrintablesTokens?
@@ -224,7 +233,7 @@ class PrintablesAuth(
      * released app posts the same `state` back, so step 2 can check it).
      */
     fun startSignIn(): String? {
-        if (!isConfigured) return null
+        if (!isBrowserSignInConfigured) return null
         val verifier = newCodeVerifier(random)
         val state = newCodeVerifier(random)
         prefs
