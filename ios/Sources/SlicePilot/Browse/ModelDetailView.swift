@@ -60,6 +60,9 @@ struct ModelDetailView: View {
                 bambuSigningIn: browser.state.bambuSigningIn,
                 bambuNeedsCode: browser.state.bambuNeedsCode,
                 bambuPendingEmail: browser.state.bambuPendingEmail,
+                printablesSignedIn: browser.state.printablesSignedIn,
+                printablesSigningIn: browser.state.printablesSigningIn,
+                printablesEmail: browser.state.printablesEmail,
                 nexprintSignedIn: nexprintSignedIn,
                 onBack: { browser.closeDetail() },
                 onDownload: { file in
@@ -79,6 +82,12 @@ struct ModelDetailView: View {
                 onCustomize: { customizing = true },
                 onBambuVerify: { code, onDone in browser.bambuVerify(code, onDone: onDone) },
                 onBambuUseAnotherAccount: { browser.bambuCancelVerification() },
+                onPrintablesSignIn: { email, password, onDone in
+                    browser.printablesLogin(email, password: password, onDone: onDone)
+                },
+                onPrintablesGoogleSignIn: browser.printablesOauthConfigured
+                    ? { onDone in startPrintablesGoogleSignIn(onDone: onDone) }
+                    : nil,
                 nexprintGoogleAvailable: nexprintGoogleAvailable,
                 onNexprintSignIn: onNexprintSignIn,
                 onNexprintSendEmailCode: onNexprintSendEmailCode,
@@ -128,6 +137,28 @@ struct ModelDetailView: View {
                         }
                     )
                 }
+            }
+        }
+    }
+
+    /// Printables' Google route (Android `printablesStartGoogleSignIn`): Prusa Account's own
+    /// `/login/google` page does the provider hop and answers on the registered redirect with a code,
+    /// which `ASWebAuthenticationSession` catches by its scheme - no URL-scheme registration needed.
+    private func startPrintablesGoogleSignIn(onDone: @escaping () -> Void) {
+        guard let url = browser.printablesGoogleSignInURL(),
+              let scheme = browser.printablesCallbackScheme
+        else {
+            browser.setPrintablesError("Google sign-in for Printables isn't configured in this build.")
+            return
+        }
+        Task { @MainActor in
+            do {
+                let callback = try await WebAuthSession.authenticate(url: url, callbackURLScheme: scheme)
+                browser.printablesCompleteSignIn(callbackURL: callback, onDone: onDone)
+            } catch WebAuthSessionError.cancelled {
+                browser.setPrintablesError(nil)
+            } catch {
+                browser.setPrintablesError(error.localizedDescription)
             }
         }
     }
@@ -196,6 +227,9 @@ private struct ModelDetailScreen: View {
     let bambuSigningIn: Bool
     let bambuNeedsCode: Bool
     let bambuPendingEmail: String
+    let printablesSignedIn: Bool
+    let printablesSigningIn: Bool
+    let printablesEmail: String
     let nexprintSignedIn: Bool
     let onBack: () -> Void
     let onDownload: (ModelFile) -> Void
@@ -205,6 +239,9 @@ private struct ModelDetailScreen: View {
     let onCustomize: () -> Void
     let onBambuVerify: (String, @escaping () -> Void) -> Void
     let onBambuUseAnotherAccount: () -> Void
+    /// Prusa Account for Printables: a form (password grant) and, when configured, Google.
+    let onPrintablesSignIn: (String, String, @escaping () -> Void) -> Void
+    let onPrintablesGoogleSignIn: ((@escaping () -> Void) -> Void)?
     let nexprintGoogleAvailable: Bool
     let onNexprintSignIn: (String, String, @escaping (String?) -> Void) -> Void
     let onNexprintSendEmailCode: ((String, @escaping (String?) -> Void) -> Void)?
@@ -231,13 +268,16 @@ private struct ModelDetailScreen: View {
     private var listing: ModelListing { detail.listing }
     private var downloading: Bool { downloadingFile != nil }
 
-    /// `signedIn = when (listing.source) { MAKERWORLD -> bambuSignedIn; NEXPRINT ->
-    /// nexprintSignedIn; else -> true }` — "Printables and Thingiverse serve files anonymously".
+    /// `signedIn = when (listing.source) { MAKERWORLD -> bambuSignedIn; PRINTABLES ->
+    /// printablesSignedIn; NEXPRINT -> nexprintSignedIn; else -> true }` — Printables joined the
+    /// account-gated sources once its API stopped handing files to anonymous callers; Thingiverse is
+    /// the one that still answers openly.
     private var signedIn: Bool {
         switch ModelSource.from(id: listing.source) {
         case .makerWorld: bambuSignedIn
+        case .printables: printablesSignedIn
         case .nexprint: nexprintSignedIn
-        case .printables, .thingiverse, .none: true
+        case .thingiverse, .none: true
         }
     }
 
@@ -356,7 +396,21 @@ private struct ModelDetailScreen: View {
                             onSignedIn: { openFilePicker() },
                             onDismiss: { signingInFor = nil }
                         )
-                    case .printables, .thingiverse:
+                    case .printables:
+                        PrintablesSignInDialog(
+                            signingIn: printablesSigningIn,
+                            savedEmail: printablesEmail,
+                            error: error,
+                            onSignIn: { mail, pass in onPrintablesSignIn(mail, pass) { completePostSignIn() } },
+                            onGoogleSignIn: onPrintablesGoogleSignIn.map { start in
+                                { start { completePostSignIn() } }
+                            },
+                            onDismiss: {
+                                signingInFor = nil
+                                pendingCustomize = false
+                            }
+                        )
+                    case .thingiverse:
                         EmptyView()
                     }
                 }
@@ -922,6 +976,69 @@ private struct MakerworldSignInDialog: View {
         pendingEmail.isEmpty
             ? "Bambu Lab has emailed a \(Self.bambuCodeDigits)-digit sign-in code to your account. Enter it below."
             : "Bambu Lab has emailed a \(Self.bambuCodeDigits)-digit sign-in code to \(pendingEmail). Enter it below."
+    }
+}
+
+/// Printables' wall (Android `PrintablesSignInDialog`): the credentials stage of `SignInDialog` with
+/// nothing to switch to - the Prusa Account has no emailed-code sign-in, only a password or the
+/// provider's own Google page.
+private struct PrintablesSignInDialog: View {
+    let signingIn: Bool
+    let savedEmail: String
+    let error: String?
+    let onSignIn: (String, String) -> Void
+    let onGoogleSignIn: (() -> Void)?
+    let onDismiss: () -> Void
+
+    @State private var email: String
+    @State private var password = ""
+    /// The shared error channel can still hold an older failure, so show it only after an attempt.
+    @State private var attempted = false
+
+    init(
+        signingIn: Bool,
+        savedEmail: String,
+        error: String?,
+        onSignIn: @escaping (String, String) -> Void,
+        onGoogleSignIn: (() -> Void)?,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.signingIn = signingIn
+        self.savedEmail = savedEmail
+        self.error = error
+        self.onSignIn = onSignIn
+        self.onGoogleSignIn = onGoogleSignIn
+        self.onDismiss = onDismiss
+        _email = State(initialValue: savedEmail)
+    }
+
+    var body: some View {
+        SignInDialog(
+            title: "Sign in to Printables",
+            symbol: "person.fill",
+            message: "Printables now asks for a Prusa Account before it hands out files - sign in once and downloads stop asking.",
+            stage: .credentials,
+            emailLabel: "Prusa Account email",
+            email: email,
+            onEmail: { email = $0 },
+            password: password,
+            onPassword: { password = $0 },
+            busy: signingIn,
+            error: attempted ? error : nil,
+            submitLabel: "Sign in",
+            canSubmit: !email.trimmingCharacters(in: .whitespaces).isEmpty && !password.isEmpty,
+            onSubmit: {
+                attempted = true
+                onSignIn(email, password)
+            },
+            onDismiss: onDismiss,
+            onGoogleSignIn: onGoogleSignIn.map { start in
+                {
+                    attempted = true
+                    start()
+                }
+            }
+        )
     }
 }
 

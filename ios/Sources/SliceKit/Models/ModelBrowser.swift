@@ -358,6 +358,13 @@ public struct BrowseState: Hashable, Sendable {
     public var bambuNeedsCode: Bool = false
     public var bambuPendingEmail: String = ""
 
+    /// Printables' Prusa Account (Android `BrowseState.printablesSignedIn/SigningIn/Email`): a download
+    /// needs the bearer since Printables stopped handing files to anonymous callers.
+    public var printablesSignedIn: Bool = false
+    public var printablesSigningIn: Bool = false
+    /// The account last used, offered back by the form. The password is never kept.
+    public var printablesEmail: String = ""
+
     /// Recent search queries, newest first (persisted in `UserDefaults`).
     public var searchHistory: [String] = []
 
@@ -466,6 +473,7 @@ public final class ModelBrowser: ObservableObject {
 
     private let defaults: UserDefaults
     private var bambuToken: String = ""
+    private let printablesAuth: PrintablesAuth
     public let customizer: MakerworldCustomizer
     private var favoritesCancellable: AnyCancellable?
 
@@ -493,10 +501,14 @@ public final class ModelBrowser: ObservableObject {
         self.favoritesStore = favoritesStore
         self.defaults = defaults
         self.customizer = MakerworldCustomizer(defaults: defaults)
+        self.printablesAuth = PrintablesAuth(defaults: defaults)
         let savedTv = (defaults.string(forKey: Self.thingiverseTokenKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         self.thingiverseToken = savedTv.isEmpty ? BuildSecrets.shared.thingiverseToken : savedTv
         self.bambuToken = defaults.string(forKey: Self.bambuTokenKey) ?? ""
         self.state.bambuSignedIn = !self.bambuToken.isEmpty
+        // An expired token still counts as signed in: a download refreshes it first.
+        self.state.printablesSignedIn = self.printablesAuth.stored != nil
+        self.state.printablesEmail = self.printablesAuth.savedEmail
         self.state.searchHistory = defaults.stringArray(forKey: Self.searchHistoryKey) ?? []
         self.favorites = favoritesStore.entries
         self.favoritesCancellable = favoritesStore.$entries
@@ -897,10 +909,12 @@ public final class ModelBrowser: ObservableObject {
 
         let task = Task { [weak self] in
             do {
+                let pToken = try await self?.printablesBearer(for: file) ?? ""
                 let localURL = try await Self.downloadToCache(
                     file,
                     bambuToken: bToken,
                     cloudToken: cToken,
+                    printablesToken: pToken,
                     onProgress: { _ in }
                 )
                 await MainActor.run {
@@ -944,10 +958,12 @@ public final class ModelBrowser: ObservableObject {
 
         let task = Task { [weak self] in
             do {
+                let pToken = try await self?.printablesBearer(for: file) ?? ""
                 let localURL = try await Self.downloadToCache(
                     file,
                     bambuToken: bToken,
                     cloudToken: cToken,
+                    printablesToken: pToken,
                     onProgress: { [weak self] pct in
                         Task { @MainActor [weak self] in
                             guard let self, self.state.downloadingFile == file.name else { return }
@@ -1057,6 +1073,92 @@ public final class ModelBrowser: ObservableObject {
     public func bambuCancelVerification() {
         state.bambuNeedsCode = false
         state.bambuPendingEmail = ""
+    }
+
+    // --- Printables: one Prusa Account credential (Android `ModelBrowser.printables*`) ---------
+
+    /// True when this build can run the browser (Google) sign-in: a client id and its redirect.
+    public var printablesOauthConfigured: Bool { printablesAuth.isBrowserSignInConfigured }
+
+    /// The scheme `ASWebAuthenticationSession` waits for on the Prusa redirect.
+    public var printablesCallbackScheme: String? { printablesAuth.callbackScheme }
+
+    private func printablesAdopt(_ tokens: PrintablesTokens?) {
+        printablesAuth.save(tokens)
+        state.printablesSignedIn = !(tokens?.accessToken.isEmpty ?? true)
+        state.printablesSigningIn = false
+        state.error = nil
+    }
+
+    /// Email + password. `onDone` runs after a success so the picker the user asked for opens; a
+    /// wrong password shows the account's own sentence and keeps the previous token.
+    public func printablesLogin(_ email: String, password: String, onDone: @escaping () -> Void = {}) {
+        guard !state.printablesSigningIn else { return }
+        state.printablesSigningIn = true
+        state.error = nil
+        let auth = printablesAuth
+        Task { [weak self] in
+            let result = await auth.login(email: email, password: password)
+            guard let self else { return }
+            switch result {
+            case let .success(tokens):
+                self.printablesAdopt(tokens)
+                self.state.printablesEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+                FirebaseTelemetry.logEvent("printables_login_success", parameters: ["method": "password"])
+                onDone()
+            case let .failure(message):
+                self.state.printablesSigningIn = false
+                self.state.error = message
+            }
+        }
+    }
+
+    /// Step 1 of the Google route: a fresh PKCE authorize URL entered through Prusa Account's
+    /// `/login/google`. The caller opens it in `ASWebAuthenticationSession`.
+    public func printablesGoogleSignInURL() -> URL? {
+        guard !state.printablesSigningIn else { return nil }
+        state.error = nil
+        return printablesAuth.startSignIn(service: "google")
+    }
+
+    /// The browser's answer: spend the code at `/o/token/` and adopt the token.
+    public func printablesCompleteSignIn(callbackURL: URL, onDone: @escaping () -> Void = {}) {
+        state.printablesSigningIn = true
+        let auth = printablesAuth
+        Task { [weak self] in
+            let tokens = await auth.completeSignIn(callbackURL: callbackURL.absoluteString)
+            guard let self else { return }
+            if let tokens {
+                self.printablesAdopt(tokens)
+                self.state.printablesEmail = auth.savedEmail
+                FirebaseTelemetry.logEvent("printables_login_success", parameters: ["method": "google"])
+                onDone()
+            } else {
+                self.state.printablesSigningIn = false
+                self.state.error = "Prusa Account did not finish the sign-in."
+            }
+        }
+    }
+
+    public func setPrintablesError(_ error: String?) {
+        state.printablesSigningIn = false
+        state.error = error
+    }
+
+    /// Forgets the Prusa Account; the source stays browsable, only downloads ask again.
+    public func printablesSignOut() {
+        printablesAdopt(nil)
+        state.printablesEmail = ""
+    }
+
+    /// The bearer a Printables download needs (`printablesEnsureFreshToken`): Prusa access tokens are
+    /// short-lived, so an expired one is refreshed first; a refused refresh signs out so the sheet asks again.
+    fileprivate func printablesBearer(for file: ModelFile) async throws -> String {
+        guard file.url.hasPrefix("printables://"), let stored = printablesAuth.stored else { return "" }
+        if !stored.isExpired(now: Int64(Date().timeIntervalSince1970 * 1000)) { return stored.accessToken }
+        if let fresh = await printablesAuth.refresh() { return fresh.accessToken }
+        printablesAdopt(nil)
+        throw ModelBrowserError.message("Your Printables sign-in expired - sign in again to download.")
     }
 
     public func setBambuSigningIn(_ signingIn: Bool, error: String? = nil) {
@@ -1238,12 +1340,13 @@ public final class ModelBrowser: ObservableObject {
     private nonisolated static func resolveDownloadURL(
         _ file: ModelFile,
         bambuToken: String,
-        cloudToken: String?
+        cloudToken: String?,
+        printablesToken: String = ""
     ) async throws -> String {
         if file.url.hasPrefix("printables://file/") {
             let parts = file.url.dropFirst("printables://file/".count).split(separator: "/").map(String.init)
             guard parts.count >= 3 else { throw ModelBrowserError.message("Bad Printables file reference.") }
-            return try await PrintablesAPI.downloadLink(printId: parts[0], fileId: parts[1], fileType: parts[2])
+            return try await PrintablesAPI.downloadLink(printId: parts[0], fileId: parts[1], fileType: parts[2], token: printablesToken)
         }
         if file.url.hasPrefix("nexprint://file/") {
             let parts = file.url.dropFirst("nexprint://file/".count).split(separator: "/").map(String.init)
@@ -1261,9 +1364,12 @@ public final class ModelBrowser: ObservableObject {
         _ file: ModelFile,
         bambuToken: String,
         cloudToken: String?,
+        printablesToken: String = "",
         onProgress: @escaping @Sendable (Int) -> Void
     ) async throws -> URL {
-        let resolved = try await resolveDownloadURL(file, bambuToken: bambuToken, cloudToken: cloudToken)
+        let resolved = try await resolveDownloadURL(
+            file, bambuToken: bambuToken, cloudToken: cloudToken, printablesToken: printablesToken
+        )
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let downloadsDir = caches.appendingPathComponent("downloads", isDirectory: true)
         let safeName = ModelBrowserHTTP.sanitizeFilename(file.name)

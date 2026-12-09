@@ -21,6 +21,10 @@ public struct BuildSecrets: Sendable {
     public let bambuLoginAesKeyAlt: String
     public let bambuLoginAesIv: String
     public let thingiverseToken: String
+    /// Prusa Account OAuth client for Printables sign-in (`repo/PrintablesAuth.kt`). Empty means no
+    /// sign-in is offered; the redirect turns on the browser (Google) route.
+    public let printablesOauthClientId: String
+    public let printablesOauthRedirectUri: String
 
     public static let shared: BuildSecrets = load()
 
@@ -54,7 +58,9 @@ public struct BuildSecrets: Sendable {
             bambuLoginAesKey: val("BAMBU_LOGIN_AES_KEY"),
             bambuLoginAesKeyAlt: val("BAMBU_LOGIN_AES_KEY_ALT"),
             bambuLoginAesIv: val("BAMBU_LOGIN_AES_IV"),
-            thingiverseToken: tvIos.isEmpty ? tvDefault : tvIos
+            thingiverseToken: tvIos.isEmpty ? tvDefault : tvIos,
+            printablesOauthClientId: val("PRINTABLES_OAUTH_CLIENT_ID"),
+            printablesOauthRedirectUri: val("PRINTABLES_OAUTH_REDIRECT_URI")
         )
     }
 }

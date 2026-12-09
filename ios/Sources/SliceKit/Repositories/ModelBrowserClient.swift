@@ -364,7 +364,8 @@ enum PrintablesAPI {
     private static func post(
         operation: String,
         query: String,
-        variables: [String: Any]
+        variables: [String: Any],
+        token: String = ""
     ) async throws -> [String: Any] {
         let body: [String: Any] = [
             "operationName": operation,
@@ -374,7 +375,7 @@ enum PrintablesAPI {
         let (data, code) = try await ModelBrowserHTTP.postJSON(
             urlString: endpoint,
             body: body,
-            headers: headers
+            headers: token.isEmpty ? headers : headers.merging(["Authorization": "Bearer \(token)"]) { _, new in new }
         )
         guard (200...299).contains(code) else {
             throw ModelBrowserError.message("Printables returned HTTP \(code)")
@@ -508,10 +509,13 @@ enum PrintablesAPI {
         )
     }
 
-    static func downloadLink(printId: String, fileId: String, fileType: String) async throws -> String {
+    /// `getDownloadLink` answers `turnstile_verification_failed` to an anonymous caller; the Prusa
+    /// Account bearer (`PrintablesAuth`) is the other proof it accepts. The turnstile arguments are in
+    /// the schema now, so they are declared (and left null) like Android's `PrintablesApi.kt`.
+    static func downloadLink(printId: String, fileId: String, fileType: String, token: String = "") async throws -> String {
         let mutation = """
-        mutation GetDownloadLink($id: ID!, $modelId: ID!, $fileType: DownloadFileTypeEnum!, $source: DownloadSourceEnum!) {
-          getDownloadLink(id: $id, printId: $modelId, fileType: $fileType, source: $source) {
+        mutation GetDownloadLink($id: ID!, $modelId: ID!, $fileType: DownloadFileTypeEnum!, $source: DownloadSourceEnum!, $turnstileToken: String, $turnstileError: String) {
+          getDownloadLink(id: $id, printId: $modelId, fileType: $fileType, source: $source, turnstileToken: $turnstileToken, turnstileError: $turnstileError) {
             ok
             errors { field messages }
             output { link }
@@ -527,7 +531,8 @@ enum PrintablesAPI {
                 "modelId": printId,
                 "fileType": fileType,
                 "source": "model_detail",
-            ]
+            ],
+            token: token
         )
         let res = data["getDownloadLink"] as? [String: Any]
         let ok = ModelBrowserHTTP.boolValue(res?["ok"])
