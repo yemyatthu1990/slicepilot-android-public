@@ -673,22 +673,22 @@ struct PrintSetupView: View {
             (.face, "Face", "square.on.square", false),
         ]
         return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 ForEach(items, id: \.0) { tool, label, icon, active in
                     Button {
                         initialPoseTool = tool
                         fullscreen = true
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 4) {
                             Image(systemName: icon)
                                 .font(.system(size: 11, weight: .semibold))
                             Text(label)
-                                .font(.system(size: 12, weight: active ? .bold : .medium))
+                                .font(.system(size: 11.5, weight: active ? .bold : .medium))
                                 .lineLimit(1)
                                 .fixedSize()
                         }
                         .foregroundStyle(active ? colors.onSecondaryContainer : colors.onSurface)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 8.5)
                         .padding(.vertical, 6)
                         .background(
                             active ? colors.secondaryContainer : colors.surfaceVariant.opacity(0.55),

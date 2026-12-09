@@ -36,13 +36,13 @@ struct ModelFindFeed: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.md) {
             if layoutSpec.inlineSearchAndChips {
-                HStack(spacing: Space.md) {
+                HStack(spacing: Space.sm) {
                     searchField
-                        .frame(maxWidth: 420)
+                        .frame(maxWidth: 330)
                     filterChips
                 }
                 recentSearchesCard
-                    .frame(maxWidth: 420)
+                    .frame(maxWidth: 330)
             } else {
                 searchField
                 recentSearchesCard
