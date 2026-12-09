@@ -296,6 +296,26 @@ private struct CloudMessageBannerHost: View {
     @Environment(\.appColorScheme) private var colors
 
     var body: some View {
+        // The ZStack this sits in is stretched under the status bar by the TabView, so a plain
+        // top-aligned banner lands behind the Dynamic Island. Pin to the real top inset instead.
+        GeometryReader { proxy in
+            banner
+                .padding(.top, max(proxy.safeAreaInsets.top, Self.windowTopInset))
+                .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .ignoresSafeArea(edges: .top)
+    }
+
+    /// The key window's top inset, for hosts where SwiftUI reports none to this layer.
+    private static var windowTopInset: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .safeAreaInsets.top ?? 0
+    }
+
+    private var banner: some View {
         Group {
             if let message = printer.cloudMessage {
                 HStack(spacing: Space.sm) {
