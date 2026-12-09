@@ -90,6 +90,10 @@ DESKTOP-CLASS ON-DEVICE SLICING ENGINE
 
 SlicePilot is an independent app. SlicePilot is not affiliated with, endorsed by, or sponsored by MakerWorld, Bambu Lab, Printables, Prusa Research, Thingiverse, Nexprint, OpenCentauri, or Elegoo. All trademarks belong to their respective owners.
 
+## What's new (1.16.0)
+• Printables downloads work again: Printables now requires a Prusa Account, so you can sign in with email and password or with Google right from the model page
+• Your Printables sign-in stays active and renews itself, so downloads stop asking
+
 ## What's new (1.15.3)
 • Fixed Elegoo Cloud sign-in logging users out of the Elegoo Matrix app by using a separate web session slot and Android MQTT client ID
 • Added remote cloud session configuration for faster recovery if Elegoo updates cloud client settings

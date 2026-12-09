@@ -41,6 +41,21 @@ class WhatsNewCatalogTest {
     }
 
     @Test
+    fun upgradeFrom1153To1160ShowsThePrintablesSignIn() {
+        val result =
+            WhatsNewCatalog.resolve(
+                currentVersionCode = 73,
+                currentVersionName = "1.16.0-android",
+                previousVersionCode = 72,
+                previousVersionName = "1.15.3-android",
+                isUpgradedFromUntrackedVersion = false,
+            )
+        assertNotNull(result)
+        assertEquals(listOf(73), result!!.entries.map { it.versionCode })
+        assertEquals(WhatsNewIcon.PRINTABLES_SIGN_IN, result.entries.single().icon)
+    }
+
+    @Test
     fun upgradeFromTrackedPreviousVersionShowsOnlyDelta() {
         val result =
             WhatsNewCatalog.resolve(

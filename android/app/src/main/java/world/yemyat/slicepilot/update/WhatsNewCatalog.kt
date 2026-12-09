@@ -11,6 +11,7 @@ enum class WhatsNewIcon {
     AUTO_ORIENT_PRESETS,
     MODEL_RESIZE,
     BED_LEVELING,
+    PRINTABLES_SIGN_IN,
 }
 
 data class WhatsNewEntry(
@@ -43,6 +44,16 @@ object WhatsNewCatalog {
 
     val ENTRIES: List<WhatsNewEntry> =
         listOf(
+            WhatsNewEntry(
+                versionCode = 73,
+                versionLabel = "v1.16",
+                title = "Printables Downloads Are Back",
+                description =
+                    "Printables now requires a Prusa Account to download files. Sign in once from any " +
+                        "Printables model with email and password or with Google, and downloads keep working.",
+                icon = WhatsNewIcon.PRINTABLES_SIGN_IN,
+                badge = "FIXED",
+            ),
             WhatsNewEntry(
                 versionCode = 69,
                 versionLabel = "v1.15",
