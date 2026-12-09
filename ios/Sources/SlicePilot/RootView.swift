@@ -62,7 +62,6 @@ struct RootView: View {
             TabView(selection: $selection) {
                 HomeView(
                     vm: home,
-                    onStartDemo: { startDemoSetup() },
                     animateBackground: animateAmbient && selection == .home
                 )
                     .tabItem { Label(Tab.home.title, systemImage: Tab.home.symbol) }
@@ -117,6 +116,8 @@ struct RootView: View {
             }
 
             GlobalDownloadBannerHost(browser: home.browser)
+
+            CloudMessageBannerHost(printer: home.printer, onSignIn: { home.openConnect() })
         }
         .background(
             ModelDetailOverlayHost(
@@ -129,7 +130,6 @@ struct RootView: View {
             HomeRouteDestination(
                 route: route,
                 vm: home,
-                onStartDemo: { startDemoSetup() },
                 onLocalFilePicked: { url in openExternalURL(url) }
             )
         }
@@ -245,17 +245,6 @@ struct RootView: View {
         showPrintSetup = true
     }
 
-    /// Demo mode entry from `ConnectSheet`: select a 0.4 mm Centauri Carbon profile, load the
-    /// bundled `demo/test_cube.stl`, and open Print setup so real slicing is 1 tap away.
-    private func startDemoSetup() {
-        expandedSource = nil
-        ensureDefaultPrinterProfile()
-        if let cube = SliceEngine.bundledDemoCubeURL {
-            home.selectModel(at: cube)
-        }
-        showPrintSetup = true
-    }
-
     private func ensureDefaultPrinterProfile() {
         if let current = printSetup.config.printer, !current.isEmpty {
             if home.slicerProfile == nil {
@@ -295,6 +284,56 @@ private struct LiveSourceListHost: View {
             onOpen: { browser.openDetail($0) }
         )
         .background(colors.background)
+    }
+}
+
+/// Port of Android `MainActivity`'s `cloudMessage` snackbar: a short notice, and when Elegoo
+/// evicted our session (`cloudReconnectNeeded`) a "Sign in" action that reopens the connect sheet.
+private struct CloudMessageBannerHost: View {
+    @ObservedObject var printer: PrinterViewModel
+    var onSignIn: () -> Void
+
+    @Environment(\.appColorScheme) private var colors
+
+    var body: some View {
+        Group {
+            if let message = printer.cloudMessage {
+                HStack(spacing: Space.sm) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(colors.onErrorContainer)
+                    Text(message)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(colors.onErrorContainer)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if printer.cloudReconnectNeeded {
+                        Button("Sign in") {
+                            printer.consumeCloudMessage()
+                            onSignIn()
+                        }
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(colors.primary)
+                    }
+                    Button {
+                        printer.consumeCloudMessage()
+                    } label: {
+                        Image(systemName: "xmark").font(.system(size: 12, weight: .bold))
+                    }
+                    .foregroundStyle(colors.onErrorContainer)
+                    .accessibilityLabel("Dismiss")
+                }
+                .padding(.horizontal, Space.md)
+                .padding(.vertical, Space.sm)
+                .background(colors.errorContainer, in: RoundedRectangle(cornerRadius: Radius.sm, style: .circular))
+                .padding(.horizontal, Space.md)
+                .padding(.top, Space.xs)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .task(id: message) {
+                    try? await Task.sleep(nanoseconds: 10_000_000_000)
+                    if !Task.isCancelled { printer.consumeCloudMessage() }
+                }
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: printer.cloudMessage)
     }
 }
 

@@ -310,6 +310,19 @@ public final class ElegooCloudClient: @unchecked Sendable {
         set { defaults.set(Int(newValue), forKey: Self.kAccessExpire) }
     }
 
+    /// Port of Android `CloudAuthClient.isAuthFailure`: does this error mean the cloud dropped our
+    /// session (Elegoo allows one active login per account) rather than a transient network fault?
+    public static func isAuthFailure(_ message: String) -> Bool {
+        let m = message.lowercased()
+        let needles = [
+            "http 401", "http 403", "code 401", "code 403", "unauthorized", "session expired",
+            "token invalid", "invalid token", "not logged in",
+            // The China region answers in Chinese, e.g. "账号未登录" once the session was dropped.
+            "未登录", "登录失效", "登录已失效", "登录已过期", "登录状态已失效", "登录超时", "请重新登录", "身份验证失败",
+        ]
+        return needles.contains { m.contains($0) }
+    }
+
     public func logout() {
         for key in [Self.kAccessToken, Self.kRefreshToken, Self.kTokenClientId, Self.kAccessExpire, Self.kUserId, Self.kNickname, Self.kEmail] {
             defaults.removeObject(forKey: key)
@@ -515,7 +528,9 @@ public final class ElegooCloudClient: @unchecked Sendable {
         )
         guard Self.isSuccess(json) else {
             let msg = ModelBrowserHTTP.stringValue(json["msg"]) ?? "Device list failed."
-            throw CloudClientError.message(msg)
+            // Keep the body code so `isAuthFailure` sees "code 401" when the session was dropped.
+            let code = ModelBrowserHTTP.intValue(json["code"]).map { " (code \($0))" } ?? ""
+            throw CloudClientError.message(msg + code)
         }
         let arr: [[String: Any]]
         if let direct = json["data"] as? [[String: Any]] {

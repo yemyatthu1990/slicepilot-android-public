@@ -58,7 +58,13 @@ public final class PrinterViewModel: ObservableObject {
     private let cloudRtc: CloudRtcCamera
     public let printNotifications: PrintNotificationManager
 
-    @Published public var cloudLoggedIn: Bool = false
+    @Published public var cloudLoggedIn: Bool = false {
+        didSet { if cloudLoggedIn { cloudReconnectNeeded = false } }
+    }
+    /// One-shot notice for the shell to show (Android's `cloudMessage` snackbar).
+    @Published public var cloudMessage: String?
+    /// True when the Elegoo cloud evicted our session, so the notice offers a "Sign in" action.
+    @Published public var cloudReconnectNeeded: Bool = false
     @Published public var cloudEmail: String = ""
     @Published public var cloudMqttConnected: Bool = false
     @Published public var cloudPrinters: [CloudPrinter] = []
@@ -257,8 +263,24 @@ public final class PrinterViewModel: ObservableObject {
             }
             await startCloudMqttIfNeeded()
         } catch {
-            // Keep prior state on transient network failure.
+            // Keep prior state on transient network failure, but a dropped session is not transient.
+            if ElegooCloudClient.isAuthFailure(error.localizedDescription) {
+                handleCloudSessionEvicted()
+            }
         }
+    }
+
+    /// Port of Android `handleCloudSessionEvicted`: Elegoo only allows one session per account, so
+    /// signing in elsewhere (Matrix, desktop) kills this one. Sign out locally and say why.
+    private func handleCloudSessionEvicted() {
+        guard cloudClient.isLoggedIn, !demoMode else { return }
+        cloudLogout()
+        cloudReconnectNeeded = true
+        cloudMessage = "Signed out — Elegoo allows one active session at a time"
+    }
+
+    public func consumeCloudMessage() {
+        cloudMessage = nil
     }
 
     public func cloudLogout() {
@@ -733,6 +755,9 @@ public final class PrinterViewModel: ObservableObject {
 
     /// Re-syncs active monitor and restarts camera if any surface (`printerTab` or `printMonitor`) is visible.
     public func onAppForegrounded(cameraVisible: Bool = false) {
+        if cloudClient.isLoggedIn, !demoMode {
+            Task { [weak self] in await self?.refreshCloudPrinters() }
+        }
         if selectedPrinter != nil {
             if printStatus?.live != true {
                 watchingPrinterId = nil
