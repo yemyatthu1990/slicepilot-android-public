@@ -12,7 +12,6 @@ import UniformTypeIdentifiers
 /// itself, so the only action that needs to float is opening a file from this device."
 struct HomeView: View {
     @ObservedObject var vm: HomeViewModel
-    var onStartDemo: (() -> Void)? = nil
     var animateBackground: Bool = true
     @Environment(\.appColorScheme) private var colors
 
@@ -428,7 +427,6 @@ private struct ScrollOffsetKey: PreferenceKey {
 struct HomeRouteDestination: View {
     let route: HomeRoute
     @ObservedObject var vm: HomeViewModel
-    var onStartDemo: (() -> Void)? = nil
     var onLocalFilePicked: ((URL) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appColorScheme) private var colors
@@ -480,8 +478,7 @@ struct HomeRouteDestination: View {
         case .connect:
             ConnectSheet(
                 home: vm,
-                onDismiss: { dismiss() },
-                onStartDemo: onStartDemo
+                onDismiss: { dismiss() }
             )
         case .printMonitor:
             PrintMonitorView(

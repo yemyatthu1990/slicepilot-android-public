@@ -18,7 +18,6 @@ struct ConnectSheet: View {
     @ObservedObject var home: HomeViewModel
     @ObservedObject var printerVM: PrinterViewModel
     var onDismiss: () -> Void
-    var onStartDemo: (() -> Void)? = nil
 
     @Environment(\.appColorScheme) private var colors
 
@@ -51,11 +50,10 @@ struct ConnectSheet: View {
     @State private var accessCodePromptText: String = ""
     @State private var showFilamentPicker: Bool = false
 
-    init(home: HomeViewModel, onDismiss: @escaping () -> Void, onStartDemo: (() -> Void)? = nil) {
+    init(home: HomeViewModel, onDismiss: @escaping () -> Void) {
         self.home = home
         self.printerVM = home.printer
         self.onDismiss = onDismiss
-        self.onStartDemo = onStartDemo
     }
 
     var body: some View {
@@ -85,32 +83,6 @@ struct ConnectSheet: View {
                     cloudSection
                 } else {
                     localNetworkSection
-                }
-
-                // Quick Demo entry (matches Android's demo mode for trying real on-device slicing).
-                if !printerVM.demoMode {
-                    Divider().overlay(colors.outlineVariant.opacity(0.5))
-                    BrandCard(contentPadding: 14) {
-                        VStack(alignment: .leading, spacing: Space.sm) {
-                            BrandSectionLabel(text: "Try without a printer")
-                            Text("Connect a demo Centauri Carbon 2 and load the test cube to run a real on-device slice.")
-                                .font(.system(size: 12))
-                                .foregroundStyle(colors.onSurfaceVariant)
-                            BrandButton(
-                                text: "Try demo printer (Centauri Carbon 2)",
-                                onClick: {
-                                    printerVM.enterDemoMode()
-                                    onStartDemo?()
-                                    onDismiss()
-                                },
-                                role: .Tonal,
-                                icon: "cube.fill",
-                                height: ButtonSize.Small,
-                                fullWidth: true
-                            )
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
                 }
 
                 Spacer().frame(height: Space.md)
