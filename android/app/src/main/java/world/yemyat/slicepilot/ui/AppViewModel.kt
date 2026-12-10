@@ -870,12 +870,26 @@ class AppViewModel(
         if (autoResumeOnPause) monitor.armAutoResume()
         printMonitorJob =
             viewModelScope.launch {
+                val isCc1 = monitor === lanPrintMonitorCc1
+                // CC1 Canvas/AMS filament (Cmd 324) shares spool info like the CC2's
+                // MQTT canvas report; feed the same filament store. Launched before the
+                // status collect below, which never returns.
+                if (isCc1) {
+                    launch {
+                        lanPrintMonitorCc1.filament.collect { f ->
+                            if (f != null && (f.present || f.trays.isNotEmpty())) {
+                                applyFilament(resolvedSerial, ip, f)
+                            }
+                        }
+                    }
+                }
                 var ok = monitor.start(ip, resolvedSerial, accessCode)
                 // The CC2 MQTT broker keeps dead sessions (e.g. from a force-killed app)
                 // for tens of seconds and answers "too many clients" meanwhile — back off
-                // long enough (≈20 s total) for the broker to free the slots.
+                // long enough (≈20 s total) for the broker to free the slots. The CC1
+                // monitor keeps reconnecting on its own after a failed start.
                 for (attempt in 0 until 4) {
-                    if (ok || !isActive) break
+                    if (ok || isCc1 || !isActive) break
                     delay(longArrayOf(1500, 3000, 5000, 8000)[attempt])
                     ok = monitor.start(ip, resolvedSerial, accessCode)
                 }
@@ -893,15 +907,10 @@ class AppViewModel(
                         world.yemyat.slicepilot.cloud.PrintStatus(
                             state = world.yemyat.slicepilot.cloud.PrintJobState.CONNECTING,
                         )
-                }
-                // CC1 Canvas/AMS filament (Cmd 324) shares spool info like the CC2's
-                // MQTT canvas report; feed the same filament store.
-                if (monitor === lanPrintMonitorCc1) {
-                    launch {
-                        lanPrintMonitorCc1.filament.collect { f ->
-                            if (f != null && (f.present || f.trays.isNotEmpty())) {
-                                applyFilament(resolvedSerial, ip, f)
-                            }
+                    // The CC1 is still reconnecting: show its status once the printer answers.
+                    if (isCc1) {
+                        monitor.status.collect { incoming ->
+                            if (incoming != null) _printStatus.value = applyLightHold(_printStatus.value, incoming)
                         }
                     }
                 }

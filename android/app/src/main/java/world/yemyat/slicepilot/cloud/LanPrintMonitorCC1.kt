@@ -86,25 +86,49 @@ class LanPrintMonitorCC1 : PrintMonitor {
             reconnectJob = null
             val ok = connectOnce(ip)
             if (!ok) {
-                EventNotifier.trackError("lan_cc1_monitor_connect_failed")
-                shutdown()
+                // Usually the printer is just off or asleep. Report it once per start (not once
+                // per retry), keep the monitor running, and reconnect in the background so
+                // status appears as soon as the printer comes online. Idle monitoring is
+                // stopped when the app is backgrounded, so this never polls in the background.
+                reportConnectFailure(lastFailure)
+                scheduleReconnect()
             }
             ok
         }
 
+    @Volatile private var lastFailure: Throwable? = null
+
+    private fun reportConnectFailure(t: Throwable?) {
+        if (isUnreachable(t)) {
+            EventNotifier.trackEvent(
+                "lan_cc1_printer_unreachable",
+                mapOf("reason" to (t?.javaClass?.simpleName ?: "Timeout")),
+            )
+        } else {
+            EventNotifier.trackError("lan_cc1_monitor_connect_failed", t)
+        }
+    }
+
     private suspend fun connectOnce(ip: String): Boolean {
         val opened = CompletableDeferred<Boolean>()
         var connected = false
+        lastFailure = null
         try {
             ws?.close(1000, null)
         } catch (_: Exception) {}
         val request = Request.Builder().url("ws://$ip:$CC1_WS_PORT/websocket").build()
-        ws = http.newWebSocket(request, object : WebSocketListener() {
+        val socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                // A handshake that finishes after connectOnce gave up, or after shutdown(),
+                // must not start polling.
+                if (!opened.complete(true) || !running) {
+                    webSocket.cancel()
+                    return
+                }
+                ws = webSocket
                 Log.i(TAG, "CC1 ws connected to $ip")
                 connected = true
                 EventNotifier.trackEvent("lan_cc1_monitor_connected")
-                opened.complete(true)
                 // Subscribe to status pushes and keep one-shot polls as a fallback:
                 // pushes go silent on some firmware states (idle, paused, …).
                 sendCmd(CMD_SUBSCRIBE, JSONObject().put("TimePeriod", 1000))
@@ -141,7 +165,10 @@ class LanPrintMonitorCC1 : PrintMonitor {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (!opened.isCompleted) opened.complete(false)
+                if (!opened.isCompleted) {
+                    lastFailure = t
+                    opened.complete(false)
+                }
                 if (running) Log.d(TAG, "CC1 ws failure: ${t.message}")
                 if (running && connected) {
                     connected = false
@@ -164,7 +191,14 @@ class LanPrintMonitorCC1 : PrintMonitor {
                 }
             }
         })
-        return withTimeoutOrNull(8_000) { opened.await() } ?: false
+        ws = socket
+        val ok = withTimeoutOrNull(8_000) { opened.await() }
+        if (ok == null) {
+            // Timed out: claim the deferred so a late onOpen cancels itself, then drop the socket.
+            opened.complete(false)
+            socket.cancel()
+        }
+        return ok == true
     }
 
     private fun scheduleReconnect() {
@@ -172,7 +206,7 @@ class LanPrintMonitorCC1 : PrintMonitor {
         val ip = currentIp
         if (ip.isBlank()) return
         reconnectJob = scope.launch(Dispatchers.IO) {
-            val backoffs = longArrayOf(2000, 4000, 8000, 12000)
+            val backoffs = longArrayOf(2000, 4000, 8000, 15000, 30000)
             var attempt = 0
             while (isActive && running) {
                 delay(backoffs[minOf(attempt, backoffs.lastIndex)])
@@ -356,6 +390,16 @@ class LanPrintMonitorCC1 : PrintMonitor {
     }
 
     companion object {
+        /** Network-level failures that mean "printer off / asleep / not on this Wi-Fi". */
+        internal fun isUnreachable(t: Throwable?): Boolean =
+            t == null ||
+                t is java.net.ConnectException ||
+                t is java.net.NoRouteToHostException ||
+                t is java.net.SocketTimeoutException ||
+                t is java.net.UnknownHostException ||
+                t is java.io.InterruptedIOException ||
+                (t is java.net.SocketException && t.message.orEmpty().contains("unreachable", ignoreCase = true))
+
         private val oneShotHttp: OkHttpClient by lazy {
             SharedHttpClient.base.newBuilder()
                 .connectTimeout(6, TimeUnit.SECONDS)
