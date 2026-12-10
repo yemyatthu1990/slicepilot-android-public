@@ -45,6 +45,16 @@ object WhatsNewCatalog {
     val ENTRIES: List<WhatsNewEntry> =
         listOf(
             WhatsNewEntry(
+                versionCode = 74,
+                versionLabel = "v1.17",
+                title = "Text That Fits Curved Models",
+                description =
+                    "3D text now wraps onto rounded surfaces like cups and cylinders, and warns you before " +
+                        "slicing if it runs off the edge or an engraving would cut through a thin wall.",
+                icon = WhatsNewIcon.TEXT_ENGRAVE,
+                badge = "IMPROVED",
+            ),
+            WhatsNewEntry(
                 versionCode = 73,
                 versionLabel = "v1.16",
                 title = "Printables Downloads Are Back",

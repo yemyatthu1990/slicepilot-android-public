@@ -90,6 +90,11 @@ DESKTOP-CLASS ON-DEVICE SLICING ENGINE
 
 SlicePilot is an independent app. SlicePilot is not affiliated with, endorsed by, or sponsored by MakerWorld, Bambu Lab, Printables, Prusa Research, Thingiverse, Nexprint, OpenCentauri, or Elegoo. All trademarks belong to their respective owners.
 
+## What's new (1.17.0)
+• 3D text now wraps onto curved surfaces like cups, cylinders and rounded parts instead of floating off them
+• The Text tool warns when text runs past the edge of a face, curves too steeply, or an engraving is deeper than the wall
+• Slicing asks first when text would visibly ruin the print, with a one-tap way back to fix it
+
 ## What's new (1.16.0)
 • Printables downloads work again: Printables now requires a Prusa Account, so you can sign in with email and password or with Google right from the model page
 • Your Printables sign-in stays active and renews itself, so downloads stop asking

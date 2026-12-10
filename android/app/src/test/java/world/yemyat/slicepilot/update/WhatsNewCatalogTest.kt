@@ -41,6 +41,21 @@ class WhatsNewCatalogTest {
     }
 
     @Test
+    fun upgradeFrom1160To1170ShowsCurvedText() {
+        val result =
+            WhatsNewCatalog.resolve(
+                currentVersionCode = 74,
+                currentVersionName = "1.17.0-android",
+                previousVersionCode = 73,
+                previousVersionName = "1.16.0-android",
+                isUpgradedFromUntrackedVersion = false,
+            )
+        assertNotNull(result)
+        assertEquals(listOf(74), result!!.entries.map { it.versionCode })
+        assertEquals(WhatsNewIcon.TEXT_ENGRAVE, result.entries.single().icon)
+    }
+
+    @Test
     fun upgradeFrom1153To1160ShowsThePrintablesSignIn() {
         val result =
             WhatsNewCatalog.resolve(
