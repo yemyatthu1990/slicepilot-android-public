@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import world.yemyat.slicepilot.ui.theme.BrandButton
+import world.yemyat.slicepilot.ui.theme.ButtonRole
 import world.yemyat.slicepilot.ui.theme.BrandCard
 import world.yemyat.slicepilot.ui.theme.LanternGold
 import world.yemyat.slicepilot.ui.theme.Radius
@@ -47,6 +48,7 @@ import world.yemyat.slicepilot.ui.theme.brandPrimaryGradient
 fun ConnectPrinterDialog(
     modelName: String?,
     onConnect: () -> Unit,
+    onSliceOnly: () -> Unit,
     onLater: () -> Unit,
 ) {
     Dialog(onDismissRequest = onLater) {
@@ -102,9 +104,9 @@ fun ConnectPrinterDialog(
                 Spacer(Modifier.height(Space.xs))
                 Text(
                     if (modelName.isNullOrBlank()) {
-                        "No printer is connected. Connect one to set this model up for printing."
+                        "No printer is connected. Connect one to print this model, or slice it now and save the G-code."
                     } else {
-                        "No printer is connected. Connect one to set $modelName up for printing."
+                        "No printer is connected. Connect one to print $modelName, or slice it now and save the G-code."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -117,8 +119,18 @@ fun ConnectPrinterDialog(
                     modifier = Modifier.fillMaxWidth(),
                     height = 54.dp,
                 )
+                Spacer(Modifier.height(Space.sm))
+                // Half of new installs never connected a printer and stopped here. Slicing only
+                // needs a machine profile; the printer is asked for again at Print.
+                BrandButton(
+                    text = "Just slice it",
+                    onClick = onSliceOnly,
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 54.dp,
+                    role = ButtonRole.Secondary,
+                )
                 TextButton(onClick = onLater) {
-                    Text("Choose later", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Not now", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

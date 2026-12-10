@@ -415,6 +415,12 @@ class CloudAuthClient(
             CloudAuthResult.Ok(CloudAuthUser(nickname, email, region))
         }
 
+    /**
+     * Which `clientId` slot the stored session lives in: "current", "legacy" (minted before the
+     * move off Matrix's slot, so a Matrix sign-in still evicts it) or "unknown" (no record).
+     */
+    fun sessionClientSlot(): String = CloudSessionClientId.slotOf(tokenClientId, clientId)
+
     fun isAuthFailure(message: String): Boolean {
         val m = message.lowercase()
         return m.contains("http 401") ||

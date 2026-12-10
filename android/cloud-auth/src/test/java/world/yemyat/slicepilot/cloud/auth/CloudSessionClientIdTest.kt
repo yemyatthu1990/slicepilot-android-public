@@ -89,4 +89,12 @@ class CloudSessionClientIdTest {
             ),
         )
     }
+
+    @Test
+    fun slotOfNamesTheSessionSlot() {
+        assertEquals("unknown", CloudSessionClientId.slotOf(null, "account"))
+        assertEquals("unknown", CloudSessionClientId.slotOf("  ", "account"))
+        assertEquals("current", CloudSessionClientId.slotOf(" account ", "account"))
+        assertEquals("legacy", CloudSessionClientId.slotOf("legacy-app", "account"))
+    }
 }

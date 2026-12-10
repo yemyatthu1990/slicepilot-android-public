@@ -51,4 +51,17 @@ object CloudSessionClientId {
         if (current.isEmpty() || attemptedClientId.trim() == current) return null
         return current
     }
+
+    /** "current", "legacy" or "unknown": which clientId slot a stored session was minted in. */
+    fun slotOf(
+        storedClientId: String?,
+        currentClientId: String,
+    ): String {
+        val stored = storedClientId?.trim().orEmpty()
+        return when {
+            stored.isEmpty() -> "unknown"
+            stored == currentClientId.trim() -> "current"
+            else -> "legacy"
+        }
+    }
 }

@@ -790,6 +790,26 @@ class AppViewModel(
     val askPrinterForModel: StateFlow<String?> = _askPrinterForModel.asStateFlow()
 
     /**
+     * Slicing with a printer *profile* and no connected printer ("Just slice it" on the ask
+     * dialog). Half of new installs never connected a printer and could not get past the ask,
+     * so they never saw a slice. Print setup, slicing, preview, save and share all work from a
+     * profile; only Print needs a real printer, and asks for one then.
+     */
+    private val _profileOnly = MutableStateFlow(false)
+    val profileOnly: StateFlow<Boolean> = _profileOnly.asStateFlow()
+
+    /** The machine profile the current G-code was sliced for (null before the first slice). */
+    private var slicedForProfile: String? = null
+
+    /** Print was tapped with nothing connected: MainActivity opens the connect sheet. */
+    private val _connectToPrint = MutableStateFlow(false)
+    val connectToPrint: StateFlow<Boolean> = _connectToPrint.asStateFlow()
+
+    fun onConnectToPrintShown() {
+        _connectToPrint.value = false
+    }
+
+    /**
      * The loaded model that leaving [Screen.PrintSetup] would throw away, shown as a confirm
      * dialog. A model belongs to the print flow: a finished print clears it ([finishPrintToHome])
      * and declining the printer ask never creates one ([onLaterForPrint]), so backing out of the
@@ -2626,6 +2646,18 @@ class AppViewModel(
     }
 
     fun startPrint(context: android.content.Context) {
+        if (!_demoMode.value && selectedPrinter == null) {
+            // Sliced from a profile with nothing connected: connect first, keep the G-code.
+            EventNotifier.trackEvent("print_needs_printer", mapOf("printer" to slicedForProfile.orEmpty()))
+            _connectToPrint.value = true
+            return
+        }
+        if (!_demoMode.value && needsReslice()) {
+            _cloudMessage.value =
+                "This G-code was sliced for ${slicedForProfile.orEmpty()}. Slice again for ${_config.value.printer.orEmpty()} before printing."
+            openPrintSetup()
+            return
+        }
         _screen.value = Screen.Printing
         _printSim.value = PrintSimState(message = "Preparing print…")
         printSimJob?.cancel()
@@ -3729,8 +3761,9 @@ class AppViewModel(
         // "Is there a printer" is answered by selectedPrinter: config.printer is only the
         // slicer profile *name*, which stays in prefs after a disconnect, so gating on it
         // alone let the page open for a printer nobody was connected to (header: "No printer").
+        if (selectedPrinter != null) _profileOnly.value = false
         val profile = _config.value.printer
-        if (selectedPrinter == null || profile == null) {
+        if ((selectedPrinter == null && !_profileOnly.value) || profile == null) {
             // Nothing to print on. Say so and offer to connect: a silently
             // un-openable page reads as a broken button.
             modelPath?.let { _askPrinterForModel.value = it }
@@ -3756,6 +3789,74 @@ class AppViewModel(
      */
     fun onLaterForPrint() {
         _askPrinterForModel.value = null
+    }
+
+    /** Ask answered with "Just slice it": take the model, pick a profile, open Print setup. */
+    fun onSliceWithoutPrinter() {
+        val model = _askPrinterForModel.value ?: return
+        _askPrinterForModel.value = null
+        val profile = defaultProfileWithoutPrinter() ?: return
+        if (!NativeLib.nativeSelectPrinter(profile)) return
+        updateConfig(_config.value.copy(printer = profile))
+        Regex("(\\d\\.\\d)\\s+nozzle").find(profile)?.let { nozzle ->
+            _selectedNozzle.value = nozzle.groupValues[1]
+            prefs.edit().putString("nozzle_size", nozzle.groupValues[1]).apply()
+        }
+        _profileOnly.value = true
+        EventNotifier.trackEvent("slice_without_printer", mapOf("printer" to profile))
+        if (modelPath != model) selectModel(File(model))
+        openPrintSetup()
+    }
+
+    /**
+     * The profile "Just slice it" starts from: the last one used if it still exists, else the one
+     * matching the printer the user said they own on first launch, else the CC2 0.4 (the printer
+     * most SlicePilot users slice for), else whatever the bundle lists first.
+     */
+    private fun defaultProfileWithoutPrinter(): String? {
+        val all = parseJsonStringArray(NativeLib.nativeGetPrinters())
+        _config.value.printer?.takeIf { it in all }?.let { return it }
+        return ownedProfile(ownedPrinter.value)?.takeIf { it in all }
+            ?: all.firstOrNull { it.contains("Centauri Carbon 2") }
+            ?: all.firstOrNull()
+    }
+
+    /** The bundled 0.4 mm profile for an owned-printer answer, or null when it is not an Elegoo we ship. */
+    private fun ownedProfile(key: String?): String? =
+        when (key) {
+            OWNED_CC2 -> "Elegoo Centauri Carbon 2 0.4 nozzle"
+            OWNED_CC1 -> "Elegoo Centauri Carbon 0.4 nozzle"
+            OWNED_CENTAURI -> "Elegoo Centauri 2 0.4 nozzle"
+            else -> null
+        }
+
+    // ---- First-run "which printer do you have?" ----
+
+    /** What the user said they print on (one of the OWNED_* keys), or null if never asked. */
+    private val _ownedPrinter = MutableStateFlow(prefs.getString(PREF_OWNED_PRINTER, null))
+    val ownedPrinter: StateFlow<String?> = _ownedPrinter.asStateFlow()
+
+    /** Sliced for one machine profile, about to print on a printer that slices with another. */
+    private fun needsReslice(): Boolean {
+        val sliced = slicedForProfile ?: return false
+        val now = _config.value.printer ?: return false
+        return sliced != now
+    }
+
+    fun answerOwnedPrinter(key: String) {
+        _ownedPrinter.value = key
+        prefs.edit().putString(PREF_OWNED_PRINTER, key).apply()
+        EventNotifier.trackEvent("owned_printer_answered", mapOf("printer" to key))
+        // No printer connected yet: start slicing from the machine they named. A connected
+        // printer always wins, because connecting it sets the profile it reports.
+        if (selectedPrinter == null) {
+            val profile = ownedProfile(key) ?: return
+            if (profile in parseJsonStringArray(NativeLib.nativeGetPrinters()) && NativeLib.nativeSelectPrinter(profile)) {
+                updateConfig(_config.value.copy(printer = profile))
+                _selectedNozzle.value = "0.4"
+                prefs.edit().putString("nozzle_size", "0.4").apply()
+            }
+        }
     }
 
     /** The printer a queued model was waiting for exists now — select it and set the print up. */
@@ -4284,6 +4385,8 @@ class AppViewModel(
     fun clearModel(discardFiles: Boolean = false) {
         val model = modelPath
         val gcode = gcodePath
+        _profileOnly.value = false
+        slicedForProfile = null
         modelPath = null
         _mesh.value = null
         _modelFilamentInfo.value = null
@@ -4416,6 +4519,7 @@ class AppViewModel(
     ) {
         val mp = modelPath ?: return
         val cfg = _config.value
+        slicedForProfile = cfg.printer
         val multiAssignments = if (isMultiColourActive()) activeMultiColourAssignments() else emptyList()
         val multiColourActive = multiAssignments.size > 1
         val dualSupport = !multiColourActive && cfg.supportEnabled && cfg.supportFilamentPreset != null && supportMaterialAvailable()
@@ -5324,8 +5428,22 @@ class AppViewModel(
         }
         if (wasLoggedIn) _cloudReconnectNeeded.value = true
         handleCloudSignedOut(
-            if (wasLoggedIn) "Signed out — Elegoo allows one active session at a time" else null,
+            if (wasLoggedIn) "Elegoo ended your cloud session — sign in again to keep printing" else null,
         )
+    }
+
+    /**
+     * The "Sign in" action after Elegoo ended the session. Google and Facebook accounts have no
+     * saved password to recover with, so go straight back to the same provider instead of making
+     * the user find it on the connect sheet. The new session is minted under the current clientId,
+     * which a Matrix sign-in no longer evicts. Returns false when the connect sheet should open.
+     */
+    fun reconnectCloud(context: Context): Boolean {
+        val provider = CloudSocialLogin.normalizeProvider(prefs.getString("last_cloud_auth_method", null).orEmpty())
+        if (!CloudSocialLogin.isSupported(provider)) return false
+        EventNotifier.trackEvent("cloud_reconnect_social", mapOf("provider" to provider))
+        startSocialSignIn(context, provider)
+        return true
     }
 
     private fun handleCloudSignedOut(message: String? = null) {
@@ -5339,6 +5457,7 @@ class AppViewModel(
                 "message" to message.orEmpty(),
                 "was_cloud_selected" to wasCloudSelected,
                 "method" to prefs.getString("last_cloud_auth_method", "unknown").orEmpty(),
+                "client" to cloud.auth.sessionClientSlot(),
             ),
         )
         mqtt.stop()
@@ -5883,3 +6002,15 @@ class AppViewModel(
         _cloudReconnectNeeded.value = false
     }
 }
+
+internal const val PREF_OWNED_PRINTER = "owned_printer"
+internal const val OWNED_CC2 = "elegoo_cc2"
+internal const val OWNED_CC1 = "elegoo_cc1"
+internal const val OWNED_CENTAURI = "elegoo_centauri"
+internal const val OWNED_OTHER_ELEGOO = "elegoo_other"
+internal const val OWNED_BAMBU = "bambu"
+internal const val OWNED_PRUSA = "prusa"
+internal const val OWNED_CREALITY = "creality"
+internal const val OWNED_ANYCUBIC = "anycubic"
+internal const val OWNED_OTHER = "other"
+internal const val OWNED_NONE = "none_yet"

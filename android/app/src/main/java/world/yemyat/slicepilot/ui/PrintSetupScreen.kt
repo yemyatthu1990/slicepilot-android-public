@@ -107,6 +107,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
     val modelError by vm.modelError.collectAsStateWithLifecycle()
     val config by vm.config.collectAsStateWithLifecycle()
     val printer by vm.selectedPrinterState.collectAsStateWithLifecycle()
+    val profileOnly by vm.profileOnly.collectAsStateWithLifecycle()
     val filaments by vm.filaments.collectAsStateWithLifecycle()
     val modelFilamentInfo by vm.modelFilamentInfo.collectAsStateWithLifecycle()
     val multiColourEnabled by vm.multiColourEnabled.collectAsStateWithLifecycle()
@@ -322,7 +323,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
             model == null -> "Pick a model to slice"
             modelError != null -> "That file couldn't be opened"
             mesh == null && modelLoading -> "Still reading the model\u2026"
-            printer == null -> "Pick the printer to send this to"
+            printer == null && !profileOnly -> "Pick the printer to send this to"
             !multiColourActive && material == null -> "Pick the material to print with"
             parts.size > 1 && skipped.size >= parts.size -> "Select at least one part to print"
             !fits -> "Model is larger than the build volume"
@@ -350,7 +351,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
                             (
                                 printer?.let {
                                     "${it.name} \u00b7 ${it.model}${if (it.isLocal) " (Local)" else ""}"
-                                } ?: "No printer selected"
+                                } ?: if (profileOnly) "${config.printer?.substringBefore(" 0.")} \u00b7 not connected" else "No printer selected"
                             ) + " \u00b7 $selectedNozzle mm",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -589,7 +590,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
                         label = "Printer",
                         options = printerOptions.map { MenuOption(it, it) },
                         selected = printerOptions.firstOrNull { it == config.printer },
-                        enabled = printer != null,
+                        enabled = printer != null || profileOnly,
                         onSelect = { vm.setSetupPrinter(it) },
                     )
                 }

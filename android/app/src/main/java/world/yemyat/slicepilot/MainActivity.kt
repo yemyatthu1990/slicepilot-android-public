@@ -388,6 +388,9 @@ class MainActivity : ComponentActivity() {
         val slicing by vm.slicing.collectAsStateWithLifecycle()
         val pendingModelPath by vm.pendingModelPath.collectAsStateWithLifecycle()
         val askPrinterForModel by vm.askPrinterForModel.collectAsStateWithLifecycle()
+        val connectToPrint by vm.connectToPrint.collectAsStateWithLifecycle()
+        val ownedPrinter by vm.ownedPrinter.collectAsStateWithLifecycle()
+        val selectedPrinterForAsk by vm.selectedPrinterState.collectAsStateWithLifecycle()
         val accessCodePrompt by vm.accessCodePrompt.collectAsStateWithLifecycle()
         val pairingAttempt by vm.pairingAttempt.collectAsStateWithLifecycle()
         val discardOnExitModel by vm.discardOnExitModel.collectAsStateWithLifecycle()
@@ -803,7 +806,35 @@ class MainActivity : ComponentActivity() {
                     vm.onConnectForPrint()
                     showConnect = true
                 },
+                onSliceOnly = { vm.onSliceWithoutPrinter() },
                 onLater = { vm.onLaterForPrint() },
+            )
+        }
+
+        // Print tapped on G-code sliced from a profile: open the same connect sheet.
+        LaunchedEffect(connectToPrint) {
+            if (connectToPrint) {
+                showConnect = true
+                vm.onConnectToPrintShown()
+            }
+        }
+
+        // First launch with no printer: ask once which printer the user owns.
+        if (ownedPrinter == null &&
+            selectedPrinterForAsk == null &&
+            screen == Screen.Home &&
+            whatsNewPresentation == null &&
+            !showNotifRationale &&
+            !showConnect &&
+            !showAddPrinter &&
+            !showQrScanner &&
+            askPrinterForModel == null &&
+            accessCodePrompt == null
+        ) {
+            world.yemyat.slicepilot.ui.components.OwnedPrinterDialog(
+                options = OWNED_PRINTER_OPTIONS,
+                onAnswer = { vm.answerOwnedPrinter(it) },
+                onSkip = { vm.answerOwnedPrinter("skipped") },
             )
         }
 
@@ -869,6 +900,7 @@ class MainActivity : ComponentActivity() {
             )
         }
 
+        val reconnectContext = androidx.compose.ui.platform.LocalContext.current
         LaunchedEffect(cloudMessage, cloudReconnectNeeded) {
             cloudMessage?.let { msg ->
                 val result =
@@ -882,7 +914,7 @@ class MainActivity : ComponentActivity() {
                         snackbarHostState.showSnackbar(msg)
                     }
                 if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                    showConnect = true
+                    if (!vm.reconnectCloud(reconnectContext)) showConnect = true
                 }
                 vm.consumeCloudMessage()
             }
@@ -1088,3 +1120,17 @@ class MainActivity : ComponentActivity() {
         }.start()
     }
 }
+
+private val OWNED_PRINTER_OPTIONS =
+    listOf(
+        world.yemyat.slicepilot.ui.components.OwnedPrinterOption(world.yemyat.slicepilot.ui.OWNED_CC2, "Elegoo Centauri Carbon 2"),
+        world.yemyat.slicepilot.ui.components.OwnedPrinterOption(world.yemyat.slicepilot.ui.OWNED_CC1, "Elegoo Centauri Carbon"),
+        world.yemyat.slicepilot.ui.components.OwnedPrinterOption(world.yemyat.slicepilot.ui.OWNED_CENTAURI, "Elegoo Centauri 2"),
+        world.yemyat.slicepilot.ui.components.OwnedPrinterOption(world.yemyat.slicepilot.ui.OWNED_OTHER_ELEGOO, "Another Elegoo printer"),
+        world.yemyat.slicepilot.ui.components.OwnedPrinterOption(world.yemyat.slicepilot.ui.OWNED_BAMBU, "Bambu Lab"),
+        world.yemyat.slicepilot.ui.components.OwnedPrinterOption(world.yemyat.slicepilot.ui.OWNED_PRUSA, "Prusa"),
+        world.yemyat.slicepilot.ui.components.OwnedPrinterOption(world.yemyat.slicepilot.ui.OWNED_CREALITY, "Creality"),
+        world.yemyat.slicepilot.ui.components.OwnedPrinterOption(world.yemyat.slicepilot.ui.OWNED_ANYCUBIC, "Anycubic"),
+        world.yemyat.slicepilot.ui.components.OwnedPrinterOption(world.yemyat.slicepilot.ui.OWNED_OTHER, "Another brand"),
+        world.yemyat.slicepilot.ui.components.OwnedPrinterOption(world.yemyat.slicepilot.ui.OWNED_NONE, "I don't have one yet"),
+    )
