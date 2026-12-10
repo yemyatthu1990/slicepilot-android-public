@@ -110,7 +110,13 @@ static FILE *stl_open_count_facets(stl_file *stl, const char *file, unsigned int
     	// Reopen the file in text mode (for getting correct newlines on Windows)
     	// fix to silence a warning about unused return value.
     	// obviously if it fails we have problems....
+#ifdef _WIN32
     	fp = boost::nowide::freopen(file, "r", fp);
+#else
+    	// SlicePilot: POSIX has no text mode, and bionic's freopen() closes the fd and dup3()s a new
+    	// one onto the same number - if another thread opens a file in between, fdsan aborts.
+    	rewind(fp);
+#endif
 
 		// do another null check to be safe
     	if (fp == nullptr) {

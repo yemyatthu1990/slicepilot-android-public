@@ -1489,6 +1489,10 @@ std::vector<WipeTower::ToolChangeResult> WipeTower2::prime(
 	// If false, the last priming are will be large enough to wipe the last extruder sufficiently.
     bool 						/*last_wipe_inside_wipe_tower*/)
 {
+	// SlicePilot: the tower is also built for a single filament (timelapse / wrapping detection),
+	// so prime() can get one tool - or none. Nothing to prime then.
+	if (tools.empty())
+		return {};
 	this->set_layer(initial_layer_print_height, initial_layer_print_height, tools.size(), true, false);
 	m_current_tool 		= tools.front();
     
@@ -1540,7 +1544,9 @@ std::vector<WipeTower::ToolChangeResult> WipeTower2::prime(
         toolchange_Load(writer, cleaning_box); // Prime the tool.
         if (idx_tool + 1 == tools.size()) {
             // Last tool should not be unloaded, but it should be wiped enough to become of a pure color.
-            toolchange_Wipe(writer, cleaning_box, wipe_volumes[tools[idx_tool-1]][tool], false);
+            // With a single tool there is no previous filament to purge out (tools[idx_tool-1] would read before the vector).
+            const float last_wipe_volume = idx_tool > 0 ? wipe_volumes[tools[idx_tool-1]][tool] : 0.f;
+            toolchange_Wipe(writer, cleaning_box, last_wipe_volume, false);
         } else {
             // Ram the hot material out of the melt zone, retract the filament into the cooling tubes and let it cool.
             //writer.travel(writer.x(), writer.y() + m_perimeter_width, 7200);
