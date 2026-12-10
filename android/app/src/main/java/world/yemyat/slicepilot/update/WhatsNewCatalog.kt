@@ -12,6 +12,7 @@ enum class WhatsNewIcon {
     MODEL_RESIZE,
     BED_LEVELING,
     PRINTABLES_SIGN_IN,
+    SLICE_WITHOUT_PRINTER,
 }
 
 data class WhatsNewEntry(
@@ -44,6 +45,16 @@ object WhatsNewCatalog {
 
     val ENTRIES: List<WhatsNewEntry> =
         listOf(
+            WhatsNewEntry(
+                versionCode = 75,
+                versionLabel = "v1.18",
+                title = "Slice Without a Printer",
+                description =
+                    "No printer connected yet? Tap \"Just slice it\" when you open a model to slice it and save " +
+                        "the G-code. Tell us which printer you have and slicing is set up for it.",
+                icon = WhatsNewIcon.SLICE_WITHOUT_PRINTER,
+                badge = "NEW",
+            ),
             WhatsNewEntry(
                 versionCode = 74,
                 versionLabel = "v1.17",

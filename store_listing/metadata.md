@@ -1,5 +1,6 @@
 # Play Store listing
 
+**v1.18.0 (75) is on the internal track since 2026-12-10** (Play edit `17757318454645405888`, bundle sha1 `32c337b791a0e3170926153966f9978c46b3ecd1`, ProGuard mapping + Play native symbols + Crashlytics NDK symbols uploaded; adds slicing and saving G-code without a printer ("Just slice it"), a first-launch "Which printer do you have?" question that sets the slicing profile, one-tap Google/Facebook reconnect after an Elegoo Cloud session ends, CC1 LAN monitor reconnect with backoff, and fixes for the single-filament prime-tower out-of-bounds read and the ASCII STL `freopen` abort, on top of v1.17.0's curved-surface text).
 **v1.15.3 (72) went to production at 100 % on 2026-12-07** (Play edit `00956721343778823951`, `inAppUpdatePriority: 3` flexible; internal upload edit `07002329772062427339`, bundle sha1 `16865ba36d48d6b892830ea589ca47476ca3e5fe`, ProGuard mapping + Play native symbols + Crashlytics NDK symbols uploaded; adds Firebase Remote Config runtime overrides for Elegoo Cloud `clientId`, MQTT prefix, and Agora source with throttled emergency refresh on session eviction, on top of v1.15.2's web `account` session slot, Android MQTT client ID, and Connect Wi-Fi tip).
 **v1.15.2 (71) is on the internal track since 2026-12-07** (Play edit `17694960905167929886`, bundle sha1 `160e3b73eb686fc14c6da69a00fb715f743c5c16`, ProGuard mapping + Play native symbols + Crashlytics NDK symbols uploaded; switches Elegoo Cloud auth to the web `account` session slot with legacy token refresh migration and updates cloud MQTT to `elegooslicer_android_<uid>` so signing into SlicePilot no longer logs users out of the Elegoo Matrix app, and adds a quick "Use Wi-Fi" Local Network tip in Connect, on top of v1.15.1).
 **v1.15.1 (70) is on the internal track since 2026-12-07** (Play edit `09534725350224185520`, bundle sha1 `beeb6dfae97e23e5c8a5e1a4100a7a4f2348be49`, ProGuard mapping + Play native symbols + Crashlytics NDK symbols uploaded; adds the version-aware "What's new" upgrade dialog covering all 7 main features from v1.12 onward with exact delta detection for tracked upgrades and v1.12+ highlights fallback for older installs; moves 3D Text Engraving to slot #1 on Print setup and Edit 3D; and replaces the scrolling transform strip with an all-6-visible responsive layout: 3×2 grid on phones and 6-across row on wide screens, on top of v1.15.0).
@@ -89,6 +90,14 @@ DESKTOP-CLASS ON-DEVICE SLICING ENGINE
 - Open STL/3MF files directly from your Files app
 
 SlicePilot is an independent app. SlicePilot is not affiliated with, endorsed by, or sponsored by MakerWorld, Bambu Lab, Printables, Prusa Research, Thingiverse, Nexprint, OpenCentauri, or Elegoo. All trademarks belong to their respective owners.
+
+## What's new (1.18.0)
+• Slice and save G-code without a printer: tap "Just slice it" when you open a model
+• A quick first-launch question sets slicing up for the printer you own
+• 3D text wraps onto curved surfaces and warns before slicing if it won't fit
+• Signed in with Google? Reconnect to Elegoo Cloud in one tap when your session ends
+• Centauri Carbon monitoring keeps reconnecting when the printer drops offline
+• Fixed two rare slicing crashes
 
 ## What's new (1.17.0)
 • 3D text now wraps onto curved surfaces like cups, cylinders and rounded parts instead of floating off them
