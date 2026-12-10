@@ -443,7 +443,7 @@ struct PrintSetupView: View {
             }
             if let profile = vm.config.printer, !profile.isEmpty {
                 let shortName = profile.components(separatedBy: " 0.").first ?? profile
-                return "\(shortName) · not connected · \(vm.selectedNozzle) mm"
+                return "\(shortName) · not connected"
             }
             return "No printer selected · \(vm.selectedNozzle) mm"
         }()
@@ -459,7 +459,7 @@ struct PrintSetupView: View {
                         Text(printerSubtitle)
                             .styled(Typography.bodySmall)
                             .foregroundStyle(colors.onSurfaceVariant)
-                            .lineLimit(1)
+                            .lineLimit(2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
