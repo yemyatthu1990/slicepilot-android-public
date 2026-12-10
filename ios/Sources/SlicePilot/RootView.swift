@@ -3,14 +3,20 @@ import SwiftUI
 
 @main
 struct SlicePilotApp: App {
+    /// Decided before any view model writes its settings, so a fresh install is not mistaken for
+    /// an upgrade from 1.0.0 (which predates What's New tracking).
+    private let whatsNew: WhatsNewPresentation?
+
     init() {
         FirebaseTelemetry.configure()
         FirebaseTelemetry.logEvent("app_open", parameters: ["platform": "ios"])
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        whatsNew = version.isEmpty ? nil : WhatsNewStore().checkForLaunch(currentVersion: version)
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            RootView(whatsNew: whatsNew)
         }
     }
 }
@@ -38,8 +44,13 @@ struct RootView: View {
     @State private var expandedSource: ModelSource? = nil
     @State private var showHistoryGcodePreview = false
     @State private var historyPrintJob: PrintMonitorJob?
+    /// Android `PREF_OWNED_PRINTER`: nil until the first-run question is answered or skipped.
+    @State private var ownedPrinter: String? = OwnedPrinter.answer
 
-    init(home: HomeViewModel = HomeViewModel()) {
+    @State private var whatsNew: WhatsNewPresentation?
+
+    init(home: HomeViewModel = HomeViewModel(), whatsNew: WhatsNewPresentation? = nil) {
+        _whatsNew = State(initialValue: whatsNew)
         // Boot the linked C++ slicer core + bundled Elegoo profiles before view models read presets.
         SliceEngine.initializeBundledEngine()
         _home = StateObject(wrappedValue: home)
@@ -117,7 +128,14 @@ struct RootView: View {
 
             GlobalDownloadBannerHost(browser: home.browser)
 
-            CloudMessageBannerHost(printer: home.printer, onSignIn: { home.openConnect() })
+            CloudMessageBannerHost(printer: home.printer, onSignIn: { reconnectCloud() })
+
+            if showOwnedPrinterQuestion {
+                OwnedPrinterQuestion(
+                    onAnswer: { answerOwnedPrinter($0) },
+                    onSkip: { answerOwnedPrinter("skipped") }
+                )
+            }
         }
         .background(
             ModelDetailOverlayHost(
@@ -187,6 +205,13 @@ struct RootView: View {
             openExternalURL(url)
         }
         .elegooSlicerTheme(darkTheme: home.darkTheme)
+        .sheet(item: Binding(
+            get: { whatsNew.map { WhatsNewItem(presentation: $0) } },
+            set: { if $0 == nil { dismissWhatsNew() } }
+        )) { item in
+            WhatsNewSheet(presentation: item.presentation, onDismiss: { dismissWhatsNew() })
+                .elegooSlicerTheme(darkTheme: home.darkTheme)
+        }
         .onChange(of: home.route) { _, next in
             if next == .printSetup {
                 home.route = nil
@@ -243,6 +268,64 @@ struct RootView: View {
         ensureDefaultPrinterProfile()
         home.selectModel(at: URL(fileURLWithPath: path))
         showPrintSetup = true
+    }
+
+    private func dismissWhatsNew() {
+        guard let shown = whatsNew else { return }
+        WhatsNewStore().markSeen(shown.currentVersion)
+        FirebaseTelemetry.logEvent("whats_new_dismissed", parameters: ["version": shown.currentVersion, "platform": "ios"])
+        whatsNew = nil
+    }
+
+    /// First launch, Home on screen, no printer and nothing else in front: ask once.
+    private var showOwnedPrinterQuestion: Bool {
+        ownedPrinter == nil
+            && whatsNew == nil
+            && selection == .home
+            && !showPrintSetup
+            && expandedSource == nil
+            && !showHistoryGcodePreview
+            && historyPrintJob == nil
+            && home.route == nil
+            && home.browser.state.detail == nil
+            && printer.selectedPrinter == nil
+    }
+
+    /// Android `answerOwnedPrinter`: remember the answer and, while no printer is connected, start
+    /// slicing from the machine they named (a connected printer always sets its own profile).
+    private func answerOwnedPrinter(_ key: String) {
+        OwnedPrinter.record(key)
+        withAnimation(.easeOut(duration: 0.2)) { ownedPrinter = key }
+        guard printer.selectedPrinter == nil,
+              let profile = OwnedPrinter.profile(for: key),
+              printSetup.printerProfiles.contains(profile) else { return }
+        printSetup.setSetupPrinter(profile)
+    }
+
+    /// "Sign in" on the eviction banner: reopen Google/Facebook sign-in directly (the new session
+    /// lands in the current clientId slot, which a Matrix sign-in no longer evicts); password and
+    /// email-code accounts get the connect sheet.
+    private func reconnectCloud() {
+        let printer = home.printer
+        guard let provider = printer.reconnectSocialProvider,
+              let url = printer.cloudSocialSignInURL(provider: provider) else {
+            home.openConnect()
+            return
+        }
+        FirebaseTelemetry.logEvent("cloud_reconnect_social", parameters: ["provider": provider, "platform": "ios"])
+        Task { @MainActor in
+            do {
+                let callbackURL = try await WebAuthSession.authenticate(
+                    url: url,
+                    callbackURLScheme: CloudSocialLogin.callbackScheme
+                )
+                try await printer.cloudCompleteSocialLogin(callbackURL: callbackURL, provider: provider)
+            } catch WebAuthSessionError.cancelled {
+                // The user closed the sheet: leave them signed out, nothing to report.
+            } catch {
+                printer.cloudMessage = error.localizedDescription
+            }
+        }
     }
 
     private func ensureDefaultPrinterProfile() {
@@ -465,4 +548,9 @@ enum Tab: String, CaseIterable {
         case .files: "folder.fill"
         }
     }
+}
+
+private struct WhatsNewItem: Identifiable {
+    let presentation: WhatsNewPresentation
+    var id: String { presentation.currentVersion }
 }

@@ -1,0 +1,120 @@
+import Foundation
+
+/// Port of Android `update/WhatsNewCatalog.kt`. iOS keys entries by marketing version
+/// (`CFBundleShortVersionString`) instead of Android's integer `versionCode`, because the iOS
+/// build number is the CI run number and says nothing about features.
+public struct WhatsNewEntry: Equatable, Sendable {
+    public let version: String
+    public let title: String
+    public let description: String
+    /// SF Symbol name.
+    public let symbol: String
+    public let badge: String?
+
+    public init(version: String, title: String, description: String, symbol: String, badge: String? = nil) {
+        self.version = version
+        self.title = title
+        self.description = description
+        self.symbol = symbol
+        self.badge = badge
+    }
+}
+
+public struct WhatsNewPresentation: Equatable, Sendable {
+    public let currentVersion: String
+    public let previousVersion: String?
+    public let entries: [WhatsNewEntry]
+}
+
+public enum WhatsNewCatalog {
+    /// Newest first.
+    public static let entries: [WhatsNewEntry] = [
+        WhatsNewEntry(
+            version: "1.1.0",
+            title: "Slice Without a Printer",
+            description: "No printer connected yet? Open a model, slice it and save the G-code. "
+                + "Tell us which printer you have and slicing is set up for it.",
+            symbol: "scissors",
+            badge: "NEW"
+        ),
+        WhatsNewEntry(
+            version: "1.1.0",
+            title: "Steadier Printer Connections",
+            description: "Centauri Carbon monitoring keeps reconnecting when the printer goes offline, "
+                + "and signing back in to Elegoo Cloud with Google takes one tap.",
+            symbol: "wifi",
+            badge: "IMPROVED"
+        ),
+    ]
+
+    /// Numeric dotted-version comparison ("1.10.0" > "1.9.2"); non-numeric parts count as 0.
+    public static func compare(_ a: String, _ b: String) -> ComparisonResult {
+        let pa = a.split(separator: ".").map { Int($0) ?? 0 }
+        let pb = b.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(pa.count, pb.count) {
+            let x = i < pa.count ? pa[i] : 0
+            let y = i < pb.count ? pb[i] : 0
+            if x != y { return x < y ? .orderedAscending : .orderedDescending }
+        }
+        return .orderedSame
+    }
+
+    /// - Known previous version: every entry newer than it, up to and including the current one.
+    /// - No stored version but the app was used before (tracking arrived in 1.1.0): every entry
+    ///   up to the current version.
+    /// - Fresh install: nil.
+    public static func resolve(
+        currentVersion: String,
+        previousVersion: String?,
+        usedBefore: Bool,
+        catalog: [WhatsNewEntry] = entries
+    ) -> WhatsNewPresentation? {
+        let notNewer = catalog.filter { compare($0.version, currentVersion) != .orderedDescending }
+        if let previousVersion, !previousVersion.isEmpty {
+            guard compare(previousVersion, currentVersion) == .orderedAscending else { return nil }
+            let delta = notNewer.filter { compare($0.version, previousVersion) == .orderedDescending }
+            return delta.isEmpty ? nil : WhatsNewPresentation(
+                currentVersion: currentVersion, previousVersion: previousVersion, entries: delta
+            )
+        }
+        guard usedBefore, !notNewer.isEmpty else { return nil }
+        return WhatsNewPresentation(currentVersion: currentVersion, previousVersion: nil, entries: notNewer)
+    }
+}
+
+/// Android `WhatsNewStore`: remembers the last version the user saw.
+public struct WhatsNewStore {
+    public static let lastVersionKey = "slicepilot.whats_new_last_version"
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    /// What to show on this launch. Fresh installs (and launches with nothing new) are stamped
+    /// silently so the next update knows exactly which version it came from.
+    public func checkForLaunch(currentVersion: String) -> WhatsNewPresentation? {
+        let previous = defaults.string(forKey: Self.lastVersionKey)
+        let presentation = WhatsNewCatalog.resolve(
+            currentVersion: currentVersion,
+            previousVersion: previous,
+            usedBefore: previous == nil && hasPriorUserDefaults()
+        )
+        if presentation == nil && previous != currentVersion {
+            markSeen(currentVersion)
+        }
+        return presentation
+    }
+
+    public func markSeen(_ version: String) {
+        defaults.set(version, forKey: Self.lastVersionKey)
+    }
+
+    /// Any of the app's own settings means 1.0.0 ran here before tracking existed.
+    private func hasPriorUserDefaults() -> Bool {
+        defaults.dictionaryRepresentation().keys.contains { key in
+            key.hasPrefix("slicepilot.") && key != Self.lastVersionKey
+                || key.hasPrefix("elegoo_cloud.")
+        }
+    }
+}

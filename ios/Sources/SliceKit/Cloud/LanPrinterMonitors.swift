@@ -429,6 +429,8 @@ public final class CC1LanMonitor: LanLiveMonitor, @unchecked Sendable {
     private var readTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
     private var controlRetryTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectAttempt: Int = 0
     private var running: Bool = false
     private var canvasSupported: Bool = false
     private var autoResumeStart: Bool = false
@@ -475,22 +477,44 @@ public final class CC1LanMonitor: LanLiveMonitor, @unchecked Sendable {
         onStatus?(updated)
     }
 
+    /// Back-off between reconnect attempts while the printer is unreachable (Android
+    /// `LanPrintMonitorCC1.RECONNECT_BACKOFF_MS`): a printer that is off or asleep keeps being
+    /// retried instead of the monitor giving up after a few tries.
+    static let reconnectBackoffSeconds: [Double] = [2, 4, 8, 15, 30]
+
+    /// Start monitoring. Returns whether the first connection opened; when it did not, the
+    /// monitor stays running and keeps reconnecting on its own until [shutdown].
     public func start() async -> Bool {
         shutdown()
-        guard !ip.isEmpty, let url = URL(string: "ws://\(ip):\(port)/websocket") else { return false }
+        guard !ip.isEmpty, URL(string: "ws://\(ip):\(port)/websocket") != nil else { return false }
+        lock.withLock {
+            running = true
+            reconnectAttempt = 0
+            currentStatus = PrintStatus(state: .connecting)
+        }
+        onStatus?(PrintStatus(state: .connecting))
+        return await connect()
+    }
 
+    /// One connection attempt. On failure the socket is torn down (the monitor keeps running)
+    /// and a reconnect is scheduled.
+    private func connect() async -> Bool {
+        guard let url = URL(string: "ws://\(ip):\(port)/websocket") else { return false }
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 8
         let sess = URLSession(configuration: config)
         let ws = sess.webSocketTask(with: url)
 
-        lock.withLock {
-            running = true
+        let stillRunning: Bool = lock.withLock {
+            guard running else { return false }
             session = sess
             wsTask = ws
-            currentStatus = PrintStatus(state: .connecting)
+            return true
         }
-        onStatus?(PrintStatus(state: .connecting))
+        guard stillRunning else {
+            sess.invalidateAndCancel()
+            return false
+        }
         ws.resume()
 
         // Verify socket opens by sending initial subscribe + attributes commands.
@@ -498,9 +522,10 @@ public final class CC1LanMonitor: LanLiveMonitor, @unchecked Sendable {
             try await sendCmdAsync(Self.cmdSubscribe, data: ["TimePeriod": 1000])
             try await sendCmdAsync(Self.cmdGetAttributes, data: [:])
         } catch {
-            shutdown()
+            dropSocket(ws)
             return false
         }
+        lock.withLock { reconnectAttempt = 0 }
 
         let reader = Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
@@ -519,18 +544,7 @@ public final class CC1LanMonitor: LanLiveMonitor, @unchecked Sendable {
                         break
                     }
                 } catch {
-                    let shouldRetry: Bool = self.lock.withLock {
-                        self.currentStatus.live = false
-                        return self.wsTask === socket
-                    }
-                    if shouldRetry {
-                        self.onStatus?(self.lock.withLock { self.currentStatus })
-                        Task.detached(priority: .utility) { [weak self] in
-                            try? await Task.sleep(for: .seconds(3))
-                            guard let self else { return }
-                            _ = await self.start()
-                        }
-                    }
+                    self.dropSocket(socket)
                     break
                 }
             }
@@ -553,11 +567,61 @@ public final class CC1LanMonitor: LanLiveMonitor, @unchecked Sendable {
             }
         }
 
-        lock.withLock {
+        let keep: Bool = lock.withLock {
+            guard running, wsTask === ws else { return false }
             readTask = reader
             pollTask = poller
+            return true
+        }
+        if !keep {
+            reader.cancel()
+            poller.cancel()
+            return false
         }
         return true
+    }
+
+    /// Tear down [socket] if it is still the current one, report the printer as not live, and
+    /// schedule a reconnect while the monitor is running.
+    private func dropSocket(_ socket: URLSessionWebSocketTask) {
+        let dropped: (Task<Void, Never>?, Task<Void, Never>?, URLSession?)? = lock.withLock {
+            guard wsTask === socket else { return nil }
+            let r = readTask, p = pollTask, sess = session
+            readTask = nil
+            pollTask = nil
+            wsTask = nil
+            session = nil
+            currentStatus.live = false
+            return (r, p, sess)
+        }
+        guard let dropped else { return }
+        dropped.0?.cancel()
+        dropped.1?.cancel()
+        socket.cancel(with: .goingAway, reason: nil)
+        dropped.2?.invalidateAndCancel()
+        if lock.withLock({ running }) {
+            onStatus?(lock.withLock { currentStatus })
+            scheduleReconnect()
+        }
+    }
+
+    private func scheduleReconnect() {
+        let task: Task<Void, Never>? = lock.withLock {
+            guard running, reconnectTask == nil else { return nil }
+            let backoffs = Self.reconnectBackoffSeconds
+            let wait = backoffs[min(reconnectAttempt, backoffs.count - 1)]
+            reconnectAttempt += 1
+            let t = Task.detached(priority: .utility) { [weak self] in
+                try? await Task.sleep(for: .seconds(wait))
+                guard let self else { return }
+                self.lock.withLock { self.reconnectTask = nil }
+                guard !Task.isCancelled, self.lock.withLock({ self.running }) else { return }
+                _ = await self.connect()
+            }
+            reconnectTask = t
+            return t
+        }
+        _ = task
     }
 
     public func pausePrint() {
@@ -607,6 +671,8 @@ public final class CC1LanMonitor: LanLiveMonitor, @unchecked Sendable {
     public func shutdown() {
         let (r, p, cr, ws, sess) = lock.withLock { () -> (Task<Void, Never>?, Task<Void, Never>?, Task<Void, Never>?, URLSessionWebSocketTask?, URLSession?) in
             running = false
+            reconnectTask?.cancel()
+            reconnectTask = nil
             autoResumeStart = false
             autoResumeEnd = false
             let rt = readTask

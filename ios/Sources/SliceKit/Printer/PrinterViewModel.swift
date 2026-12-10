@@ -197,8 +197,30 @@ public final class PrinterViewModel: ObservableObject {
         }
     }
 
+    private static let lastAuthMethodKey = "slicepilot.last_cloud_auth_method"
+
+    /// How the current cloud session was signed in ("password", "email_code", "google", ...).
+    public var lastCloudAuthMethod: String {
+        UserDefaults.standard.string(forKey: Self.lastAuthMethodKey) ?? "unknown"
+    }
+
+    private func recordCloudLogin(method: String) {
+        UserDefaults.standard.set(method, forKey: Self.lastAuthMethodKey)
+        cloudReconnectNeeded = false
+        FirebaseTelemetry.logEvent("cloud_login_success", parameters: ["method": method, "platform": "ios"])
+    }
+
+    /// The social provider to reopen after Elegoo ended the session, or nil when the connect
+    /// sheet should open instead. Google and Facebook accounts have no saved password to recover
+    /// with, so "Sign in" goes straight back to that provider (Android `reconnectCloud`).
+    public var reconnectSocialProvider: String? {
+        let method = CloudSocialLogin.normalizeProvider(lastCloudAuthMethod)
+        return CloudSocialLogin.isSupported(method) ? method : nil
+    }
+
     public func cloudLogin(email: String, password: String) async throws {
         let user = try await cloudClient.login(email: email, password: password)
+        recordCloudLogin(method: "password")
         cloudLoggedIn = true
         cloudEmail = user.email
         await refreshCloudPrinters()
@@ -211,6 +233,7 @@ public final class PrinterViewModel: ObservableObject {
 
     public func cloudLoginWithEmailCode(email: String, code: String) async throws {
         let user = try await cloudClient.loginWithEmailCode(email: email, code: code)
+        recordCloudLogin(method: "email_code")
         cloudLoggedIn = true
         cloudEmail = user.email
         await refreshCloudPrinters()
@@ -236,6 +259,7 @@ public final class PrinterViewModel: ObservableObject {
             throw CloudClientError.message("Google sign-in didn't return a token. Please try again.")
         }
         let user = try await cloudClient.loginWithSocial(provider: provider, providerToken: token)
+        recordCloudLogin(method: CloudSocialLogin.normalizeProvider(provider))
         cloudLoggedIn = true
         cloudEmail = user.email
         await refreshCloudPrinters()
@@ -274,9 +298,20 @@ public final class PrinterViewModel: ObservableObject {
     /// signing in elsewhere (Matrix, desktop) kills this one. Sign out locally and say why.
     private func handleCloudSessionEvicted() {
         guard cloudClient.isLoggedIn, !demoMode else { return }
+        let message = "Elegoo ended your cloud session — sign in again to keep printing"
+        FirebaseTelemetry.logEvent(
+            "cloud_signed_out",
+            parameters: [
+                "message": message,
+                "was_cloud_selected": String(selectedPrinter.map { !$0.isLocal } ?? false),
+                "method": lastCloudAuthMethod,
+                "client": cloudClient.sessionClientSlot(),
+                "platform": "ios",
+            ]
+        )
         cloudLogout()
         cloudReconnectNeeded = true
-        cloudMessage = "Signed out — Elegoo allows one active session at a time"
+        cloudMessage = message
     }
 
     public func consumeCloudMessage() {
@@ -703,15 +738,9 @@ public final class PrinterViewModel: ObservableObject {
                     }
                 }
                 activeLanMonitor = monitor
-                watchTask = Task {
-                    let delays: [Double] = [0, 3, 5, 9]
-                    for wait in delays {
-                        if Task.isCancelled { return }
-                        if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
-                        if Task.isCancelled { return }
-                        if await monitor.start() { return }
-                    }
-                }
+                // The CC1 monitor reconnects on its own (2–30 s backoff) until it is shut down,
+                // so a printer that is off when monitoring starts is picked up once it is back.
+                watchTask = Task { _ = await monitor.start() }
 
             case .moonraker:
                 watchTask = Task { [weak self] in

@@ -41,6 +41,12 @@ struct PrintSetupView: View {
     @State private var showSliceFlow = false
     @State private var printMonitorJob: PrintMonitorJob?
     @StateObject private var sliceFlow = SliceFlowViewModel()
+    /// Print tapped on G-code sliced with no printer connected: open the connect sheet.
+    @State private var showConnect = false
+    /// The printer profile the current G-code was sliced for, so Print can catch a printer that
+    /// slices with another profile (Android `slicedForProfile`).
+    @State private var slicedForProfile: String?
+    @State private var resliceNotice: String?
 
     private let plates = ["Textured", "Smooth"]
     private let qualities = ["Draft", "Standard", "Quality"]
@@ -83,7 +89,9 @@ struct PrintSetupView: View {
             if vm.modelFileName == nil { return "Pick a model to slice" }
             if vm.modelError != nil { return "That file couldn't be opened" }
             if vm.mesh == nil && vm.modelLoading { return "Still reading the model…" }
-            if vm.selectedPrinter == nil { return "Pick the printer to send this to" }
+            // No printer connected is fine: slice on the chosen profile, save the G-code, and
+            // connect when it is time to print (Android "Just slice it").
+            if vm.selectedPrinter == nil && (vm.config.printer ?? "").isEmpty { return "Pick the printer to slice for" }
             if !multiColourActive && vm.setupMaterial == nil { return "Pick the material to print with" }
             if parts.count > 1 && vm.partsSkipped.count >= parts.count { return "Select at least one part to print" }
             if !fits { return "Model is larger than the build volume" }
@@ -258,6 +266,20 @@ struct PrintSetupView: View {
                 gcodeHistory: gcodeHistory,
                 onClose: { showSliceFlow = false },
                 onStartPrint: { gcodePath, stats in
+                    if vm.selectedPrinter == nil {
+                        FirebaseTelemetry.logEvent("print_needs_printer")
+                        showSliceFlow = false
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(350))
+                            showConnect = true
+                        }
+                        return
+                    }
+                    if let sliced = slicedForProfile, let now = vm.config.printer, !now.isEmpty, sliced != now {
+                        showSliceFlow = false
+                        resliceNotice = "This G-code was sliced for \(sliced). Slice again for \(now) before printing."
+                        return
+                    }
                     let job = PrintMonitorJob(
                         fileName: URL(fileURLWithPath: gcodePath).lastPathComponent,
                         gcodePath: gcodePath,
@@ -274,6 +296,17 @@ struct PrintSetupView: View {
                     }
                 }
             )
+        }
+        .sheet(isPresented: $showConnect) {
+            ConnectSheet(home: vm.home, onDismiss: { showConnect = false })
+        }
+        .alert(
+            "Slice again",
+            isPresented: Binding(get: { resliceNotice != nil }, set: { if !$0 { resliceNotice = nil } })
+        ) {
+            Button("OK", role: .cancel) { resliceNotice = nil }
+        } message: {
+            Text(resliceNotice ?? "")
         }
         .fullScreenCover(item: $printMonitorJob) { job in
             PrintMonitorView(
@@ -376,6 +409,10 @@ struct PrintSetupView: View {
                 let localTag = p.isLocal ? " (Local)" : ""
                 let displayName = p.name.isEmpty ? p.model : p.name
                 return "\(displayName) · \(p.model)\(localTag) · \(vm.selectedNozzle) mm"
+            }
+            if let profile = vm.config.printer, !profile.isEmpty {
+                let shortName = profile.components(separatedBy: " 0.").first ?? profile
+                return "\(shortName) · not connected · \(vm.selectedNozzle) mm"
             }
             return "No printer selected · \(vm.selectedNozzle) mm"
         }()
@@ -641,7 +678,7 @@ struct PrintSetupView: View {
                         options: printerOptions.map { MenuOption(label: $0, value: $0) },
                         selected: printerOptions.first { $0 == vm.config.printer },
                         onSelect: { vm.setSetupPrinter($0) },
-                        enabled: vm.selectedPrinter != nil
+                        enabled: true
                     )
                 }
 
@@ -736,6 +773,10 @@ struct PrintSetupView: View {
             guard let mesh = vm.mesh, let poses = vm.partPoses else { return nil }
             return PartPlacement.poseRows(mesh, poses: poses, skipped: vm.partsSkipped)
         }()
+        slicedForProfile = printerName
+        if vm.selectedPrinter == nil {
+            FirebaseTelemetry.logEvent("slice_without_printer", parameters: ["printer": printerName])
+        }
         sliceFlow.startSlice(
             modelPath: modelPath,
             printerName: printerName,

@@ -217,6 +217,15 @@ public final class ElegooCloudClient: @unchecked Sendable {
         region != "china" && isConfigured
     }
 
+    /// Which clientId slot the stored session lives in: "current", "legacy" (minted before the
+    /// move off Matrix's slot, so a Matrix sign-in still evicts it) or "unknown" (Android
+    /// `CloudSessionClientId.slotOf`).
+    public func sessionClientSlot() -> String {
+        let stored = (tokenClientId ?? "").trimmingCharacters(in: .whitespaces)
+        if stored.isEmpty { return "unknown" }
+        return stored == activeClientId.trimmingCharacters(in: .whitespaces) ? "current" : "legacy"
+    }
+
     /// Effective Elegoo Cloud clientId (Remote Config override if set, else BuildSecrets default).
     private var activeClientId: String {
         FirebaseTelemetry.elegooClientId(default: secrets.cloudClientId)
