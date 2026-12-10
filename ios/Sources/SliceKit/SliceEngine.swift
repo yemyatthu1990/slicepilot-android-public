@@ -210,6 +210,136 @@ public enum SliceEngine {
         }
     }
 
+    // MARK: - Text engraving / embossing (`NativeLib.kt` text externs)
+
+    /// `NativeLib.fontPathFor`: absolute path of a bundled font (`Resources/fonts`), or "" when the
+    /// resource bundle has no fonts directory.
+    public static func fontPath(for fontId: String) -> String {
+        guard let root = bundledResourcesDirectory() else { return "" }
+        let url = root.appendingPathComponent("fonts", isDirectory: true)
+            .appendingPathComponent(TextFont.byId(fontId).assetFile)
+        return FileManager.default.fileExists(atPath: url.path) ? url.path : ""
+    }
+
+    /// `nativeSetTextModifiers`: the stamps the next slice attaches. Blank stamps are dropped (as
+    /// `PackedTextModifiers.from` does); an empty list clears them.
+    public static func setTextModifiers(_ stamps: [TextStamp]) {
+        slicepilot.clearTextModifiers()
+        for stamp in stamps where !stamp.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let font = fontPath(for: stamp.fontId)
+            guard !font.isEmpty else { continue }
+            let matrix = stamp.localCenteredMatrix()
+            _ = stamp.text.withCString { t in
+                font.withCString { f in
+                    matrix.withUnsafeBufferPointer { m in
+                        slicepilot.addTextModifier(
+                            Int32(stamp.partIndex),
+                            std.string(t),
+                            std.string(f),
+                            stamp.sizeMm,
+                            stamp.depthMm,
+                            stamp.isEngrave,
+                            Int32(stamp.extruder),
+                            m.baseAddress
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /// `NativeLib.setTextSurface`: hand the native side the model mesh text stamps are wrapped onto
+    /// (raw positions + triangle indices, the buffers the preview renders). nil clears it.
+    public static func setTextSurface(_ mesh: MeshData?) {
+        guard let mesh else {
+            slicepilot.setTextSurface(nil, 0, nil, 0)
+            return
+        }
+        let indices = mesh.indices.map { Int32(truncatingIfNeeded: $0) }
+        mesh.positions.withUnsafeBufferPointer { p in
+            indices.withUnsafeBufferPointer { i in
+                slicepilot.setTextSurface(p.baseAddress, Int32(p.count), i.baseAddress, Int32(i.count))
+            }
+        }
+    }
+
+    /// Where a stamp sits on the surface set by ``setTextSurface(_:)``: its centered-object matrix
+    /// (``TextStamp/localCenteredMatrix()``), the raw-mesh pivot it is centered on, and the triangle
+    /// index range of its part (`indexCount < 0` = whole mesh). `NativeLib.TextPlacement`.
+    public struct TextPlacement: Sendable {
+        public let localMatrix: [Float]
+        public let pivotX: Float
+        public let pivotY: Float
+        public let pivotZ: Float
+        public let indexOffset: Int
+        public let indexCount: Int
+
+        public init(localMatrix: [Float], pivotX: Float, pivotY: Float, pivotZ: Float, indexOffset: Int, indexCount: Int) {
+            self.localMatrix = localMatrix
+            self.pivotX = pivotX
+            self.pivotY = pivotY
+            self.pivotZ = pivotZ
+            self.indexOffset = indexOffset
+            self.indexCount = indexCount
+        }
+    }
+
+    /// Preview mesh of one stamp (text-local mm) and how well it fits the surface under it.
+    public struct TextPreview: Sendable {
+        public let mesh: MeshData
+        public let fit: TextFit?
+    }
+
+    /// `NativeLib.buildTextPreviewMesh`.
+    public static func buildTextPreviewMesh(
+        text: String,
+        fontId: String,
+        sizeMm: Float,
+        depthMm: Float,
+        engrave: Bool,
+        placement: TextPlacement? = nil
+    ) -> TextPreview? {
+        guard isLoaded, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let font = fontPath(for: fontId)
+        guard !font.isEmpty else { return nil }
+        let matrix: [Float]? = placement.flatMap { $0.localMatrix.count == 16 ? $0.localMatrix : nil }
+        let pivotX = placement?.pivotX ?? 0
+        let pivotY = placement?.pivotY ?? 0
+        let pivotZ = placement?.pivotZ ?? 0
+        let indexOffset = Int32(clamping: placement?.indexOffset ?? 0)
+        let indexCount = Int32(clamping: placement?.indexCount ?? -1)
+        let result: slicepilot.TextPreviewResult = text.withCString { t in
+            font.withCString { f in
+                let call = { (m: UnsafePointer<Float>?) -> slicepilot.TextPreviewResult in
+                    slicepilot.buildTextPreview(
+                        std.string(t), std.string(f),
+                        sizeMm, depthMm, engrave,
+                        m, pivotX, pivotY, pivotZ,
+                        indexOffset, indexCount
+                    )
+                }
+                if let matrix {
+                    return matrix.withUnsafeBufferPointer { call($0.baseAddress) }
+                }
+                return call(nil)
+            }
+        }
+        guard result.ok, result.bbox.size() >= 6 else { return nil }
+        let mesh = MeshData(
+            positions: Array(result.positions),
+            normals: Array(result.normals),
+            indices: result.indices.map { Int($0) },
+            minX: result.bbox[0],
+            minY: result.bbox[1],
+            minZ: result.bbox[2],
+            maxX: result.bbox[3],
+            maxY: result.bbox[4],
+            maxZ: result.bbox[5]
+        )
+        let fit = placement != nil ? TextFit.fromNative(Array(result.fit)) : nil
+        return TextPreview(mesh: mesh, fit: fit)
+    }
+
     public static var isRunning: Bool { slicepilot.isRunning() }
 
     public static func cancel() { slicepilot.cancel() }

@@ -171,6 +171,7 @@ add_library(slice_core_ios STATIC
     ${SLIC3R_SOURCES}
     ${STUB_SOURCES}
     "${ANDROID_CORE_DIR}/jni/preview_parse.cpp"
+    "${ANDROID_CORE_DIR}/jni/text_emboss.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/slice_engine.cpp"
     "${COMPAT_DIR}/ios_stubs.cpp")
 

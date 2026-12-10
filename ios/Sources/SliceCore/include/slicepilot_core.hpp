@@ -27,6 +27,18 @@ struct PreviewMeshResult {
     std::vector<int> triExt;         // 1-based extruder per triangle (optional)
 };
 
+/// Preview mesh of one text stamp (text-local mm) and its surface fit, returned by
+/// `buildTextPreview`. Backed by `NativeLib.nativeBuildTextMesh` on Android.
+struct TextPreviewResult {
+    bool ok = false;
+    std::string error;
+    std::vector<float> positions;
+    std::vector<float> normals;
+    std::vector<int> indices;
+    std::vector<float> bbox;         // 6 floats: minX, minY, minZ, maxX, maxY, maxZ
+    std::vector<float> fit;          // 6 floats (TextFitReport::to_array); empty when not placed
+};
+
 /// True once the linked native engine has been initialized with bundled profiles.
 bool isLoaded();
 
@@ -108,5 +120,40 @@ void setModelTransformWithScale(float rotX,
 
 void setPartPoses(const float *poses, int rowCount);
 void setPartPosesWithScale(const float *poses, int rowCount);
+
+// --- text engraving / embossing ----------------------------------------------
+
+/// Drop every text stamp the next slice would attach (`nativeSetTextModifiers(null, ...)`).
+void clearTextModifiers();
+
+/// Append one stamp for the next slice. `matrix16` is the column-major text-local -> centered
+/// object matrix (`TextStamp.localCenteredMatrix`). Returns false when it was not accepted
+/// (empty text/font, or the 64-stamp limit).
+bool addTextModifier(int partIndex,
+                     const std::string &text,
+                     const std::string &fontPath,
+                     float sizeMm,
+                     float depthMm,
+                     bool engrave,
+                     int extruder,
+                     const float *matrix16);
+
+/// The model mesh preview stamps are wrapped onto (`nativeSetTextSurface`); null clears it.
+void setTextSurface(const float *positions, int positionCount, const int *indices, int indexCount);
+
+/// `nativeBuildTextMesh`: when `localMatrix16` is non-null the text is wrapped onto the surface
+/// set by `setTextSurface` (triangle index range [indexOffset, indexOffset + indexCount),
+/// indexCount < 0 = whole mesh) and `fit` is filled.
+TextPreviewResult buildTextPreview(const std::string &text,
+                                   const std::string &fontPath,
+                                   float sizeMm,
+                                   float depthMm,
+                                   bool engrave,
+                                   const float *localMatrix16,
+                                   float pivotX,
+                                   float pivotY,
+                                   float pivotZ,
+                                   int indexOffset,
+                                   int indexCount);
 
 }  // namespace slicepilot

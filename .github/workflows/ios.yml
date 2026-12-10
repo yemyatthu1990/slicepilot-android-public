@@ -86,7 +86,7 @@ jobs:
             ios/core/build/liblibslic3r_cgal.a
             ios/core/build/deps
             ios/core/build/lib
-          key: ios-core-libs-arm64-${{ hashFiles('ios/core/CMakeLists.txt', 'ios/core/slice_engine.*', 'ios/core/compat/**', 'src/libslic3r/**', 'deps_src/**', 'android/core/jni/preview_parse.*', 'android/core/stubs/**') }}
+          key: ios-core-libs-arm64-${{ hashFiles('ios/core/CMakeLists.txt', 'ios/core/slice_engine.*', 'ios/core/compat/**', 'src/libslic3r/**', 'deps_src/**', 'android/core/jni/preview_parse.*', 'android/core/jni/text_emboss.*', 'android/core/stubs/**') }}
 
       - name: Build libslice_core_ios.a
         if: steps.ios-core-cache.outputs.cache-hit != 'true'

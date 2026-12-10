@@ -123,6 +123,24 @@ final class PrintSetupViewModel: ObservableObject {
     /// Plate index requested when reopening a multi-plate `.3mf` via `openNextPlateAfterPrint()`.
     private var pendingInitialPlateIndex: Int? = nil
 
+    // MARK: - 3D text stamps (AppViewModel.kt:365-384)
+
+    /// Active text engraving/embossing stamps anchored to the loaded model.
+    @Published private(set) var textStamps: [TextStamp] = []
+    /// Wrapped preview mesh (text-local mm) per stamp id.
+    @Published private(set) var textMeshes: [Int64: MeshData] = [:]
+    /// Bumped per stamp whenever its mesh is rebuilt, so the viewport re-uploads only what changed.
+    @Published private(set) var textMeshRevisions: [Int64: Int] = [:]
+    private var textMeshRevisionCounter = 0
+    @Published private(set) var selectedTextStampId: Int64?
+    /// How each stamp fits the surface under it (from the wrapped preview build).
+    @Published private(set) var textFits: [Int64: TextFit] = [:]
+    /// Bumped whenever `mesh` is replaced, so the native text surface is re-sent exactly once per model.
+    private var meshGeneration = 0
+    private var nextTextStampId: Int64 = 1
+    private var textMeshTasks: [Int64: Task<Void, Never>] = [:]
+    private let textPreviewBuilder = TextPreviewBuilder()
+
     // MARK: - Forwarded Home/Printer state
 
     var modelPath: String? { home.modelPath }
@@ -217,6 +235,8 @@ final class PrintSetupViewModel: ObservableObject {
         home.$parsedMesh
             .sink { [weak self] nextMesh in
                 guard let self else { return }
+                self.clearTextStamps()
+                self.meshGeneration += 1
                 self.mesh = nextMesh
                 self.modelTransform = ModelTransform()
                 self.amsSlotOverrides = [:]
@@ -794,6 +814,220 @@ final class PrintSetupViewModel: ObservableObject {
         PartPlacement.defaultPoses(mesh, plateW: plateW, plateH: plateH)
     }
 
+    // MARK: - 3D text stamps (AppViewModel.kt:386-568)
+
+    @discardableResult
+    func addTextStampFromHit(_ hit: SurfaceHit, defaultText: String = "TEXT", suggestedSizeMm: Float = 10) -> TextStamp {
+        var stamp = TextStamp(id: nextTextStampId)
+        nextTextStampId += 1
+        stamp.partIndex = hit.partIndex
+        stamp.text = defaultText
+        stamp.fontId = TextFont.defaultId
+        stamp.sizeMm = min(max(suggestedSizeMm, TextStamp.minSizeMm), 28)
+        stamp.depthMm = 1.0
+        stamp.mode = .engrave
+        Self.applyHit(hit, to: &stamp)
+        textStamps.append(stamp)
+        selectedTextStampId = stamp.id
+        rebuildTextStampMesh(stamp, debounceMs: 0)
+        return stamp
+    }
+
+    func moveTextStampToHit(_ id: Int64, _ hit: SurfaceHit) {
+        updateTextStamp(id) {
+            Self.applyHit(hit, to: &$0)
+            $0.shiftU = 0
+            $0.shiftV = 0
+        }
+    }
+
+    func updateTextStamp(_ id: Int64, _ transform: (inout TextStamp) -> Void) {
+        guard let index = textStamps.firstIndex(where: { $0.id == id }) else { return }
+        let prev = textStamps[index]
+        var next = prev
+        transform(&next)
+        guard next != prev else { return }
+        textStamps[index] = next
+        // Everything but the filament changes the mesh: the text is wrapped onto the surface under
+        // it, so moving, turning or nudging it reshapes it as well.
+        var sameButFilament = prev
+        sameButFilament.extruder = next.extruder
+        if sameButFilament != next {
+            rebuildTextStampMesh(next, debounceMs: 45)
+        }
+    }
+
+    func selectTextStamp(_ id: Int64?) {
+        selectedTextStampId = id
+    }
+
+    func removeTextStamp(_ id: Int64) {
+        textMeshTasks.removeValue(forKey: id)?.cancel()
+        textStamps.removeAll { $0.id == id }
+        textMeshes.removeValue(forKey: id)
+        textFits.removeValue(forKey: id)
+        if selectedTextStampId == id {
+            selectedTextStampId = textStamps.last?.id
+        }
+    }
+
+    func clearTextStamps() {
+        textMeshTasks.values.forEach { $0.cancel() }
+        textMeshTasks.removeAll()
+        let hadStamps = !textStamps.isEmpty || !textMeshes.isEmpty
+        textStamps = []
+        textMeshes = [:]
+        textFits = [:]
+        selectedTextStampId = nil
+        if hadStamps {
+            let builder = textPreviewBuilder
+            Task.detached { await builder.clearSurface() }
+        }
+    }
+
+    /// World-space Z of the direction `stamp`'s letters stick out in, under the current pose.
+    func textStampWorldNormalZ(_ stamp: TextStamp) -> Float? {
+        let pose: ModelTransform
+        if let poses = partPoses, poses.indices.contains(stamp.partIndex) {
+            pose = poses[stamp.partIndex]
+        } else {
+            pose = modelTransform
+        }
+        return TextFitAdvice.worldNormalZ(stamp: stamp, poseLinearRowMajor: pose.matrix3())
+    }
+
+    /// Fit warnings per stamp id, as the Text panel lists them.
+    func textWarnings() -> [Int64: [TextFitWarning]] {
+        var out: [Int64: [TextFitWarning]] = [:]
+        for stamp in textStamps {
+            out[stamp.id] = TextFitAdvice.warnings(
+                stamp: stamp,
+                fit: textFits[stamp.id],
+                worldNormalZ: textStampWorldNormalZ(stamp)
+            )
+        }
+        return out
+    }
+
+    /// Text problems that would visibly ruin the print (an engraving through the wall, raised letters
+    /// the model would stand on, text mostly off its face): asked about before slicing, because the
+    /// warnings in the Text panel are easy to miss once the panel is closed. `PrintSetupScreen.kt:156`.
+    func blockingTextWarnings() -> [String] {
+        textStamps.flatMap { stamp in
+            TextFitAdvice.warnings(stamp: stamp, fit: textFits[stamp.id], worldNormalZ: textStampWorldNormalZ(stamp))
+                .filter(\.blocking)
+                .map { "\"\(stamp.text)\": \($0.message)" }
+        }
+    }
+
+    /// Posed overlay draws for the stamps on `mesh` (`ModelPreviewView.setTextOverlays`): the
+    /// emboss filament colours are the spool colours of the active multi-colour assignments.
+    func textOverlays(mesh: MeshData, poses: [ModelTransform], volume: PrintVolume) -> [TextOverlay3D] {
+        guard !textStamps.isEmpty else { return [] }
+        return TextOverlayGeometry.overlays(
+            mesh: mesh,
+            poses: poses,
+            skipped: partsSkipped,
+            volume: volume,
+            stamps: textStamps,
+            meshes: textMeshes,
+            revisions: textMeshRevisions,
+            selectedId: selectedTextStampId,
+            modelColorHex: config.filamentColor ?? "#D94F3D",
+            filamentPaletteHex: activeMultiColourAssignments().map(\.spoolColorHex)
+        )
+    }
+
+    /// Hand the current stamps to the engine for the slice about to start (`PackedTextModifiers`).
+    func applyTextModifiersForSlice() {
+        SliceEngine.setTextModifiers(textStamps)
+        let active = textStamps.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !active.isEmpty {
+            FirebaseTelemetry.logEvent(
+                "slice_with_text",
+                parameters: [
+                    "stamp_count": String(active.count),
+                    "has_engrave": String(active.contains { $0.isEngrave }),
+                    "has_emboss": String(active.contains { !$0.isEngrave }),
+                ]
+            )
+        }
+    }
+
+    /// Where `stamp` sits on the loaded preview mesh, in the frame the preview draws it in: its
+    /// part's pivot and triangles when it belongs to one, else the whole mesh.
+    private func textPlacement(for stamp: TextStamp, mesh: MeshData) -> SliceEngine.TextPlacement {
+        let matrix = stamp.localCenteredMatrix()
+        if partPoses != nil, mesh.parts.indices.contains(stamp.partIndex) {
+            let part = mesh.parts[stamp.partIndex]
+            return SliceEngine.TextPlacement(
+                localMatrix: matrix,
+                pivotX: (part.minX + part.maxX) / 2,
+                pivotY: (part.minY + part.maxY) / 2,
+                pivotZ: (part.minZ + part.maxZ) / 2,
+                indexOffset: part.indexOffset,
+                indexCount: part.indexCount
+            )
+        }
+        return SliceEngine.TextPlacement(
+            localMatrix: matrix,
+            pivotX: mesh.centerX,
+            pivotY: mesh.centerY,
+            pivotZ: mesh.centerZ,
+            indexOffset: 0,
+            indexCount: -1
+        )
+    }
+
+    private func rebuildTextStampMesh(_ stamp: TextStamp, debounceMs: UInt64) {
+        textMeshTasks.removeValue(forKey: stamp.id)?.cancel()
+        if stamp.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            textMeshes.removeValue(forKey: stamp.id)
+            textFits.removeValue(forKey: stamp.id)
+            return
+        }
+        let surface = mesh
+        let generation = meshGeneration
+        let placement = surface.map { textPlacement(for: stamp, mesh: $0) }
+        let builder = textPreviewBuilder
+        textMeshTasks[stamp.id] = Task { [weak self] in
+            if debounceMs > 0 {
+                try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
+                if Task.isCancelled { return }
+            }
+            let built = await builder.build(stamp: stamp, surface: surface, generation: generation, placement: placement)
+            guard let self, !Task.isCancelled, self.textStamps.contains(where: { $0.id == stamp.id }) else { return }
+            if let built {
+                self.textMeshRevisionCounter += 1
+                self.textMeshRevisions[stamp.id] = self.textMeshRevisionCounter
+                self.textMeshes[stamp.id] = built.mesh
+            } else {
+                self.textMeshes.removeValue(forKey: stamp.id)
+            }
+            if let fit = built?.fit {
+                self.textFits[stamp.id] = fit
+            } else {
+                self.textFits.removeValue(forKey: stamp.id)
+            }
+        }
+    }
+
+    private static func applyHit(_ hit: SurfaceHit, to stamp: inout TextStamp) {
+        stamp.partIndex = hit.partIndex
+        stamp.originX = hit.originX
+        stamp.originY = hit.originY
+        stamp.originZ = hit.originZ
+        stamp.rightX = hit.rightX
+        stamp.rightY = hit.rightY
+        stamp.rightZ = hit.rightZ
+        stamp.upX = hit.upX
+        stamp.upY = hit.upY
+        stamp.upZ = hit.upZ
+        stamp.normalX = hit.normalX
+        stamp.normalY = hit.normalY
+        stamp.normalZ = hit.normalZ
+    }
+
     // MARK: - Print volume and nozzle metadata (PrintSetupScreen.kt:1147-1224, AppViewModel.kt:2384-2460)
 
     /// Cached machine metadata parsed from bundled `profiles/Elegoo/machine/**/*.json`.
@@ -1099,6 +1333,7 @@ final class PrintSetupViewModel: ObservableObject {
         else { return }
 
         SliceEngine.setModelTransform(modelTransform)
+        applyTextModifiersForSlice()
         if let mesh, let poses = partPoses,
            let rows = PartPlacement.poseRows(mesh, poses: poses, skipped: partsSkipped) {
             SliceEngine.setPartPoses(rows, rowCount: mesh.partsForRendering.count)
@@ -1165,5 +1400,39 @@ final class PrintSetupViewModel: ObservableObject {
     static func deduplicate(_ values: [String]) -> [String] {
         var seen = Set<String>()
         return values.filter { seen.insert($0).inserted }
+    }
+}
+
+/// Serialises the native text work off the main thread: the surface copy (once per model) and each
+/// stamp's wrapped preview build share one native surface, so they must not interleave
+/// (`AppViewModel.rebuildTextStampMesh` + `textSurfaceMesh`).
+private actor TextPreviewBuilder {
+    private var surfaceGeneration = -1
+
+    func build(
+        stamp: TextStamp,
+        surface: MeshData?,
+        generation: Int,
+        placement: SliceEngine.TextPlacement?
+    ) -> SliceEngine.TextPreview? {
+        SliceEngine.initializeBundledEngine()
+        if generation != surfaceGeneration {
+            // Copied once per loaded model, and only once text is actually used.
+            SliceEngine.setTextSurface(surface)
+            surfaceGeneration = generation
+        }
+        return SliceEngine.buildTextPreviewMesh(
+            text: stamp.text,
+            fontId: stamp.fontId,
+            sizeMm: stamp.sizeMm,
+            depthMm: stamp.depthMm,
+            engrave: stamp.isEngrave,
+            placement: placement
+        )
+    }
+
+    func clearSurface() {
+        SliceEngine.setTextSurface(nil)
+        surfaceGeneration = -1
     }
 }

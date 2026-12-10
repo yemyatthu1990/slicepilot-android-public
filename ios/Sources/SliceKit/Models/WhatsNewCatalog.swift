@@ -31,6 +31,15 @@ public enum WhatsNewCatalog {
     public static let entries: [WhatsNewEntry] = [
         WhatsNewEntry(
             version: "1.1.0",
+            title: "3D Text Engraving & Embossing",
+            description: "Carve or raise your own text on any face in Edit 3D. Text wraps onto curved "
+                + "surfaces, and SlicePilot warns you before slicing if it hangs off an edge, cuts "
+                + "through a thin wall or would print badly.",
+            symbol: "textformat",
+            badge: "NEW"
+        ),
+        WhatsNewEntry(
+            version: "1.1.0",
             title: "Slice Without a Printer",
             description: "No printer connected yet? Open a model, slice it and save the G-code. "
                 + "Tell us which printer you have and slicing is set up for it.",

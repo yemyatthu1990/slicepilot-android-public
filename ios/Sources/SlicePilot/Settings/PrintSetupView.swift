@@ -47,6 +47,8 @@ struct PrintSetupView: View {
     /// slices with another profile (Android `slicedForProfile`).
     @State private var slicedForProfile: String?
     @State private var resliceNotice: String?
+    /// Blocking text-fit problems found when Slice was tapped (`textFitGateOpen` on Android).
+    @State private var textFitGateMessages: [String]?
 
     private let plates = ["Textured", "Smooth"]
     private let qualities = ["Draft", "Standard", "Quality"]
@@ -308,6 +310,26 @@ struct PrintSetupView: View {
         } message: {
             Text(resliceNotice ?? "")
         }
+        .alert(
+            "Text won't print as shown",
+            isPresented: Binding(get: { textFitGateMessages != nil }, set: { if !$0 { textFitGateMessages = nil } })
+        ) {
+            Button("Fix text") {
+                textFitGateMessages = nil
+                initialPoseTool = .text
+                // Let the alert finish dismissing before presenting the editor.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(350))
+                    fullscreen = true
+                }
+            }
+            Button("Slice anyway", role: .cancel) {
+                textFitGateMessages = nil
+                startLiveSlice()
+            }
+        } message: {
+            Text((textFitGateMessages ?? []).joined(separator: "\n\n"))
+        }
         .fullScreenCover(item: $printMonitorJob) { job in
             PrintMonitorView(
                 printerVM: vm.printerVM,
@@ -373,7 +395,16 @@ struct PrintSetupView: View {
             }
             BrandButton(
                 text: "Slice",
-                onClick: { startLiveSlice() },
+                onClick: {
+                    // Text problems that would visibly ruin the print are asked about first,
+                    // because the Text panel's warnings are easy to miss once it is closed.
+                    let blocking = vm.blockingTextWarnings()
+                    if blocking.isEmpty {
+                        startLiveSlice()
+                    } else {
+                        textFitGateMessages = blocking
+                    }
+                },
                 role: .Primary,
                 enabled: blockReason == nil,
                 icon: "scissors",
@@ -486,7 +517,8 @@ struct PrintSetupView: View {
                             plateColorHex: vm.plateColorHex(for: vm.setupPlate),
                             modelColorHex: vm.config.filamentColor ?? "#D94F3D",
                             extruderColors: extruderColors,
-                            darkBackground: colors.background == .NightBackground
+                            darkBackground: colors.background == .NightBackground,
+                            textOverlays: vm.textOverlays(mesh: mesh, poses: activePoses, volume: volume)
                         )
                         .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .circular))
 
@@ -702,7 +734,9 @@ struct PrintSetupView: View {
             }
             return vm.modelTransform
         }()
+        let textCount = vm.textStamps.count
         let items: [(FullscreenPoseTool, String, String, Bool)] = [
+            (.text, textCount > 0 ? "Text · \(textCount)" : "Text", "textformat", textCount > 0),
             (.scale, activePose.isScaled ? "Scale · \(activePose.scalePercentLabel)" : "Scale", "arrow.up.left.and.arrow.down.right", activePose.isScaled),
             (.rotate, "Rotate", "rotate.right", activePose.rotX != 0 || activePose.rotY != 0 || activePose.rotZ != 0),
             (.mirror, "Mirror", "arrow.left.and.right.righttriangle.left.righttriangle.right", activePose.mirrorX || activePose.mirrorY || activePose.mirrorZ),
@@ -777,6 +811,7 @@ struct PrintSetupView: View {
         if vm.selectedPrinter == nil {
             FirebaseTelemetry.logEvent("slice_without_printer", parameters: ["printer": printerName])
         }
+        vm.applyTextModifiersForSlice()
         sliceFlow.startSlice(
             modelPath: modelPath,
             printerName: printerName,
@@ -1315,6 +1350,7 @@ private struct WarningBanner: View {
 // MARK: - Fullscreen pose editor (`PrintSetupScreen.kt:1237`)
 
 private enum FullscreenPoseTool: String, CaseIterable {
+    case text = "Text"
     case scale = "Scale"
     case face = "Face"
     case rotate = "Rotate"
@@ -1394,7 +1430,17 @@ private struct PrintSetupPoseSheet: View {
                     plateColorHex: vm.plateColorHex(for: vm.setupPlate),
                     modelColorHex: vm.config.filamentColor ?? "#D94F3D",
                     extruderColors: extruderColors,
-                    darkBackground: true
+                    darkBackground: true,
+                    textOverlays: vm.textOverlays(mesh: mesh, poses: activePoses, volume: volume),
+                    // Tap-to-place only while the Text tool is open: move the active stamp there,
+                    // or start one when there is none.
+                    onSurfaceTap: activeTool == .text ? { hit in
+                        if let activeId = vm.selectedTextStampId ?? vm.textStamps.last?.id {
+                            vm.moveTextStampToHit(activeId, hit)
+                        } else {
+                            vm.addTextStampFromHit(hit, suggestedSizeMm: suggestedTextSizeMm(footprint))
+                        }
+                    } : nil
                 )
                 .ignoresSafeArea()
             }
@@ -1460,6 +1506,10 @@ private struct PrintSetupPoseSheet: View {
 
                         Button("Reset") {
                             errorMessage = nil
+                            if activeTool == .text {
+                                vm.clearTextStamps()
+                                return
+                            }
                             if partPose != nil, parts.indices.contains(vm.selectedPart) {
                                 apply(parts[vm.selectedPart].poseAt(plateW: volume.width, plateH: volume.depth), parts: parts, isPart: true)
                             } else {
@@ -1472,7 +1522,7 @@ private struct PrintSetupPoseSheet: View {
                         .padding(.horizontal, 10)
                     }
 
-                    toolControls(pose: pose, parts: parts, isPart: partPose != nil)
+                    toolControls(pose: pose, parts: parts, isPart: partPose != nil, footprint: footprint)
                 }
                 .padding(14)
                 .background(Color(argb: 0xE81C2026), in: RoundedRectangle(cornerRadius: Radius.lg, style: .circular))
@@ -1484,6 +1534,37 @@ private struct PrintSetupPoseSheet: View {
                 .padding(.bottom, 12)
             }
         }
+        // Entering the Text tool with no stamp yet drops one on the top face of the active part.
+        .onAppear { autoPlaceTextIfNeeded(isPart: partPose != nil, footprint: footprint) }
+        .onChange(of: activeTool) { _, _ in autoPlaceTextIfNeeded(isPart: partPose != nil, footprint: footprint) }
+    }
+
+    /// `suggestedTextSizeMm`: about a quarter of the narrower plate footprint, 5-18 mm.
+    private func suggestedTextSizeMm(_ footprint: [Float]) -> Float {
+        let minSpan = max(min(footprint.first ?? 10, footprint.count > 1 ? footprint[1] : 10), 10)
+        return min(max(minSpan * 0.28, 5), 18)
+    }
+
+    private func autoPlaceTextIfNeeded(isPart: Bool, footprint: [Float]) {
+        guard activeTool == .text, vm.textStamps.isEmpty else { return }
+        placeTextOnTop(isPart: isPart, footprint: footprint)
+    }
+
+    private func placeTextOnTop(isPart: Bool, footprint: [Float]) {
+        guard let mesh = vm.mesh else { return }
+        let parts = mesh.partsForRendering
+        let poses: [ModelTransform] = {
+            if let pp = vm.partPoses, pp.count == parts.count, parts.count > 1 { return pp }
+            return [vm.modelTransform]
+        }()
+        guard let hit = TextOverlayGeometry.defaultTopSurfaceHit(
+            mesh: mesh,
+            poses: poses,
+            skipped: vm.partsSkipped,
+            volume: volume,
+            preferredPartIndex: isPart ? vm.selectedPart : -1
+        ) else { return }
+        vm.addTextStampFromHit(hit, suggestedSizeMm: suggestedTextSizeMm(footprint))
     }
 
     private func partSwitcher(parts: [MeshPart]) -> some View {
@@ -1534,8 +1615,19 @@ private struct PrintSetupPoseSheet: View {
     }
 
     @ViewBuilder
-    private func toolControls(pose: ModelTransform, parts: [MeshPart], isPart: Bool) -> some View {
+    private func toolControls(pose: ModelTransform, parts: [MeshPart], isPart: Bool, footprint: [Float]) -> some View {
         switch activeTool {
+        case .text:
+            TextEngravePanel(
+                stamps: vm.textStamps,
+                selectedId: vm.selectedTextStampId,
+                warnings: vm.textWarnings(),
+                amsColorsHex: vm.activeMultiColourAssignments().map(\.spoolColorHex),
+                onSelectStamp: { vm.selectTextStamp($0) },
+                onAddStamp: { placeTextOnTop(isPart: isPart, footprint: footprint) },
+                onDeleteStamp: { vm.removeTextStamp($0) },
+                onUpdateStamp: { id, fn in vm.updateTextStamp(id, fn) }
+            )
         case .scale:
             scaleControls(pose: pose, parts: parts, isPart: isPart)
         case .face:

@@ -156,6 +156,7 @@ let package = Package(
                 .copy("Resources/profiles"),
                 .copy("Resources/demo"),
                 .copy("Resources/config"),
+                .copy("Resources/fonts"),
             ],
             swiftSettings: [.interoperabilityMode(.Cxx)]
         ),

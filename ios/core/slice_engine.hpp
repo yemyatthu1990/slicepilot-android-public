@@ -25,6 +25,18 @@ struct PreviewMeshResult {
     std::vector<int> triExt;         // 1-based extruder per triangle (optional)
 };
 
+// Flat-shaded preview mesh of one text stamp in text-local mm, plus how well it fits the surface
+// under it (`nativeBuildTextMesh` in core/jni/slice_jni.cpp).
+struct TextPreviewResult {
+    bool ok = false;
+    std::string error;
+    std::vector<float> positions;
+    std::vector<float> normals;
+    std::vector<int> indices;
+    std::vector<float> bbox;         // 6 floats: minX, minY, minZ, maxX, maxY, maxZ
+    std::vector<float> fit;          // 6 floats (TextFitReport::to_array); empty when not placed
+};
+
 bool isLoaded();
 
 bool initialize(const std::string &dataDir, const std::string &resDir);
@@ -83,5 +95,42 @@ void setModelTransform(float rotX,
                        float offsetY);
 
 void setPartPoses(const float *poses, int rowCount);
+void setPartPosesWithScale(const float *poses, int rowCount);
+void setModelTransformWithScale(float rotX,
+                                float rotY,
+                                float rotZ,
+                                bool mirrorX,
+                                bool mirrorY,
+                                bool mirrorZ,
+                                float offsetX,
+                                float offsetY,
+                                float scaleX,
+                                float scaleY,
+                                float scaleZ);
+
+// Text engraving / embossing (`nativeSetTextModifiers`, `nativeSetTextSurface`,
+// `nativeBuildTextMesh` in core/jni/slice_jni.cpp). The JNI call takes parallel arrays; here the
+// list is rebuilt with clearTextModifiers() followed by one addTextModifier() per stamp.
+void clearTextModifiers();
+bool addTextModifier(int partIndex,
+                     const std::string &text,
+                     const std::string &fontPath,
+                     float sizeMm,
+                     float depthMm,
+                     bool engrave,
+                     int extruder,
+                     const float *matrix16);
+void setTextSurface(const float *positions, int positionCount, const int *indices, int indexCount);
+TextPreviewResult buildTextPreview(const std::string &text,
+                                   const std::string &fontPath,
+                                   float sizeMm,
+                                   float depthMm,
+                                   bool engrave,
+                                   const float *localMatrix16,
+                                   float pivotX,
+                                   float pivotY,
+                                   float pivotZ,
+                                   int indexOffset,
+                                   int indexCount);
 
 }  // namespace slicepilot

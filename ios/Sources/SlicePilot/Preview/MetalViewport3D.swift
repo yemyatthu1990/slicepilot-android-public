@@ -36,6 +36,11 @@ struct ModelPreview3DView: View {
     var revealFraction: Float? = nil
     /// Gently orbits the camera around the model (used while slicing).
     var autoRotate: Bool = false
+    /// Posed 3D text stamps drawn over the model (`ModelPreviewView.setTextOverlays`).
+    var textOverlays: [TextOverlay3D] = []
+    /// When set, a single tap on the model reports where it landed (text tap-to-place,
+    /// `ModelPreviewView.setOnSurfaceTapListener`).
+    var onSurfaceTap: ((SurfaceHit) -> Void)? = nil
 
     @State private var metalUnavailable = false
 
@@ -54,6 +59,8 @@ struct ModelPreview3DView: View {
                     darkBackground: darkBackground,
                     revealFraction: revealFraction,
                     autoRotate: autoRotate,
+                    textOverlays: textOverlays,
+                    onSurfaceTap: onSurfaceTap,
                     onUnavailable: { metalUnavailable = true }
                 )
             } else {
@@ -603,6 +610,8 @@ private struct MetalModelRepresentable: UIViewRepresentable {
     let darkBackground: Bool
     let revealFraction: Float?
     let autoRotate: Bool
+    var textOverlays: [TextOverlay3D] = []
+    var onSurfaceTap: ((SurfaceHit) -> Void)? = nil
     let onUnavailable: () -> Void
 
     func makeCoordinator() -> MetalModelCoordinator {
@@ -632,6 +641,8 @@ private struct MetalModelRepresentable: UIViewRepresentable {
             darkBackground: darkBackground,
             revealFraction: revealFraction,
             autoRotate: autoRotate,
+            textOverlays: textOverlays,
+            onSurfaceTap: onSurfaceTap,
             view: view
         )
         return view
@@ -650,6 +661,8 @@ private struct MetalModelRepresentable: UIViewRepresentable {
             darkBackground: darkBackground,
             revealFraction: revealFraction,
             autoRotate: autoRotate,
+            textOverlays: textOverlays,
+            onSurfaceTap: onSurfaceTap,
             view: uiView
         )
     }
@@ -694,6 +707,17 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
     private weak var mtkView: MTKView?
     private var lastPanPoint: CGPoint = .zero
 
+    private struct GpuTextOverlay {
+        let revision: Int
+        let posBuffer: MTLBuffer
+        let normBuffer: MTLBuffer
+        let idxBuffer: MTLBuffer
+        let indexCount: Int
+    }
+    private var textOverlays: [TextOverlay3D] = []
+    private var gpuTextOverlays: [Int64: GpuTextOverlay] = [:]
+    private var onSurfaceTap: ((SurfaceHit) -> Void)?
+
     init(volume: PrintVolume, onUnavailable: @escaping () -> Void) {
         self.volume = volume
         self.onUnavailable = onUnavailable
@@ -713,6 +737,13 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
         let dbl = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap))
         dbl.numberOfTapsRequired = 2
         view.addGestureRecognizer(dbl)
+
+        // Text tap-to-place (`ModelPreviewView.onSingleTapConfirmed`): waits for the double tap
+        // to fail so re-framing still works, and does nothing unless a tap listener is set.
+        let single = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
+        single.numberOfTapsRequired = 1
+        single.require(toFail: dbl)
+        view.addGestureRecognizer(single)
     }
 
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
@@ -747,6 +778,57 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
         mtkView?.setNeedsDisplay()
     }
 
+    /// `ModelPreviewView.raycastTap`: unproject the tap with the camera the frame was drawn with
+    /// and pick the nearest printed part under it.
+    @objc private func handleSingleTap(_ g: UITapGestureRecognizer) {
+        guard let listener = onSurfaceTap, let view = mtkView, let mesh else { return }
+        let size = view.bounds.size
+        guard size.width > 1, size.height > 1 else { return }
+        let pt = g.location(in: view)
+        let aspect = Float(size.width / size.height)
+        let vp = camera.viewProjectionMatrix(aspect: aspect)
+        let targets = TextOverlayGeometry.pickTargets(mesh: mesh, poses: poses, skipped: skipped, volume: volume)
+        guard let hit = MeshRaycaster.raycastScreenTap(
+            mesh: mesh,
+            targets: targets,
+            screenX: Float(pt.x),
+            screenY: Float(pt.y),
+            viewportWidth: Float(size.width),
+            viewportHeight: Float(size.height),
+            viewProjection: TextOverlayGeometry.columnMajor(vp),
+            ndcNearZ: 0
+        ) else { return }
+        listener(hit)
+    }
+
+    private func syncTextOverlayBuffers() {
+        guard let dev = MetalPipelineCache.shared.device else { return }
+        var active = Set<Int64>()
+        for ov in textOverlays {
+            active.insert(ov.id)
+            if let existing = gpuTextOverlays[ov.id], existing.revision == ov.revision { continue }
+            let m = ov.mesh
+            let u32 = m.indices.map { UInt32(max(0, $0)) }
+            guard !m.positions.isEmpty, !u32.isEmpty,
+                  m.normals.count == m.positions.count,
+                  let pos = dev.makeBuffer(bytes: m.positions, length: m.positions.count * MemoryLayout<Float>.size),
+                  let norm = dev.makeBuffer(bytes: m.normals, length: m.normals.count * MemoryLayout<Float>.size),
+                  let idx = dev.makeBuffer(bytes: u32, length: u32.count * MemoryLayout<UInt32>.size)
+            else {
+                gpuTextOverlays.removeValue(forKey: ov.id)
+                continue
+            }
+            gpuTextOverlays[ov.id] = GpuTextOverlay(
+                revision: ov.revision,
+                posBuffer: pos,
+                normBuffer: norm,
+                idxBuffer: idx,
+                indexCount: u32.count
+            )
+        }
+        gpuTextOverlays = gpuTextOverlays.filter { active.contains($0.key) }
+    }
+
     func update(
         mesh: MeshData,
         volume: PrintVolume,
@@ -759,8 +841,13 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
         darkBackground: Bool,
         revealFraction: Float?,
         autoRotate: Bool,
+        textOverlays: [TextOverlay3D] = [],
+        onSurfaceTap: ((SurfaceHit) -> Void)? = nil,
         view: MTKView
     ) {
+        self.textOverlays = textOverlays
+        self.onSurfaceTap = onSurfaceTap
+        syncTextOverlayBuffers()
         self.mesh = mesh
         self.volume = volume
         self.poses = poses
@@ -1053,6 +1140,40 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
                         indexBuffer: iBuf,
                         indexBufferOffset: part.indexOffset * MemoryLayout<UInt32>.size
                     )
+                }
+            }
+        }
+
+        // 4. Text stamps on top of the model (`PreviewRenderer.drawTextOverlays`).
+        if !textOverlays.isEmpty {
+            enc.setRenderPipelineState(meshPipe)
+            for ov in textOverlays {
+                guard let gpu = gpuTextOverlays[ov.id], gpu.indexCount > 0 else { continue }
+                var u = MeshUniforms(
+                    model: ov.matrix,
+                    viewProj: vp,
+                    color: SIMD4<Float>(ov.color.x, ov.color.y, ov.color.z, ov.alpha),
+                    plateMinMax: .zero,
+                    cameraPos: camPos4,
+                    plateEdge: 0
+                )
+                enc.setVertexBuffer(gpu.posBuffer, offset: 0, index: 0)
+                enc.setVertexBuffer(gpu.normBuffer, offset: 0, index: 1)
+                enc.setVertexBytes(&u, length: MemoryLayout<MeshUniforms>.size, index: 2)
+                enc.setFragmentBytes(&u, length: MemoryLayout<MeshUniforms>.size, index: 0)
+                if ov.depthBias {
+                    // glPolygonOffset(-2, -2): pull the carved footprint toward the camera.
+                    enc.setDepthBias(-2, slopeScale: -2, clamp: 0)
+                }
+                enc.drawIndexedPrimitives(
+                    type: .triangle,
+                    indexCount: gpu.indexCount,
+                    indexType: .uint32,
+                    indexBuffer: gpu.idxBuffer,
+                    indexBufferOffset: 0
+                )
+                if ov.depthBias {
+                    enc.setDepthBias(0, slopeScale: 0, clamp: 0)
                 }
             }
         }

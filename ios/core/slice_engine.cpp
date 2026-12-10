@@ -39,6 +39,7 @@
 #include "libslic3r_version.h"
 
 #include "jni/preview_parse.h"
+#include "jni/text_emboss.h"
 
 #define SLICE_LOGI(fmt, ...) std::fprintf(stderr, "[SliceCore] " fmt "\n", ##__VA_ARGS__)
 #define SLICE_LOGE(fmt, ...) std::fprintf(stderr, "[SliceCore ERROR] " fmt "\n", ##__VA_ARGS__)
@@ -131,6 +132,20 @@ struct PartPose {
 constexpr int kPartPoseRowSize = 9;  // [rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, print]
 constexpr size_t kMaxPartPoses = 512;
 std::vector<PartPose> g_part_poses;
+
+// Text stamps attached to the model on the next slice (`g_text_modifiers` in slice_jni.cpp),
+// guarded by g_state.mutex.
+constexpr size_t kMaxTextModifiers = 64;
+std::vector<TextModifierSpec> g_text_modifiers;
+
+// Model mesh the preview wraps text stamps onto (raw positions xyz + triangle indices, the same
+// buffers the app renders). `TextSurfaceMesh` in slice_jni.cpp.
+struct TextSurfaceMesh {
+    std::vector<float> positions;
+    std::vector<int> indices;
+};
+std::mutex g_text_surface_mutex;
+std::shared_ptr<const TextSurfaceMesh> g_text_surface;
 
 std::unique_ptr<AppConfig> g_app_config;
 std::unique_ptr<PresetBundle> g_preset_bundle;
@@ -300,11 +315,106 @@ Eigen::Matrix3d build_pose_linear(float rotX, float rotY, float rotZ,
     return mirror * rot * scale;
 }
 
-void apply_part_poses(Model &model, const Vec3d &bedCenter) {
+Transform3d matrix_from_column_major(const float m[16]) {
+    Transform3d out = Transform3d::Identity();
+    for (int c = 0; c < 4; ++c) {
+        for (int r = 0; r < 4; ++r) {
+            const float v = m[c * 4 + r];
+            out.matrix()(r, c) = std::isfinite(v) ? static_cast<double>(v) : (r == c ? 1.0 : 0.0);
+        }
+    }
+    return out;
+}
+
+// Port of `attach_text_volumes_for_object` (core/jni/slice_jni.cpp): build each stamp's mesh,
+// wrap it onto the object's own solid parts in text-local space, and add it as a negative volume
+// (engrave) or a model part (emboss) carrying the pose the object was given.
+void attach_text_volumes_for_object(ModelObject *obj,
+                                    int object_index,
+                                    bool single_object_fallback,
+                                    const Eigen::Matrix3d &lin,
+                                    const Vec3d &centered_offset,
+                                    const std::vector<TextModifierSpec> &modifiers) {
+    if (!obj || modifiers.empty()) return;
+    // The object's own solid parts, captured before any text volume joins them: the surface the
+    // text is wrapped onto (the same raw mesh the app preview wraps it onto).
+    std::vector<const ModelVolume *> solid_parts;
+    for (const ModelVolume *v : obj->volumes) {
+        if (v->is_model_part()) solid_parts.push_back(v);
+    }
+    int attached = 0;
+    for (const TextModifierSpec &spec : modifiers) {
+        const bool match =
+            (spec.part_index >= 0 && spec.part_index == object_index) ||
+            (spec.part_index < 0 && (object_index == 0 || (single_object_fallback && spec.engrave)));
+        if (!match) continue;
+
+        const float d = std::clamp(std::isfinite(spec.depth_mm) ? spec.depth_mm : 1.0f, 0.2f, 20.0f);
+        const float z_min = spec.engrave ? -d : -kTextSurfaceOverlapMm;
+        const float z_max = spec.engrave ? kTextSurfaceOverlapMm : d;
+
+        indexed_triangle_set its;
+        std::string err;
+        if (!build_text_mesh(spec.text, spec.font_path, spec.size_mm, z_min, z_max, its, err)) {
+            SLICE_LOGE("Skipping text modifier \"%s\": %s", spec.text.c_str(), err.c_str());
+            continue;
+        }
+
+        Transform3d pose_lin = Transform3d::Identity();
+        pose_lin.linear() = lin;
+        pose_lin.translation() = centered_offset;
+        const Transform3d local_mat = matrix_from_column_major(spec.matrix);
+        const Transform3d text_mat = pose_lin * local_mat;
+
+        // Wrap the text onto the object's surface in text-local space. Solid volumes already
+        // carry the pose, so text-local = text_mat^-1 * volume matrix: the pose cancels out and
+        // the result matches the preview, which wraps against the unposed raw mesh.
+        if (std::abs(text_mat.linear().determinant()) > 1e-12) {
+            const Transform3d to_local_base = text_mat.inverse();
+            TextSurface surface = make_text_surface(its, d);
+            for (const ModelVolume *part : solid_parts) {
+                const Transform3d to_local = to_local_base * part->get_matrix();
+                const bool flip = to_local.linear().determinant() < 0.0;
+                const indexed_triangle_set &src = part->mesh().its;
+                for (const Vec3i32 &f : src.indices) {
+                    surface.add(to_local * src.vertices[f[0]].cast<double>(),
+                                to_local * src.vertices[f[1]].cast<double>(),
+                                to_local * src.vertices[f[2]].cast<double>(),
+                                flip);
+                }
+            }
+            TextFitReport fit;
+            conform_text_mesh(its, surface, spec.size_mm, fit);
+            SLICE_LOGI("Text \"%s\" on object #%d: %s, %d/%d samples off the face, sag %.2f mm, "
+                       "min cos %.2f, thinnest wall %.2f mm",
+                       spec.text.c_str(), object_index, fit.conformed ? "wrapped" : "flat",
+                       fit.off_surface, fit.samples, fit.max_sag_mm, fit.min_normal_z, fit.min_wall_mm);
+        }
+
+        const ModelVolumeType vol_type =
+            spec.engrave ? ModelVolumeType::NEGATIVE_VOLUME : ModelVolumeType::MODEL_PART;
+        ModelVolume *vol = obj->add_volume(TriangleMesh(std::move(its)), vol_type, /*modify_to_center_geometry=*/false);
+        if (!vol) continue;
+        vol->set_transformation(text_mat);
+        vol->name = spec.engrave ? ("engrave_" + std::to_string(attached + 1))
+                                 : ("emboss_" + std::to_string(attached + 1));
+        if (!spec.engrave && spec.extruder > 0) {
+            vol->config.set_key_value("extruder", new ConfigOptionInt(spec.extruder));
+        }
+        ++attached;
+    }
+    if (attached > 0) {
+        obj->invalidate_bounding_box();
+        SLICE_LOGI("Attached %d text volume(s) to object #%d (%s)", attached, object_index, obj->name.c_str());
+    }
+}
+
+void apply_part_poses(Model &model, const Vec3d &bedCenter, const std::vector<PartPose> &poses,
+                      const std::vector<TextModifierSpec> &text_modifiers) {
     std::vector<size_t> dropped;
     for (size_t i = 0; i < model.objects.size(); ++i) {
         ModelObject *obj = model.objects[i];
-        const PartPose &pose = g_part_poses[i];
+        const PartPose &pose = poses[i];
         if (!pose.print) {
             dropped.push_back(i);
             continue;
@@ -322,6 +432,7 @@ void apply_part_poses(Model &model, const Vec3d &bedCenter) {
         for (ModelVolume *vol : obj->volumes) {
             vol->set_transformation(pose_mat * vol->get_matrix());
         }
+        attach_text_volumes_for_object(obj, static_cast<int>(i), false, lin, Vec3d::Zero(), text_modifiers);
         obj->invalidate_bounding_box();
         for (ModelInstance *inst : obj->instances) {
             const BoundingBoxf3 posed = instance_world_bbox(obj, inst);
@@ -337,7 +448,8 @@ void apply_part_poses(Model &model, const Vec3d &bedCenter) {
     for (auto it = dropped.rbegin(); it != dropped.rend(); ++it) model.delete_object(*it);
 }
 
-void apply_model_transform(Model &model, const Vec3d &bedCenter) {
+void apply_model_transform(Model &model, const Vec3d &bedCenter,
+                           const std::vector<TextModifierSpec> &text_modifiers) {
     TransformState t;
     std::vector<PartPose> poses;
     {
@@ -346,7 +458,7 @@ void apply_model_transform(Model &model, const Vec3d &bedCenter) {
         poses = g_part_poses;
     }
     if (!poses.empty() && poses.size() == model.objects.size()) {
-        apply_part_poses(model, bedCenter);
+        apply_part_poses(model, bedCenter, poses, text_modifiers);
         return;
     }
     const Eigen::Matrix3d lin = build_pose_linear(
@@ -364,7 +476,8 @@ void apply_model_transform(Model &model, const Vec3d &bedCenter) {
         }
     }
 
-    for (ModelObject *obj : model.objects) {
+    for (size_t obj_idx = 0; obj_idx < model.objects.size(); ++obj_idx) {
+        ModelObject *obj = model.objects[obj_idx];
         BoundingBoxf3 bb = obj->raw_mesh_bounding_box();
         if (!bb.defined) continue;
         const Vec3d pivot = bb.center();
@@ -382,6 +495,17 @@ void apply_model_transform(Model &model, const Vec3d &bedCenter) {
         for (ModelVolume *vol : obj->volumes) {
             vol->set_transformation(pose_mat * vol->get_matrix());
         }
+        Vec3d centered_offset = Vec3d::Zero();
+        if (model.objects.size() > 1 && orig_global_bb.defined && !orig_inst_centers.empty()) {
+            centered_offset = lin * (orig_global_bb.center() - orig_inst_centers[0]);
+        }
+        attach_text_volumes_for_object(
+            obj,
+            static_cast<int>(obj_idx),
+            model.objects.size() > 1,
+            lin,
+            centered_offset,
+            text_modifiers);
         obj->invalidate_bounding_box();
         if (model.objects.size() > 1 && orig_global_bb.defined) {
             const Vec3d global_center = orig_global_bb.center();
@@ -520,7 +644,12 @@ void run_slice_worker(std::string model_path, DynamicPrintConfig config, std::st
         clamp_filament_selection(config, static_cast<int>(n_active), multi_colour);
 
         Vec3d bedCenter = bed_center_from_config(config);
-        apply_model_transform(model, bedCenter);
+        std::vector<TextModifierSpec> text_modifiers;
+        {
+            std::lock_guard<std::mutex> lock(g_state.mutex);
+            text_modifiers = g_text_modifiers;
+        }
+        apply_model_transform(model, bedCenter, text_modifiers);
 
         {
             std::lock_guard<std::mutex> status_lock(g_state.status_mutex);
@@ -1004,6 +1133,121 @@ void setPartPosesWithScale(const float *poses, int rowCount) {
     }
     std::lock_guard<std::mutex> lock(g_state.mutex);
     g_part_poses.swap(parsed);
+}
+
+void clearTextModifiers() {
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    g_text_modifiers.clear();
+    SLICE_LOGI("Text modifiers cleared");
+}
+
+bool addTextModifier(int partIndex,
+                     const std::string &text,
+                     const std::string &fontPath,
+                     float sizeMm,
+                     float depthMm,
+                     bool engrave,
+                     int extruder,
+                     const float *matrix16) {
+    if (text.empty() || fontPath.empty() || matrix16 == nullptr) return false;
+    TextModifierSpec spec;
+    spec.part_index = partIndex;
+    spec.text = text;
+    spec.font_path = fontPath;
+    spec.size_mm = sizeMm;
+    spec.depth_mm = depthMm;
+    spec.engrave = engrave;
+    spec.extruder = extruder;
+    for (int k = 0; k < 16; ++k) spec.matrix[k] = matrix16[k];
+    size_t count = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_state.mutex);
+        if (g_text_modifiers.size() >= kMaxTextModifiers) return false;
+        g_text_modifiers.push_back(std::move(spec));
+        count = g_text_modifiers.size();
+    }
+    SLICE_LOGI("Text modifiers set: %zu stamp(s)", count);
+    return true;
+}
+
+void setTextSurface(const float *positions, int positionCount, const int *indices, int indexCount) {
+    std::shared_ptr<const TextSurfaceMesh> next;
+    if (positions != nullptr && indices != nullptr && positionCount >= 0 && indexCount >= 0) {
+        auto mesh = std::make_shared<TextSurfaceMesh>();
+        mesh->positions.assign(positions, positions + positionCount);
+        mesh->indices.assign(indices, indices + indexCount);
+        next = std::move(mesh);
+    }
+    std::lock_guard<std::mutex> lock(g_text_surface_mutex);
+    g_text_surface = std::move(next);
+}
+
+TextPreviewResult buildTextPreview(const std::string &text,
+                                   const std::string &fontPath,
+                                   float sizeMm,
+                                   float depthMm,
+                                   bool engrave,
+                                   const float *localMatrix16,
+                                   float pivotX,
+                                   float pivotY,
+                                   float pivotZ,
+                                   int indexOffset,
+                                   int indexCount) {
+    TextPreviewResult result;
+    try {
+        std::shared_ptr<const TextSurfaceMesh> surface;
+        double raw_to_local[16];
+        bool have_matrix = false;
+        if (localMatrix16 != nullptr) {
+            const Transform3d local = matrix_from_column_major(localMatrix16);
+            if (std::abs(local.linear().determinant()) > 1e-12) {
+                // raw -> text-local = local^-1 * T(-pivot), matching the preview's
+                // world = objWorld * T(pivot) * local.
+                Transform3d to_local = local.inverse() * Eigen::Translation3d(-pivotX, -pivotY, -pivotZ);
+                for (int c = 0; c < 4; ++c)
+                    for (int r = 0; r < 4; ++r) raw_to_local[c * 4 + r] = to_local.matrix()(r, c);
+                have_matrix = true;
+            }
+        }
+        if (have_matrix) {
+            std::lock_guard<std::mutex> lock(g_text_surface_mutex);
+            surface = g_text_surface;
+        }
+        size_t begin = 0;
+        size_t end = 0;
+        if (surface) {
+            const size_t total = surface->indices.size();
+            begin = indexOffset > 0 ? std::min(static_cast<size_t>(indexOffset), total) : 0;
+            end = indexCount >= 0 ? std::min(begin + static_cast<size_t>(indexCount), total) : total;
+        }
+
+        float bbox[6] = {0};
+        TextFitReport fit;
+        std::string err;
+        if (!build_text_preview_arrays(
+                text, fontPath, sizeMm, depthMm, engrave,
+                surface ? &surface->positions : nullptr,
+                surface ? &surface->indices : nullptr,
+                begin, end,
+                surface ? raw_to_local : nullptr,
+                result.positions, result.normals, result.indices, bbox, fit, err)) {
+            SLICE_LOGE("buildTextPreview failed: %s", err.c_str());
+            result.error = err;
+            return result;
+        }
+        result.bbox.assign(bbox, bbox + 6);
+        if (surface) {
+            float fit_arr[6];
+            fit.to_array(fit_arr);
+            result.fit.assign(fit_arr, fit_arr + 6);
+        }
+        result.ok = true;
+    } catch (const std::exception &e) {
+        SLICE_LOGE("buildTextPreview crashed: %s", e.what());
+        result = TextPreviewResult();
+        result.error = e.what();
+    }
+    return result;
 }
 
 }  // namespace slicepilot
