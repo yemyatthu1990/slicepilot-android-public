@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import world.yemyat.slicepilot.model.TextFont
+import world.yemyat.slicepilot.model.TextFitWarning
 import world.yemyat.slicepilot.model.TextStamp
 import world.yemyat.slicepilot.model.TextStampMode
 import world.yemyat.slicepilot.ui.theme.LanternGold
@@ -64,6 +66,7 @@ import kotlin.math.roundToInt
 internal fun TextEngraveToolPanel(
     stamps: List<TextStamp>,
     selectedId: Long?,
+    warnings: Map<Long, List<TextFitWarning>>,
     amsColorsHex: List<String>,
     onSelectStamp: (Long) -> Unit,
     onAddStamp: () -> Unit,
@@ -305,6 +308,12 @@ internal fun TextEngraveToolPanel(
             }
         }
 
+        // Fit checks for the active stamp: past the edge, too steep a curve, engraving through
+        // the wall, raised text facing the plate.
+        warnings[active.id].orEmpty().forEach { warning ->
+            TextFitWarningRow(warning)
+        }
+
         // Row 3: Size & Depth compact sliders side-by-side.
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -407,6 +416,34 @@ internal fun TextEngraveToolPanel(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TextFitWarningRow(warning: TextFitWarning) {
+    val tint = if (warning.blocking) Color(0xFFFF7043) else LanternGold
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(tint.copy(alpha = 0.14f))
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Warning,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = warning.message,
+            color = Color.White.copy(alpha = 0.9f),
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+        )
     }
 }
 

@@ -233,13 +233,57 @@ object NativeLib {
         matrices: FloatArray?,
     )
 
+    /**
+     * Hands the native side the model mesh text stamps are wrapped onto (raw positions + triangle
+     * indices, the buffers the preview renders). Null clears it.
+     */
+    private external fun nativeSetTextSurface(
+        positions: FloatArray?,
+        indices: IntArray?,
+    )
+
+    fun setTextSurface(mesh: world.yemyat.slicepilot.model.MeshData?) {
+        if (!isLoaded) return
+        try {
+            nativeSetTextSurface(mesh?.positions, mesh?.indices)
+        } catch (t: Throwable) {
+            android.util.Log.w("NativeLib", "nativeSetTextSurface failed", t)
+        }
+    }
+
     private external fun nativeBuildTextMesh(
         text: String,
         fontPath: String,
         sizeMm: Float,
         depthMm: Float,
         engrave: Boolean,
+        localMatrix: FloatArray?,
+        pivotX: Float,
+        pivotY: Float,
+        pivotZ: Float,
+        indexOffset: Int,
+        indexCount: Int,
     ): Array<Any>?
+
+    /** Preview mesh of one stamp (text-local mm) and how well it fits the surface under it. */
+    data class TextPreview(
+        val mesh: world.yemyat.slicepilot.model.MeshData,
+        val fit: world.yemyat.slicepilot.model.TextFit?,
+    )
+
+    /**
+     * Where a stamp sits on the surface set by [setTextSurface]: its centered-object matrix
+     * ([world.yemyat.slicepilot.model.TextStamp.localCenteredMatrix]), the raw-mesh pivot it is
+     * centered on, and the triangle index range of its part (indexCount < 0 = whole mesh).
+     */
+    data class TextPlacement(
+        val localMatrix: FloatArray,
+        val pivotX: Float,
+        val pivotY: Float,
+        val pivotZ: Float,
+        val indexOffset: Int,
+        val indexCount: Int,
+    )
 
     fun buildTextPreviewMesh(
         text: String,
@@ -247,13 +291,26 @@ object NativeLib {
         sizeMm: Float,
         depthMm: Float,
         engrave: Boolean,
-    ): world.yemyat.slicepilot.model.MeshData? {
+        placement: TextPlacement? = null,
+    ): TextPreview? {
         if (!isLoaded || text.isBlank()) return null
         val fontPath = fontPathFor(fontId)
         if (fontPath.isEmpty()) return null
         val parts =
             try {
-                nativeBuildTextMesh(text, fontPath, sizeMm, depthMm, engrave)
+                nativeBuildTextMesh(
+                    text,
+                    fontPath,
+                    sizeMm,
+                    depthMm,
+                    engrave,
+                    placement?.localMatrix,
+                    placement?.pivotX ?: 0f,
+                    placement?.pivotY ?: 0f,
+                    placement?.pivotZ ?: 0f,
+                    placement?.indexOffset ?: 0,
+                    placement?.indexCount ?: -1,
+                )
             } catch (t: Throwable) {
                 android.util.Log.w("NativeLib", "nativeBuildTextMesh failed", t)
                 null
@@ -263,16 +320,20 @@ object NativeLib {
             val nrm = parts[1] as FloatArray
             val idx = parts[2] as IntArray
             val bb = parts[3] as FloatArray
-            world.yemyat.slicepilot.model.MeshData(
-                pos,
-                nrm,
-                idx,
-                bb[0],
-                bb[1],
-                bb[2],
-                bb[3],
-                bb[4],
-                bb[5],
+            val fit = if (placement != null) world.yemyat.slicepilot.model.TextFit.fromNative(parts.getOrNull(4) as? FloatArray) else null
+            TextPreview(
+                world.yemyat.slicepilot.model.MeshData(
+                    pos,
+                    nrm,
+                    idx,
+                    bb[0],
+                    bb[1],
+                    bb[2],
+                    bb[3],
+                    bb[4],
+                    bb[5],
+                ),
+                fit,
             )
         } catch (t: Throwable) {
             android.util.Log.e("NativeLib", "nativeBuildTextMesh decode failed", t)

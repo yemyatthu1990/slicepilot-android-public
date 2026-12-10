@@ -48,6 +48,8 @@ import world.yemyat.slicepilot.model.ProjectPrintSettings
 import world.yemyat.slicepilot.model.ProjectSettingsReader
 import world.yemyat.slicepilot.model.StlParser
 import world.yemyat.slicepilot.model.TextFont
+import world.yemyat.slicepilot.model.TextFit
+import world.yemyat.slicepilot.model.TextFitAdvice
 import world.yemyat.slicepilot.model.TextStamp
 import world.yemyat.slicepilot.model.TextStampMode
 import world.yemyat.slicepilot.model.ThreeMFPlate
@@ -370,6 +372,14 @@ class AppViewModel(
     private val _selectedTextStampId = MutableStateFlow<Long?>(null)
     val selectedTextStampId: StateFlow<Long?> = _selectedTextStampId.asStateFlow()
 
+    /** How each stamp fits the surface under it (from the wrapped preview build). */
+    private val _textFits = MutableStateFlow<Map<Long, TextFit>>(emptyMap())
+    val textFits: StateFlow<Map<Long, TextFit>> = _textFits.asStateFlow()
+
+    /** The model mesh last handed to the native side for wrapping text, by identity. */
+    @Volatile
+    private var textSurfaceMesh: MeshData? = null
+
     private var nextTextStampId = 1L
     private val textMeshJobs = mutableMapOf<Long, Job>()
 
@@ -440,13 +450,9 @@ class AppViewModel(
         val next = transform(prev)
         if (next == prev) return
         _textStamps.value = _textStamps.value.map { if (it.id == id) next else it }
-        val geometryChanged =
-            prev.text != next.text ||
-                prev.fontId != next.fontId ||
-                prev.sizeMm != next.sizeMm ||
-                prev.depthMm != next.depthMm ||
-                prev.mode != next.mode
-        if (geometryChanged) {
+        // Everything but the filament changes the mesh now: the text is wrapped onto the surface
+        // under it, so moving, turning or nudging it reshapes it as well.
+        if (prev.copy(extruder = next.extruder) != next) {
             rebuildTextStampMesh(next, debounceMs = 45L)
         }
     }
@@ -460,6 +466,7 @@ class AppViewModel(
         val remaining = _textStamps.value.filterNot { it.id == id }
         _textStamps.value = remaining
         _textMeshes.value = _textMeshes.value - id
+        _textFits.value = _textFits.value - id
         if (_selectedTextStampId.value == id) {
             _selectedTextStampId.value = remaining.lastOrNull()?.id
         }
@@ -470,7 +477,50 @@ class AppViewModel(
         textMeshJobs.clear()
         _textStamps.value = emptyList()
         _textMeshes.value = emptyMap()
+        _textFits.value = emptyMap()
         _selectedTextStampId.value = null
+        if (textSurfaceMesh != null) {
+            textSurfaceMesh = null
+            NativeLib.setTextSurface(null)
+        }
+    }
+
+    /**
+     * Where [stamp] sits on the loaded preview mesh, in the frame the preview draws it in:
+     * its part's pivot and triangles when it belongs to one, else the whole mesh.
+     */
+    private fun textPlacementFor(
+        stamp: TextStamp,
+        mesh: MeshData,
+    ): NativeLib.TextPlacement {
+        val part = mesh.parts.getOrNull(stamp.partIndex)?.takeIf { _partPoses.value != null }
+        return if (part != null) {
+            NativeLib.TextPlacement(
+                localMatrix = stamp.localCenteredMatrix(),
+                pivotX = part.centerX,
+                pivotY = part.centerY,
+                pivotZ = (part.minZ + part.maxZ) / 2f,
+                indexOffset = part.indexOffset,
+                indexCount = part.indexCount,
+            )
+        } else {
+            NativeLib.TextPlacement(
+                localMatrix = stamp.localCenteredMatrix(),
+                pivotX = mesh.centerX,
+                pivotY = mesh.centerY,
+                pivotZ = mesh.centerZ,
+                indexOffset = 0,
+                indexCount = -1,
+            )
+        }
+    }
+
+    /** World-space Z of the direction [stamp]'s letters stick out in, under the current pose. */
+    fun textStampWorldNormalZ(stamp: TextStamp): Float? {
+        val poses = _partPoses.value
+        val pose =
+            if (poses != null && stamp.partIndex in poses.indices) poses[stamp.partIndex] else _modelTransform.value.toPreviewTransform()
+        return TextFitAdvice.worldNormalZ(stamp, pose.matrix3())
     }
 
     private fun rebuildTextStampMesh(
@@ -480,12 +530,19 @@ class AppViewModel(
         textMeshJobs.remove(stamp.id)?.cancel()
         if (stamp.text.isBlank()) {
             _textMeshes.value = _textMeshes.value - stamp.id
+            _textFits.value = _textFits.value - stamp.id
             return
         }
         val job =
             viewModelScope.launch(Dispatchers.Default) {
                 if (debounceMs > 0L) delay(debounceMs)
                 NativeLib.init(context)
+                val surface = _mesh.value
+                if (surface !== textSurfaceMesh) {
+                    // Copied once per loaded model, and only once text is actually used.
+                    textSurfaceMesh = surface
+                    NativeLib.setTextSurface(surface)
+                }
                 val built =
                     NativeLib.buildTextPreviewMesh(
                         text = stamp.text,
@@ -493,14 +550,18 @@ class AppViewModel(
                         sizeMm = stamp.sizeMm,
                         depthMm = stamp.depthMm,
                         engrave = stamp.isEngrave,
+                        placement = surface?.let { textPlacementFor(stamp, it) },
                     )
                 if (_textStamps.value.any { it.id == stamp.id }) {
                     _textMeshes.value =
                         if (built != null) {
-                            _textMeshes.value + (stamp.id to built)
+                            _textMeshes.value + (stamp.id to built.mesh)
                         } else {
                             _textMeshes.value - stamp.id
                         }
+                    val fit = built?.fit
+                    _textFits.value =
+                        if (fit != null) _textFits.value + (stamp.id to fit) else _textFits.value - stamp.id
                 }
             }
         textMeshJobs[stamp.id] = job

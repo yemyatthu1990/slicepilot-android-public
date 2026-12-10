@@ -262,6 +262,12 @@ void attach_text_volumes_for_object(ModelObject *obj,
                                     const Vec3d &centered_offset,
                                     const std::vector<slicepilot::TextModifierSpec> &modifiers) {
     if (!obj || modifiers.empty()) return;
+    // The object's own solid parts, captured before any text volume joins them: the surface the
+    // text is wrapped onto (the same raw mesh the app preview wraps it onto).
+    std::vector<const ModelVolume *> solid_parts;
+    for (const ModelVolume *v : obj->volumes) {
+        if (v->is_model_part()) solid_parts.push_back(v);
+    }
     int attached = 0;
     for (const slicepilot::TextModifierSpec &spec : modifiers) {
         const bool match =
@@ -279,16 +285,43 @@ void attach_text_volumes_for_object(ModelObject *obj,
             LOGE("Skipping text modifier \"%s\": %s", spec.text.c_str(), err.c_str());
             continue;
         }
-        const ModelVolumeType vol_type =
-            spec.engrave ? ModelVolumeType::NEGATIVE_VOLUME : ModelVolumeType::MODEL_PART;
-        ModelVolume *vol = obj->add_volume(TriangleMesh(std::move(its)), vol_type, /*modify_to_center_geometry=*/false);
-        if (!vol) continue;
 
         Transform3d pose_lin = Transform3d::Identity();
         pose_lin.linear() = lin;
         pose_lin.translation() = centered_offset;
         const Transform3d local_mat = matrix_from_column_major(spec.matrix);
-        vol->set_transformation(pose_lin * local_mat);
+        const Transform3d text_mat = pose_lin * local_mat;
+
+        // Wrap the text onto the object's surface in text-local space. Solid volumes already
+        // carry the pose, so text-local = text_mat^-1 * volume matrix: the pose cancels out and
+        // the result matches the preview, which wraps against the unposed raw mesh.
+        if (std::abs(text_mat.linear().determinant()) > 1e-12) {
+            const Transform3d to_local_base = text_mat.inverse();
+            slicepilot::TextSurface surface = slicepilot::make_text_surface(its, d);
+            for (const ModelVolume *part : solid_parts) {
+                const Transform3d to_local = to_local_base * part->get_matrix();
+                const bool flip = to_local.linear().determinant() < 0.0;
+                const indexed_triangle_set &src = part->mesh().its;
+                for (const Vec3i32 &f : src.indices) {
+                    surface.add(to_local * src.vertices[f[0]].cast<double>(),
+                                to_local * src.vertices[f[1]].cast<double>(),
+                                to_local * src.vertices[f[2]].cast<double>(),
+                                flip);
+                }
+            }
+            slicepilot::TextFitReport fit;
+            slicepilot::conform_text_mesh(its, surface, spec.size_mm, fit);
+            LOGI("Text \"%s\" on object #%d: %s, %d/%d samples off the face, sag %.2f mm, "
+                 "min cos %.2f, thinnest wall %.2f mm",
+                 spec.text.c_str(), object_index, fit.conformed ? "wrapped" : "flat",
+                 fit.off_surface, fit.samples, fit.max_sag_mm, fit.min_normal_z, fit.min_wall_mm);
+        }
+
+        const ModelVolumeType vol_type =
+            spec.engrave ? ModelVolumeType::NEGATIVE_VOLUME : ModelVolumeType::MODEL_PART;
+        ModelVolume *vol = obj->add_volume(TriangleMesh(std::move(its)), vol_type, /*modify_to_center_geometry=*/false);
+        if (!vol) continue;
+        vol->set_transformation(text_mat);
         vol->name = spec.engrave ? ("engrave_" + std::to_string(attached + 1))
                                  : ("emboss_" + std::to_string(attached + 1));
         if (!spec.engrave && spec.extruder > 0) {
@@ -1976,7 +2009,40 @@ Java_world_yemyat_slicepilot_NativeLib_nativeSetTextModifiers(
     LOGI("Text modifiers set: %zu stamp(s)", final_count);
 }
 
-// Build flat-shaded 3D preview mesh for a text stamp: returns {positions, normals, indices, bbox[6]} or null.
+// Model mesh the preview wraps text stamps onto (raw positions xyz + triangle indices, the same
+// buffers the app renders). Set once per loaded model while text tools are in use.
+struct TextSurfaceMesh {
+    std::vector<float> positions;
+    std::vector<int> indices;
+};
+static std::mutex g_text_surface_mutex;
+static std::shared_ptr<const TextSurfaceMesh> g_text_surface;
+
+JNIEXPORT void JNICALL
+Java_world_yemyat_slicepilot_NativeLib_nativeSetTextSurface(
+    JNIEnv *env,
+    jclass,
+    jfloatArray jpositions,
+    jintArray jindices)
+{
+    std::shared_ptr<const TextSurfaceMesh> next;
+    if (jpositions && jindices) {
+        auto mesh = std::make_shared<TextSurfaceMesh>();
+        const jsize np = env->GetArrayLength(jpositions);
+        const jsize ni = env->GetArrayLength(jindices);
+        mesh->positions.resize(static_cast<size_t>(np));
+        mesh->indices.resize(static_cast<size_t>(ni));
+        if (np > 0) env->GetFloatArrayRegion(jpositions, 0, np, mesh->positions.data());
+        if (ni > 0) env->GetIntArrayRegion(jindices, 0, ni, mesh->indices.data());
+        next = std::move(mesh);
+    }
+    std::lock_guard<std::mutex> lock(g_text_surface_mutex);
+    g_text_surface = std::move(next);
+}
+
+// Build flat-shaded 3D preview mesh for a text stamp, wrapped onto the surface set by
+// nativeSetTextSurface when `jlocalMatrix` is given: returns
+// {positions, normals, indices, bbox[6], fit[6]} or null. fit = TextFitReport::to_array.
 JNIEXPORT jobjectArray JNICALL
 Java_world_yemyat_slicepilot_NativeLib_nativeBuildTextMesh(
     JNIEnv *env,
@@ -1985,23 +2051,64 @@ Java_world_yemyat_slicepilot_NativeLib_nativeBuildTextMesh(
     jstring jfontPath,
     jfloat sizeMm,
     jfloat depthMm,
-    jboolean engrave)
+    jboolean engrave,
+    jfloatArray jlocalMatrix,
+    jfloat pivotX,
+    jfloat pivotY,
+    jfloat pivotZ,
+    jint indexOffset,
+    jint indexCount)
 {
     const std::string text = jstring_to_string(env, jtext);
     const std::string font_path = jstring_to_string(env, jfontPath);
     try {
+        std::shared_ptr<const TextSurfaceMesh> surface;
+        double raw_to_local[16];
+        bool have_matrix = false;
+        if (jlocalMatrix && env->GetArrayLength(jlocalMatrix) == 16) {
+            float lm[16];
+            env->GetFloatArrayRegion(jlocalMatrix, 0, 16, lm);
+            const Transform3d local = matrix_from_column_major(lm);
+            if (std::abs(local.linear().determinant()) > 1e-12) {
+                // raw -> text-local = local^-1 * T(-pivot), matching the preview's
+                // world = objWorld * T(pivot) * local.
+                Transform3d to_local = local.inverse() * Eigen::Translation3d(-pivotX, -pivotY, -pivotZ);
+                for (int c = 0; c < 4; ++c)
+                    for (int r = 0; r < 4; ++r) raw_to_local[c * 4 + r] = to_local.matrix()(r, c);
+                have_matrix = true;
+            }
+        }
+        if (have_matrix) {
+            std::lock_guard<std::mutex> lock(g_text_surface_mutex);
+            surface = g_text_surface;
+        }
+        size_t begin = 0;
+        size_t end = 0;
+        if (surface) {
+            const size_t total = surface->indices.size();
+            begin = indexOffset > 0 ? std::min(static_cast<size_t>(indexOffset), total) : 0;
+            end = indexCount >= 0 ? std::min(begin + static_cast<size_t>(indexCount), total) : total;
+        }
+
         std::vector<float> positions;
         std::vector<float> normals;
         std::vector<int> indices;
         float bbox[6] = {0};
+        slicepilot::TextFitReport fit;
         std::string err;
         if (!slicepilot::build_text_preview_arrays(
                 text, font_path, sizeMm, depthMm, engrave == JNI_TRUE,
-                positions, normals, indices, bbox, err))
+                surface ? &surface->positions : nullptr,
+                surface ? &surface->indices : nullptr,
+                begin, end,
+                surface ? raw_to_local : nullptr,
+                positions, normals, indices, bbox, fit, err))
         {
             LOGE("nativeBuildTextMesh failed: %s", err.c_str());
             return nullptr;
         }
+        float fit_arr[6];
+        fit.to_array(fit_arr);
 
         jfloatArray jpos = env->NewFloatArray(static_cast<jsize>(positions.size()));
         env->SetFloatArrayRegion(jpos, 0, static_cast<jsize>(positions.size()), positions.data());
@@ -2011,18 +2118,22 @@ Java_world_yemyat_slicepilot_NativeLib_nativeBuildTextMesh(
         env->SetIntArrayRegion(jidx, 0, static_cast<jsize>(indices.size()), indices.data());
         jfloatArray jbb = env->NewFloatArray(6);
         env->SetFloatArrayRegion(jbb, 0, 6, bbox);
+        jfloatArray jfit = env->NewFloatArray(6);
+        env->SetFloatArrayRegion(jfit, 0, 6, fit_arr);
 
         jclass obj_cls = env->FindClass("java/lang/Object");
-        jobjectArray out = env->NewObjectArray(4, obj_cls, nullptr);
+        jobjectArray out = env->NewObjectArray(5, obj_cls, nullptr);
         env->SetObjectArrayElement(out, 0, jpos);
         env->SetObjectArrayElement(out, 1, jnrm);
         env->SetObjectArrayElement(out, 2, jidx);
         env->SetObjectArrayElement(out, 3, jbb);
+        env->SetObjectArrayElement(out, 4, jfit);
         env->DeleteLocalRef(obj_cls);
         env->DeleteLocalRef(jpos);
         env->DeleteLocalRef(jnrm);
         env->DeleteLocalRef(jidx);
         env->DeleteLocalRef(jbb);
+        env->DeleteLocalRef(jfit);
         return out;
     } catch (const std::exception &e) {
         LOGE("nativeBuildTextMesh crashed: %s", e.what());

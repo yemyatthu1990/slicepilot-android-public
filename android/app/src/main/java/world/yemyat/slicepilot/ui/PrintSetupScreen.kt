@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
 import world.yemyat.slicepilot.model.PartPlacement
+import world.yemyat.slicepilot.model.TextFitAdvice
 import world.yemyat.slicepilot.preview.ScreenDirection
 import world.yemyat.slicepilot.ui.components.SharedAndroidView
 import world.yemyat.slicepilot.ui.theme.*
@@ -147,6 +148,20 @@ fun PrintSetupScreen(vm: AppViewModel) {
     val selectedTextStampId by vm.selectedTextStampId.collectAsStateWithLifecycle()
     val proState by vm.proState.collectAsStateWithLifecycle()
     var paywallTrigger by remember { mutableStateOf<String?>(null) }
+    val textFits by vm.textFits.collectAsStateWithLifecycle()
+    // Text problems that would visibly ruin the print (an engraving through the wall, raised
+    // letters the model would stand on, text mostly off its face): asked about before slicing,
+    // because the warnings in the Text panel are easy to miss once the panel is closed.
+    val blockingTextWarnings =
+        remember(textStamps, textFits, poses, modelTransform) {
+            textStamps.flatMap { stamp ->
+                TextFitAdvice
+                    .warnings(stamp, textFits[stamp.id], vm.textStampWorldNormalZ(stamp))
+                    .filter { it.blocking }
+                    .map { "\"${stamp.text}\": ${it.message}" }
+            }
+        }
+    var textFitGateOpen by remember { mutableStateOf(false) }
     // What the plate has to hold, in mm. A laid-out multi-part file is measured as the pieces
     // it actually puts down: the file's own box is usually far wider than the packed layout
     // (re-arranging exists precisely because of that), and pieces left off the plate must not
@@ -645,10 +660,10 @@ fun PrintSetupScreen(vm: AppViewModel) {
             BrandButton(
                 text = "Slice",
                 onClick = {
-                    if (vm.requiresProToSlice()) {
-                        paywallTrigger = "slice_text"
-                    } else {
-                        vm.sliceFromSetup()
+                    when {
+                        blockingTextWarnings.isNotEmpty() -> textFitGateOpen = true
+                        vm.requiresProToSlice() -> paywallTrigger = "slice_text"
+                        else -> vm.sliceFromSetup()
                     }
                 },
                 enabled = reason == null,
@@ -797,6 +812,30 @@ fun PrintSetupScreen(vm: AppViewModel) {
                 volume = volume,
                 initialTool = initialTool,
                 onClose = { fullscreenTool = null },
+            )
+        }
+
+        if (textFitGateOpen) {
+            AlertDialog(
+                onDismissRequest = { textFitGateOpen = false },
+                title = { Text("Text won't print as shown") },
+                text = { Text(blockingTextWarnings.joinToString("\n\n")) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            textFitGateOpen = false
+                            fullscreenTool = FullscreenTool.TEXT
+                        },
+                    ) { Text("Fix text", fontWeight = FontWeight.SemiBold) }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            textFitGateOpen = false
+                            if (vm.requiresProToSlice()) paywallTrigger = "slice_text" else vm.sliceFromSetup()
+                        },
+                    ) { Text("Slice anyway") }
+                },
             )
         }
 
@@ -1730,6 +1769,14 @@ private fun PrintSetupFullscreen(
     val darkTheme by vm.themeDark.collectAsStateWithLifecycle()
     val textStamps by vm.textStamps.collectAsStateWithLifecycle()
     val selectedTextStampId by vm.selectedTextStampId.collectAsStateWithLifecycle()
+    val textFits by vm.textFits.collectAsStateWithLifecycle()
+    val textWarnings =
+        remember(textStamps, textFits, allPoses, wholeModelTransform) {
+            textStamps.associate { stamp ->
+                stamp.id to
+                    TextFitAdvice.warnings(stamp, textFits[stamp.id], vm.textStampWorldNormalZ(stamp))
+            }
+        }
     val amsOverrides by vm.amsSlotOverrides.collectAsStateWithLifecycle()
     val modelFilamentInfo by vm.modelFilamentInfo.collectAsStateWithLifecycle()
     val multiColourEnabled by vm.multiColourEnabled.collectAsStateWithLifecycle()
@@ -2434,6 +2481,7 @@ private fun PrintSetupFullscreen(
                         TextEngraveToolPanel(
                             stamps = textStamps,
                             selectedId = selectedTextStampId,
+                            warnings = textWarnings,
                             amsColorsHex = amsColorsHex,
                             onSelectStamp = { vm.selectTextStamp(it) },
                             onAddStamp = {

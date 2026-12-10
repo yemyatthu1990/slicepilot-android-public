@@ -157,6 +157,157 @@ data class TextStamp(
     }
 }
 
+/**
+ * How well a stamp fits the surface it sits on, measured natively by the same rays that wrap the
+ * text onto the model (`TextFitReport` in `text_emboss.h`). Lengths are in mm.
+ */
+data class TextFit(
+    /** The surface under the text is curved and the text was wrapped onto it. */
+    val wrapped: Boolean = false,
+    /** Share (0..1) of the text with no surface under it: it hangs past the edge of the face. */
+    val offEdgeFraction: Float = 0f,
+    /** Largest gap between the surface and the flat plane the text was placed on. */
+    val maxSagMm: Float = 0f,
+    /** Steepest surface under the text, in degrees away from the text plane (0 = flat). */
+    val steepestDeg: Float = 0f,
+    /** Thinnest wall under the text along its normal, or null when it could not be measured. */
+    val minWallMm: Float? = null,
+) {
+    companion object {
+        /** Decode the 6-float array from `nativeBuildTextMesh` (`TextFitReport::to_array`). */
+        fun fromNative(a: FloatArray?): TextFit? {
+            if (a == null || a.size < 6) return null
+            val samples = a[1]
+            val minNz = a[4].coerceIn(-1f, 1f)
+            return TextFit(
+                wrapped = a[0] > 0.5f,
+                offEdgeFraction = if (samples > 0f) (a[2] / samples).coerceIn(0f, 1f) else 0f,
+                maxSagMm = a[3],
+                steepestDeg = Math.toDegrees(kotlin.math.acos(minNz).toDouble()).toFloat(),
+                minWallMm = a[5].takeIf { it >= 0f },
+            )
+        }
+    }
+}
+
+/** One fit problem for the panel; [blocking] ones will visibly ruin the print. */
+data class TextFitWarning(
+    val message: String,
+    val blocking: Boolean,
+)
+
+object TextFitAdvice {
+    /** Text hanging past the edge beyond this share of samples is worth telling the user about. */
+    const val OFF_EDGE_TOLERANCE = 0.03f
+
+    /** Past this angle the wrapped letters visibly stretch at the ends. */
+    const val MAX_WRAP_DEG = 60f
+
+    /** Engravings should leave at least this much wall behind them. */
+    const val MIN_WALL_BEHIND_MM = 0.4f
+
+    /** Raised text on a face whose normal points this far down prints its letter faces as overhangs. */
+    const val OVERHANG_NORMAL_Z = -0.7f
+
+    /** Normal pointing this far down means the face sits on (or right above) the plate. */
+    const val ON_PLATE_NORMAL_Z = -0.95f
+
+    /**
+     * Problems with [stamp] where it sits now. [fit] comes from the wrapped preview mesh;
+     * [worldNormalZ] is the stamp's outward normal after the model's current pose (z = up),
+     * or null when unknown.
+     */
+    fun warnings(
+        stamp: TextStamp,
+        fit: TextFit?,
+        worldNormalZ: Float?,
+    ): List<TextFitWarning> {
+        if (stamp.text.isBlank()) return emptyList()
+        val out = ArrayList<TextFitWarning>(3)
+        if (fit != null) {
+            if (fit.offEdgeFraction > OFF_EDGE_TOLERANCE) {
+                val pct = (fit.offEdgeFraction * 100f).roundToIntSafe().coerceAtLeast(1)
+                out +=
+                    TextFitWarning(
+                        "About $pct% of the text hangs past the edge of this face. Move it or make it smaller.",
+                        blocking = fit.offEdgeFraction > 0.15f,
+                    )
+            }
+            if (fit.steepestDeg > MAX_WRAP_DEG) {
+                out +=
+                    TextFitWarning(
+                        "The surface curves away too steeply under the text, so the ends will stretch. " +
+                            "Make it smaller or turn it to run along the curve.",
+                        blocking = false,
+                    )
+            }
+            val wall = fit.minWallMm
+            if (stamp.isEngrave && wall != null) {
+                val left = wall - stamp.depthMm
+                if (left <= 0f) {
+                    out +=
+                        TextFitWarning(
+                            "The wall here is only ${fmt(wall)} mm thick: a ${fmt(stamp.depthMm)} mm engraving " +
+                                "cuts right through it. Reduce the depth.",
+                            blocking = true,
+                        )
+                } else if (left < MIN_WALL_BEHIND_MM) {
+                    out +=
+                        TextFitWarning(
+                            "Only ${fmt(left)} mm of wall is left behind the engraving (wall ${fmt(wall)} mm). " +
+                                "Reduce the depth to keep it solid.",
+                            blocking = false,
+                        )
+                }
+            }
+        }
+        if (!stamp.isEngrave && worldNormalZ != null) {
+            if (worldNormalZ < ON_PLATE_NORMAL_Z) {
+                out +=
+                    TextFitWarning(
+                        "This face points at the plate, so the model would stand on the raised letters. " +
+                            "Engrave instead, or turn the model.",
+                        blocking = true,
+                    )
+            } else if (worldNormalZ < OVERHANG_NORMAL_Z) {
+                out +=
+                    TextFitWarning(
+                        "Raised text on a face pointing down prints as overhangs. Turn on supports or engrave instead.",
+                        blocking = false,
+                    )
+            }
+        }
+        return out
+    }
+
+    /**
+     * World-space Z of the direction [stamp] points out of the surface, given the row-major 3x3
+     * pose linear transform of its object ([world.yemyat.slicepilot.preview.ModelTransform.matrix3]).
+     * The stored normal is the text's Z axis in centered object space (built as `invLin * n` when
+     * placed), so the pose maps it forward to the direction the letters stick out in now.
+     */
+    fun worldNormalZ(
+        stamp: TextStamp,
+        poseLinearRowMajor: FloatArray,
+    ): Float? {
+        if (poseLinearRowMajor.size < 9) return null
+        val m = poseLinearRowMajor
+        val nx = stamp.normalX
+        val ny = stamp.normalY
+        val nz = stamp.normalZ
+        val wx = m[0] * nx + m[1] * ny + m[2] * nz
+        val wy = m[3] * nx + m[4] * ny + m[5] * nz
+        val wz = m[6] * nx + m[7] * ny + m[8] * nz
+        val len = sqrt(wx * wx + wy * wy + wz * wz)
+        if (!len.isFinite() || len < 1e-6f) return null
+        return wz / len
+    }
+
+    private fun fmt(v: Float): String = String.format(java.util.Locale.US, "%.1f", v)
+
+    private fun Float.roundToIntSafe(): Int = if (isFinite()) kotlin.math.round(this).toInt() else 0
+}
+
 /** Packed parallel arrays ready for Intent extras and [world.yemyat.slicepilot.NativeLib.nativeSetTextModifiers]. */
 data class PackedTextModifiers(
     val partIndices: IntArray,
