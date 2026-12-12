@@ -117,10 +117,9 @@ final class SliceFlowViewModel: ObservableObject {
     func startSlice(
         modelPath: String,
         printerName: String,
-        filamentName: String,
+        filamentPlan: (names: [String], multiColour: Bool),
         processName: String,
         overridesIni: String,
-        supportFilamentName: String,
         modelTransform: ModelTransform,
         partPoseRows: [Float]?,
         partCount: Int,
@@ -142,13 +141,13 @@ final class SliceFlowViewModel: ObservableObject {
             .appendingPathComponent("\(modelStem)_slicepilot.gcode")
         try? FileManager.default.removeItem(at: outURL)
 
-        let started = SliceEngine.sliceWithOverrides(
+        let started = SliceEngine.sliceWithFilaments(
             modelPath: modelPath,
             printerName: printerName,
-            filamentName: filamentName,
+            filamentNames: filamentPlan.names,
             processName: processName,
             overridesIni: overridesIni,
-            supportFilamentName: supportFilamentName,
+            multiColour: filamentPlan.multiColour,
             outPath: outURL.path,
             onProgress: { [weak self] _, text, percent in
                 Task { @MainActor [weak self] in

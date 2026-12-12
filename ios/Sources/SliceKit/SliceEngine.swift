@@ -191,6 +191,59 @@ public enum SliceEngine {
         }
     }
 
+    /// One filament preset per model colour, as Android's `nativeSliceWithOverrides(filamentNames,
+    /// multiColour)`: a multi-colour print needs every colour in the engine's preset bundle, or it
+    /// slices with one filament whatever the colour map says.
+    public static func sliceWithFilaments(
+        modelPath: String,
+        printerName: String,
+        filamentNames: [String],
+        processName: String,
+        overridesIni: String = "",
+        multiColour: Bool,
+        outPath: String,
+        onProgress: (@Sendable (Int, String, Int) -> Void)? = nil
+    ) -> Bool {
+        var ctxPtr: UnsafeMutableRawPointer? = nil
+        var fn: slicepilot.SliceProgressFn? = nil
+        if let onProgress {
+            let box = ProgressCallbackBox(onProgress)
+            progressLock.lock()
+            activeProgressBox = box
+            progressLock.unlock()
+            ctxPtr = Unmanaged.passUnretained(box).toOpaque()
+            fn = cProgressTrampoline
+        } else {
+            progressLock.lock()
+            activeProgressBox = nil
+            progressLock.unlock()
+        }
+        let names = filamentNames.filter { !$0.isEmpty }.joined(separator: "\n")
+        return modelPath.withCString { mp in
+            printerName.withCString { pn in
+                names.withCString { fnStr in
+                    processName.withCString { pr in
+                        overridesIni.withCString { ov in
+                            outPath.withCString { op in
+                                slicepilot.sliceWithFilamentList(
+                                    std.string(mp),
+                                    std.string(pn),
+                                    std.string(fnStr),
+                                    std.string(pr),
+                                    std.string(ov),
+                                    multiColour,
+                                    std.string(op),
+                                    fn,
+                                    ctxPtr
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     public static func setModelTransform(_ t: ModelTransform) {
         slicepilot.setModelTransformWithScale(
             t.rotX, t.rotY, t.rotZ,

@@ -850,10 +850,9 @@ struct PrintSetupView: View {
         sliceFlow.startSlice(
             modelPath: modelPath,
             printerName: printerName,
-            filamentName: filamentName,
+            filamentPlan: vm.sliceFilamentPlan(primary: filamentName),
             processName: process,
             overridesIni: overrides,
-            supportFilamentName: vm.config.supportFilamentPreset ?? "",
             modelTransform: vm.modelTransform,
             partPoseRows: partRows,
             partCount: vm.mesh?.partsForRendering.count ?? 0,

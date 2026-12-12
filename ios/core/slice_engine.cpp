@@ -592,6 +592,212 @@ void clamp_filament_selection(DynamicPrintConfig &config, int num_filaments, boo
     clamp_opt("bottom_surface_filament_id", 0, num_filaments);
 }
 
+bool same_filament_colours(const DynamicPrintConfig &config, size_t n) {
+    const auto *fc = config.option<ConfigOptionStrings>("filament_colour");
+    if (!fc || fc->values.size() < 2) return true;
+    auto norm = [](std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+        return s;
+    };
+    const std::string first = norm(fc->values.front());
+    for (size_t i = 1; i < std::min(n, fc->values.size()); ++i)
+        if (norm(fc->values[i]) != first) return false;
+    return true;
+}
+
+// Per-filament minimum flush volume for one nozzle (port of Slic3r::GUI::get_min_flush_volumes,
+// same as `min_flush_volumes_for` in core/jni/slice_jni.cpp).
+std::vector<int> min_flush_volumes_for(const DynamicPrintConfig &config, size_t nozzle_id) {
+    const ConfigOptionFloatsNullable *nozzle_volume = config.option<ConfigOptionFloatsNullable>("nozzle_volume");
+    int nozzle_volume_val = 0;
+    if (nozzle_volume && !nozzle_volume->values.empty())
+        nozzle_volume_val = static_cast<int>(nozzle_volume->get_at(std::min(nozzle_id, nozzle_volume->values.size() - 1)));
+
+    const ConfigOptionInt *enable = config.option<ConfigOptionInt>("enable_long_retraction_when_cut");
+    const int machine_level = enable ? enable->value : 0;
+    const ConfigOptionBools *machine_flags = config.option<ConfigOptionBools>("long_retractions_when_cut");
+    const bool machine_activated = machine_flags && nozzle_id < machine_flags->values.size() && machine_flags->values[nozzle_id];
+
+    const ConfigOptionFloats *diameters = config.option<ConfigOptionFloats>("filament_diameter");
+    if (!diameters || diameters->values.empty()) return {};
+    const size_t n = diameters->values.size();
+
+    std::vector<double> filament_retract(n, 18.0);
+    if (const ConfigOptionFloats *o = config.option<ConfigOptionFloats>("filament_retraction_distances_when_cut"))
+        if (!o->values.empty()) filament_retract = o->values;
+    filament_retract.resize(n, 18.0);
+
+    std::vector<double> printer_retract;
+    if (const ConfigOptionFloats *o = config.option<ConfigOptionFloats>("retraction_distances_when_cut"))
+        printer_retract = o->values;
+    const double machine_retract = printer_retract.empty() ? 18.0
+        : printer_retract[std::min(nozzle_id, printer_retract.size() - 1)];
+
+    std::vector<unsigned char> filament_long(n, 0);
+    if (const ConfigOptionBools *o = config.option<ConfigOptionBools>("filament_long_retractions_when_cut"))
+        for (size_t i = 0; i < n && i < o->values.size(); ++i) filament_long[i] = o->values[i] ? 1 : 0;
+
+    std::vector<int> out;
+    out.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+        int retract = (machine_level && machine_activated) ? static_cast<int>(machine_retract) : 0;
+        const unsigned char filament_activated = filament_long[i];
+        if (filament_activated == 0)
+            retract = 0;
+        else if (filament_activated == 1 && machine_level == LongRectrationLevel::EnableFilament)
+            retract = std::isnan(filament_retract[i]) ? static_cast<int>(machine_retract) : static_cast<int>(filament_retract[i]);
+        out.emplace_back(nozzle_volume_val - static_cast<int>(PI * 1.75 * 1.75 / 4.0 * retract));
+    }
+    return out;
+}
+
+// One nozzle's n_active x n_active flush block from FlushVolCalculator (`resolve_flush_block` in
+// core/jni/slice_jni.cpp).
+bool resolve_flush_block(const DynamicPrintConfig &config, size_t nozzle_id, size_t n_active,
+                         std::vector<double> &block, std::string &reason) {
+    const ConfigOptionStrings *colours = config.option<ConfigOptionStrings>("filament_colour");
+    if (!colours || colours->values.size() < n_active) {
+        reason = "filament_colour has " + std::to_string(colours ? colours->values.size() : 0) + " entries, " +
+                 std::to_string(n_active) + " slots need colours";
+        return false;
+    }
+    std::vector<ColorRGBA> rgb;
+    for (size_t i = 0; i < n_active; ++i) {
+        ColorRGBA c;
+        if (!decode_color(colours->values[i], c)) {
+            reason = "undecodable filament_colour \"" + colours->values[i] + "\"";
+            return false;
+        }
+        rgb.push_back(c);
+    }
+
+    const std::vector<int> mins = min_flush_volumes_for(config, nozzle_id);
+    if (mins.size() < n_active) {
+        reason = "min_flush_volumes resolved " + std::to_string(mins.size()) + " of " + std::to_string(n_active) + " slots";
+        return false;
+    }
+
+    const ConfigOptionBools *is_support = config.option<ConfigOptionBools>("filament_is_support");
+    const ConfigOptionString *printer_id = config.option<ConfigOptionString>("printer_settings_id");
+    const std::string printer_settings_id = printer_id ? printer_id->value : std::string();
+    const ConfigOptionIntsNullable *datasets = config.option<ConfigOptionIntsNullable>("nozzle_flush_dataset");
+    int dataset = 0;
+    if (datasets && nozzle_id < datasets->values.size()) dataset = datasets->values[nozzle_id];
+
+    const auto byte = [](float v) { return static_cast<unsigned char>(std::lround(v * 255.0f)); };
+    block.assign(n_active * n_active, 0.0);
+    for (size_t from = 0; from < n_active; ++from) {
+        const bool from_is_support = is_support && from < is_support->values.size() && is_support->values[from];
+        const unsigned char from_rgba[4] = { byte(rgb[from].r()), byte(rgb[from].g()), byte(rgb[from].b()), byte(rgb[from].a()) };
+        for (size_t to = 0; to < n_active; ++to) {
+            double volume = 0.0;
+            if (from != to) {
+                const bool to_is_support = is_support && to < is_support->values.size() && is_support->values[to];
+                if (to_is_support) {
+                    volume = g_flush_volume_to_support;
+                } else {
+                    const unsigned char to_rgba[4] = { byte(rgb[to].r()), byte(rgb[to].g()), byte(rgb[to].b()), byte(rgb[to].a()) };
+                    FlushVolCalculator calculator(from_is_support ? g_min_flush_volume_from_support : mins[from],
+                                                  g_max_flush_volume, dataset);
+                    volume = calculator.calc_flush_vol(from_rgba[0], from_rgba[1], from_rgba[2], from_rgba[3],
+                                                       to_rgba[0], to_rgba[1], to_rgba[2], to_rgba[3], printer_settings_id);
+                    if (from_is_support) volume = std::max<int>(g_min_flush_volume_from_support, static_cast<int>(volume));
+                }
+            }
+            block[from * n_active + to] = volume;
+        }
+    }
+    return true;
+}
+
+// Multi-filament / multi-nozzle vector invariants after embedded 3MF settings and INI overrides
+// (the block after `sanitize_nozzle_flow_bounds` in core/jni/slice_jni.cpp): ToolOrdering and
+// WipeTower take the filament count from filament_colour and index flush_volumes_matrix as
+// n * n per nozzle, so every per-filament vector has to match the preset bundle size.
+void normalize_multi_filament(DynamicPrintConfig &config, size_t n_active, size_t heads) {
+    auto normalize_colours = [&config, n_active](const char *key) {
+        auto *opt = config.option<ConfigOptionStrings>(key, false);
+        std::vector<std::string> vals = opt ? opt->values : std::vector<std::string>{};
+        if (vals.size() != n_active) {
+            const std::string fallback = vals.empty() ? "#26A69A" : vals.back();
+            vals.resize(n_active, fallback);
+            config.set_key_value(key, new ConfigOptionStrings(std::move(vals)));
+            SLICE_LOGI("Normalized %s to %zu entries", key, n_active);
+        }
+    };
+    normalize_colours("filament_colour");
+    normalize_colours("filament_multi_colour");
+
+    auto *fmap = config.option<ConfigOptionInts>("filament_map", false);
+    std::vector<int> fmaps = fmap ? fmap->values : std::vector<int>{};
+    if (fmaps.size() != n_active || (heads > 1 && n_active > 1)) {
+        fmaps.resize(n_active, 1);
+        if (heads > 1) {
+            for (size_t i = 0; i < n_active; ++i)
+                fmaps[i] = static_cast<int>(std::min<size_t>(i + 1, heads));
+        }
+        config.set_key_value("filament_map", new ConfigOptionInts(std::move(fmaps)));
+    }
+
+    auto *mult = config.option<ConfigOptionFloats>("flush_multiplier", false);
+    std::vector<double> mults = mult ? mult->values : std::vector<double>{};
+    if (mults.size() != heads) mults.resize(heads, 1.0);
+    const bool uniform_colour = same_filament_colours(config, n_active);
+    for (double &m : mults) {
+        if (!(m >= 1.0) && !uniform_colour) m = 1.0;
+    }
+    config.set_key_value("flush_multiplier", new ConfigOptionFloats(std::move(mults)));
+
+    const size_t need = n_active * n_active * heads;
+    auto *ftypes = config.option<ConfigOptionStrings>("filament_type", false);
+    auto norm_type = [&](size_t idx) -> std::string {
+        if (!ftypes || ftypes->values.empty()) return "";
+        std::string t = idx < ftypes->values.size() ? ftypes->values[idx] : ftypes->values.back();
+        for (char &ch : t) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        return t;
+    };
+    auto min_flush_for_pair = [&](size_t r, size_t c) -> double {
+        if (r == c) return 0.0;
+        const std::string tr = norm_type(r);
+        const std::string tc = norm_type(c);
+        if (heads == 1 && !tr.empty() && !tc.empty() && tr != tc) return 500.0;
+        return (heads == 1) ? 200.0 : 140.0;
+    };
+
+    std::vector<double> resolved(need, 0.0);
+    bool complete = true;
+    for (size_t head = 0; head < heads; ++head) {
+        std::vector<double> block;
+        std::string reason;
+        if (!resolve_flush_block(config, head, n_active, block, reason)) {
+            complete = false;
+            SLICE_LOGE("Flush volumes unresolved for nozzle %zu: %s", head, reason.c_str());
+            break;
+        }
+        for (size_t i = 0; i < block.size(); ++i)
+            resolved[head * block.size() + i] = block[i];
+    }
+    for (size_t h = 0; h < heads; ++h) {
+        for (size_t r = 0; r < n_active; ++r) {
+            for (size_t c = 0; c < n_active; ++c) {
+                const size_t idx = (h * n_active + r) * n_active + c;
+                if (r == c) {
+                    resolved[idx] = 0.0;
+                } else if (!complete) {
+                    resolved[idx] = min_flush_for_pair(r, c);
+                } else {
+                    const std::string tr = norm_type(r);
+                    const std::string tc = norm_type(c);
+                    if (heads == 1 && !tr.empty() && !tc.empty() && tr != tc)
+                        resolved[idx] = std::max(resolved[idx], 500.0);
+                }
+            }
+        }
+    }
+    config.set_key_value("flush_volumes_matrix", new ConfigOptionFloats(resolved));
+}
+
 void run_slice_worker(std::string model_path, DynamicPrintConfig config, std::string overrides_ini,
                       std::string out_path, size_t bundle_filaments, bool multi_colour) {
     try {
@@ -641,6 +847,7 @@ void run_slice_worker(std::string model_path, DynamicPrintConfig config, std::st
             ? std::max<size_t>(1, config.option<ConfigOptionFloats>("nozzle_diameter")->values.size())
             : 1;
         const size_t n_active = std::max<size_t>(std::max<size_t>(1, bundle_filaments), heads);
+        if (n_active > 1 || heads > 1) normalize_multi_filament(config, n_active, heads);
         clamp_filament_selection(config, static_cast<int>(n_active), multi_colour);
 
         Vec3d bedCenter = bed_center_from_config(config);
@@ -988,15 +1195,22 @@ bool sliceWithPreset(const std::string &modelPath,
                               "", "", outPath, onProgress, context);
 }
 
-bool sliceWithOverrides(const std::string &modelPath,
+bool sliceWithFilaments(const std::string &modelPath,
                         const std::string &printerName,
-                        const std::string &filamentName,
+                        const std::vector<std::string> &filamentNames,
                         const std::string &processName,
                         const std::string &overridesIni,
-                        const std::string &supportFilamentName,
+                        bool multiColour,
                         const std::string &outPath,
                         SliceProgressFn onProgress,
                         void *context) {
+    std::vector<std::string> requested;
+    for (const std::string &f : filamentNames)
+        if (!f.empty()) requested.push_back(f);
+    if (requested.empty()) {
+        set_error("No filament preset provided");
+        return false;
+    }
     DynamicPrintConfig config;
     size_t active_presets = 1;
     {
@@ -1007,7 +1221,7 @@ bool sliceWithOverrides(const std::string &modelPath,
         }
         try {
             bool ok_p = g_preset_bundle->printers.select_preset_by_name(printerName, true);
-            bool ok_f = g_preset_bundle->filaments.select_preset_by_name(filamentName, true);
+            bool ok_f = g_preset_bundle->filaments.select_preset_by_name(requested[0], true);
             bool ok_r = g_preset_bundle->prints.select_preset_by_name(processName, true);
             if (!ok_p || !ok_f || !ok_r) {
                 set_error("Preset not found (printer=" + std::to_string(ok_p) +
@@ -1017,20 +1231,27 @@ bool sliceWithOverrides(const std::string &modelPath,
             }
             const std::string primary = g_preset_bundle->filaments.get_selected_preset_name();
             std::vector<std::string> filaments = {primary};
-            if (!supportFilamentName.empty()) {
-                if (g_preset_bundle->filaments.select_preset_by_name(supportFilamentName, true)) {
+            for (size_t i = 1; i < requested.size(); ++i) {
+                const std::string &req = requested[i];
+                if (req == primary) {
+                    filaments.push_back(primary);
+                } else if (g_preset_bundle->filaments.select_preset_by_name(req, true)) {
                     filaments.push_back(g_preset_bundle->filaments.get_selected_preset_name());
                 } else {
+                    SLICE_LOGE("Filament preset #%zu not found: %s (falling back to %s)",
+                               i + 1, req.c_str(), primary.c_str());
                     filaments.push_back(primary);
                 }
-                g_preset_bundle->filaments.select_preset_by_name(primary, true);
             }
+            g_preset_bundle->filaments.select_preset_by_name(primary, true);
             const auto *nozzles = g_preset_bundle->printers.get_edited_preset().config
                 .option<ConfigOptionFloats>("nozzle_diameter", false);
             const size_t heads = nozzles ? std::max<size_t>(1, nozzles->values.size()) : 1;
             while (filaments.size() < heads) filaments.push_back(primary);
             active_presets = filaments.size();
             g_preset_bundle->filament_presets = std::move(filaments);
+            SLICE_LOGI("Slice presets: printer=%s process=%s filaments=%zu multi=%d",
+                       printerName.c_str(), processName.c_str(), active_presets, multiColour ? 1 : 0);
             config = g_preset_bundle->full_config();
         } catch (const std::exception &e) {
             set_error(std::string("Slice config failed: ") + e.what());
@@ -1038,7 +1259,44 @@ bool sliceWithOverrides(const std::string &modelPath,
         }
     }
     return launch_slice(modelPath, std::move(config), overridesIni, outPath,
-                        active_presets, active_presets > 1, onProgress, context);
+                        active_presets, multiColour, onProgress, context);
+}
+
+bool sliceWithFilamentList(const std::string &modelPath,
+                           const std::string &printerName,
+                           const std::string &filamentNamesNl,
+                           const std::string &processName,
+                           const std::string &overridesIni,
+                           bool multiColour,
+                           const std::string &outPath,
+                           SliceProgressFn onProgress,
+                           void *context) {
+    std::vector<std::string> names;
+    size_t pos = 0;
+    while (pos <= filamentNamesNl.size()) {
+        const size_t nl = filamentNamesNl.find('\n', pos);
+        const size_t stop = nl == std::string::npos ? filamentNamesNl.size() : nl;
+        if (stop > pos) names.push_back(filamentNamesNl.substr(pos, stop - pos));
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    return sliceWithFilaments(modelPath, printerName, names, processName, overridesIni,
+                              multiColour, outPath, onProgress, context);
+}
+
+bool sliceWithOverrides(const std::string &modelPath,
+                        const std::string &printerName,
+                        const std::string &filamentName,
+                        const std::string &processName,
+                        const std::string &overridesIni,
+                        const std::string &supportFilamentName,
+                        const std::string &outPath,
+                        SliceProgressFn onProgress,
+                        void *context) {
+    std::vector<std::string> names = {filamentName};
+    if (!supportFilamentName.empty()) names.push_back(supportFilamentName);
+    return sliceWithFilaments(modelPath, printerName, names, processName, overridesIni,
+                              names.size() > 1, outPath, onProgress, context);
 }
 
 void cancel() {

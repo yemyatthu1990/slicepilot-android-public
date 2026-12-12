@@ -1147,6 +1147,23 @@ final class PrintSetupViewModel: ObservableObject {
 
     /// Full INI overrides assembled from `config`, `setupPlate`, multi-colour assignments, and
     /// printer protocol — matching Android `AppViewModel.kt:4182-4265` field for field.
+    /// The engine's filament preset bundle for a slice (`AppViewModel.startSlice` `filamentArray`):
+    /// one preset per model colour for a multi-colour print, model + support for dual-material
+    /// support, otherwise just the model filament.
+    func sliceFilamentPlan(primary: String) -> (names: [String], multiColour: Bool) {
+        let cfg = config
+        let multi = activeMultiColourAssignments()
+        let multiColourActive = multi.count > 1
+        if multiColourActive {
+            return (multi.map { $0.preset.isEmpty ? primary : $0.preset }, true)
+        }
+        let dualSupport = cfg.supportEnabled && (cfg.supportFilamentPreset?.isEmpty == false)
+        if dualSupport, let support = cfg.supportFilamentPreset {
+            return ([primary, support], false)
+        }
+        return ([primary], false)
+    }
+
     func buildSliceOverridesIni(printerName: String) -> String {
         let cfg = config
         let multiAssignments = activeMultiColourAssignments()
@@ -1344,13 +1361,14 @@ final class PrintSetupViewModel: ObservableObject {
         let outURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("slicepilot_out.gcode")
         let overrides = buildSliceOverridesIni(printerName: printerName)
-        if SliceEngine.sliceWithOverrides(
+        let plan = sliceFilamentPlan(primary: filamentName)
+        if SliceEngine.sliceWithFilaments(
             modelPath: modelPath,
             printerName: printerName,
-            filamentName: filamentName,
+            filamentNames: plan.names,
             processName: processName,
             overridesIni: overrides,
-            supportFilamentName: config.supportFilamentPreset ?? "",
+            multiColour: plan.multiColour,
             outPath: outURL.path
         ) {
             lastSliceOutputPath = outURL.path

@@ -92,6 +92,18 @@ bool sliceWithOverrides(const std::string &modelPath,
                         SliceProgressFn onProgress,
                         void *context);
 
+/// Multi-filament slice (`NativeLib.nativeSliceWithOverrides` on Android): one filament preset
+/// per model colour (newline-separated), and `multiColour` for an AMS/Canvas colour print.
+bool sliceWithFilamentList(const std::string &modelPath,
+                           const std::string &printerName,
+                           const std::string &filamentNamesNl,
+                           const std::string &processName,
+                           const std::string &overridesIni,
+                           bool multiColour,
+                           const std::string &outPath,
+                           SliceProgressFn onProgress,
+                           void *context);
+
 void cancel();
 bool isRunning();
 
