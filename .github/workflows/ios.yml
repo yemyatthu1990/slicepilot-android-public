@@ -43,6 +43,9 @@ jobs:
       #   ASC_API_KEY_P8_BASE64            base64 of App Store Connect API AuthKey_<ID>.p8
       #   ASC_API_KEY_ID                   10-char App Store Connect API Key ID
       #   ASC_API_ISSUER_ID                UUID Issuer ID from App Store Connect
+      #   APPLE_DEVELOPMENT_CERT_P12_B64   base64 of the team's Apple Development .p12 (required
+      #                                    for signed archives; see "Require a stored signing identity")
+      #   APPLE_DEVELOPMENT_CERT_PASSWORD  password for that .p12
       #   APPLE_DISTRIBUTION_CERT_P12_B64  (optional) base64 of Apple Distribution .p12
       #   APPLE_DISTRIBUTION_CERT_PASSWORD (optional) password for the .p12
       - name: Write build & Firebase secrets
@@ -140,6 +143,8 @@ jobs:
           ASC_KEY_B64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
           ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          DEV_P12_B64: ${{ secrets.APPLE_DEVELOPMENT_CERT_P12_B64 }}
+          DEV_P12_PASS: ${{ secrets.APPLE_DEVELOPMENT_CERT_PASSWORD }}
           DIST_P12_B64: ${{ secrets.APPLE_DISTRIBUTION_CERT_P12_B64 }}
           DIST_P12_PASS: ${{ secrets.APPLE_DISTRIBUTION_CERT_PASSWORD }}
         run: |
@@ -160,19 +165,36 @@ jobs:
             echo "has_asc=false" >> "$GITHUB_OUTPUT"
           fi
 
-          if [ -n "$DIST_P12_B64" ]; then
+          if [ -n "$DEV_P12_B64" ] || [ -n "$DIST_P12_B64" ]; then
             KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
             KC_PASS="$(uuidgen)"
             security create-keychain -p "$KC_PASS" "$KEYCHAIN"
             security set-keychain-settings -lut 21600 "$KEYCHAIN"
             security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
-            P12_PATH="$RUNNER_TEMP/dist.p12"
-            printf '%s' "$DIST_P12_B64" | base64 -d > "$P12_PATH"
-            security import "$P12_PATH" -P "$DIST_P12_PASS" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+            import_p12() {
+              P12_PATH="$RUNNER_TEMP/$1.p12"
+              printf '%s' "$2" | base64 -d > "$P12_PATH"
+              security import "$P12_PATH" -P "$3" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+              rm -f "$P12_PATH"
+            }
+            [ -n "$DEV_P12_B64" ] && import_p12 dev "$DEV_P12_B64" "$DEV_P12_PASS"
+            [ -n "$DIST_P12_B64" ] && import_p12 dist "$DIST_P12_B64" "$DIST_P12_PASS"
             security list-keychain -d user -s "$KEYCHAIN"
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN"
-            rm -f "$P12_PATH"
           fi
+
+      # A fresh runner has no signing identity, and -allowProvisioningUpdates then makes Xcode
+      # mint a new "Apple Development: Created via API" certificate on every run. Its private key
+      # dies with the runner, and after a few builds the account hits Apple's certificate limit
+      # (run 49002085594). Refuse to archive rather than mint one.
+      - name: Require a stored signing identity
+        if: steps.signing.outputs.has_asc == 'true'
+        run: |
+          if ! security find-identity -v -p codesigning | grep -q "Apple Development"; then
+            echo "::error::No Apple Development identity in the keychain. Set APPLE_DEVELOPMENT_CERT_P12_B64 / APPLE_DEVELOPMENT_CERT_PASSWORD; archiving without one would create a new certificate in the Apple account."
+            exit 1
+          fi
+          security find-identity -v -p codesigning | grep "Apple Development" | sed -E 's/[0-9A-F]{40}/<sha1>/'
 
       - name: Archive SlicePilot (signed for App Store Connect)
         if: steps.signing.outputs.has_asc == 'true'
@@ -191,6 +213,13 @@ jobs:
             -authenticationKeyPath "${{ steps.signing.outputs.key_path }}" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          # The archive must be signed by the stored identity, not one Xcode created on the way.
+          AUTH="$(codesign -dvv "$RUNNER_TEMP/SlicePilot.xcarchive/Products/Applications/SlicePilot.app" 2>&1 | grep -m1 '^Authority=')"
+          echo "$AUTH"
+          if [ -z "$AUTH" ] || echo "$AUTH" | grep -q "Created via API"; then
+            echo "::error::Archive was not signed by the stored development identity."
+            exit 1
+          fi
 
       - name: Build unsigned archive (CI smoke test when ASC secrets are not set)
         if: steps.signing.outputs.has_asc != 'true'
@@ -227,7 +256,7 @@ jobs:
       - name: Clean up temporary credentials
         if: always()
         run: |
-          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/dist.p12"
+          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/dev.p12" "$RUNNER_TEMP/dist.p12"
           if [ -f "$RUNNER_TEMP/build.keychain-db" ]; then
             security delete-keychain "$RUNNER_TEMP/build.keychain-db" || true
           fi
