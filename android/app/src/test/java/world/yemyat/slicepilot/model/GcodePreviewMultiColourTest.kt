@@ -51,4 +51,40 @@ class GcodePreviewMultiColourTest {
             tmp.delete()
         }
     }
+
+    @Test
+    fun `filament_colour_type in the config footer does not overwrite the tool colours`() {
+        val tmp = File.createTempFile("multicolour_footer", ".gcode")
+        try {
+            // The slicer writes its config footer in key order, so filament_colour_type and
+            // filament_multi_colour follow filament_colour. A prefix match read "1;1" as the colours.
+            tmp.writeText(
+                """
+                M83
+                ;LAYER_CHANGE
+                ;TYPE:Outer wall
+                T0
+                G1 X0 Y0 Z0.2
+                G1 X10 Y0 E1.0
+                T1
+                G1 X10 Y10 Z0.2
+                G1 X20 Y10 E1.0
+                ; CONFIG_BLOCK_START
+                ; default_filament_colour = ""
+                ; extruder_colour = #FF0000;#00FF00
+                ; filament_colour = #FF0000;#00FF00
+                ; filament_colour_type = 1;1
+                ; filament_multi_colour = #FF0000;#00FF00
+                ; CONFIG_BLOCK_END
+                """.trimIndent(),
+            )
+            val preview = GcodePreviewParser.parse(tmp)
+            assertEquals(listOf("#FF0000", "#00FF00"), preview.filamentColors)
+            val gpuParts = PreviewGeometry.gcodeParts(preview, PreviewGeometry.GCODE_DEFAULT_COLOR)
+            assertEquals(1f, gpuParts.first { it.tool == 1 }.color[1], 0.01f)
+            assertEquals("#FF0000;#00FF00", GcodePreviewParser.parseStats(tmp).filamentColor)
+        } finally {
+            tmp.delete()
+        }
+    }
 }

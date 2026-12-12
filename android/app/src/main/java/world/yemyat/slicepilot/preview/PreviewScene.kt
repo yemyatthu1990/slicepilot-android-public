@@ -20,6 +20,13 @@ data class ModelPartDraw(
      * picked; everything else keeps the filament colour.
      */
     val color: FloatArray? = null,
+    /**
+     * When set, the renderer draws this piece a second time with this (slightly enlarged)
+     * matrix in [PreviewGeometry.SELECTED_PART_COLOR], masked to outside the piece's own
+     * silhouette: a gold outline. Multi-colour files mark the selected piece this way instead
+     * of filling it gold, so its filament colours stay visible.
+     */
+    val outlineMatrix: FloatArray? = null,
 )
 
 class CameraState(

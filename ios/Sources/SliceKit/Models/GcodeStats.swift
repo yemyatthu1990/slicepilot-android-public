@@ -111,7 +111,9 @@ public enum GcodeStatsParser {
                 if let eq = line.firstIndex(of: "=") {
                     ftype = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
                 }
-            } else if line.hasPrefix("filament_colour") {
+            } else if line.hasPrefix("filament_colour"),
+                      line.split(separator: "=", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces) == "filament_colour" {
+                // Exact key: `filament_colour_type = 1;1` follows in the config footer.
                 if let eq = line.firstIndex(of: "=") {
                     let val = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
                     if !val.isEmpty {

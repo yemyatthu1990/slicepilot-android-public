@@ -64,6 +64,23 @@ class MeshData(
                 )
             }
 
+    /**
+     * The 0-based filament indices (tool T<n>) each entry of [partsForRendering] is printed
+     * with, ascending - so the UI can show what colour a piece or a plate gets. Null for a
+     * single-colour mesh (no [triExtruders]).
+     */
+    fun filamentsPerPart(): List<List<Int>>? {
+        val ext = triExtruders ?: return null
+        if (ext.size * 3 != indices.size) return null
+        return partsForRendering.map { part ->
+            val first = (part.indexOffset / 3).coerceIn(0, ext.size)
+            val last = ((part.indexOffset + part.indexCount) / 3).coerceIn(first, ext.size)
+            val used = java.util.TreeSet<Int>()
+            for (t in first until last) used.add((ext[t] - 1).coerceAtLeast(0))
+            used.toList()
+        }
+    }
+
     val maxRadius: Float
         get() {
             val hx = (maxX - minX) / 2f

@@ -54,6 +54,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
@@ -143,6 +144,20 @@ fun PrintSetupScreen(vm: AppViewModel) {
     val selectedPart by vm.selectedPart.collectAsStateWithLifecycle()
     val modelPlates by vm.modelPlates.collectAsStateWithLifecycle()
     val selectedPlateIndex by vm.selectedPlateIndex.collectAsStateWithLifecycle()
+    // Which colours each piece and each plate prints in (0-based filament indices), so a
+    // multi-colour file says what lands where instead of only showing it on the 3D plate.
+    val partFilaments = remember(mesh) { mesh?.filamentsPerPart() }
+    val plateFilaments: List<List<Int>> =
+        remember(partFilaments, modelPlates) {
+            if (partFilaments == null) {
+                emptyList()
+            } else {
+                modelPlates.map { p -> p.partIndices.flatMap { partFilaments.getOrElse(it) { emptyList() } }.distinct().sorted() }
+            }
+        }
+    // The spool colour each filament index will actually print with.
+    fun spoolHexes(indices: List<Int>): List<String> =
+        if (!multiColourActive) emptyList() else indices.mapNotNull { multiAssignments.getOrNull(it)?.spoolColorHex }
     val modelTransform by vm.modelTransform.collectAsStateWithLifecycle()
     val textStamps by vm.textStamps.collectAsStateWithLifecycle()
     val textMeshes by vm.textMeshes.collectAsStateWithLifecycle()
@@ -460,6 +475,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
                 if (modelPlates.size > 1) {
                     InlinePlatePickerStrip(
                         plates = modelPlates,
+                        plateColours = plateFilaments.map { spoolHexes(it) },
                         selectedPlateIndex = selectedPlateIndex,
                         onSelectPlate = { idx -> vm.selectModelPlate(idx, volume.first, volume.second) },
                     )
@@ -471,6 +487,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
                 if (partNames.size > 1) {
                     InlinePartsStrip(
                         names = partNames,
+                        partColours = partFilaments?.map { spoolHexes(it) }.orEmpty(),
                         selectedIndex = selectedPart.coerceIn(0, partNames.lastIndex),
                         skipped = skipped,
                         onSelect = { vm.selectPart(it) },
@@ -516,6 +533,18 @@ fun PrintSetupScreen(vm: AppViewModel) {
                 if (multiColourActive) {
                     AmsFilamentMapSection(
                         assignments = multiAssignments,
+                        plateNamesByFilament =
+                            if (modelPlates.size > 1) {
+                                plateFilaments
+                                    .flatMapIndexed { pi, idxs -> idxs.map { it to modelPlates[pi].name } }
+                                    .groupBy({ it.first }, { it.second })
+                            } else {
+                                emptyMap()
+                            },
+                        currentPlate =
+                            selectedPlateIndex?.takeIf { modelPlates.size > 1 && plateFilaments.isNotEmpty() }?.let { pi ->
+                                modelPlates.getOrNull(pi)?.let { it.name to plateFilaments.getOrElse(pi) { emptyList() }.toSet() }
+                            },
                         reportedTrays = reportedTrays,
                         hasCustomMapping = amsSlotOverrides.isNotEmpty(),
                         isLocalWithoutTrays = printer?.isLocal == true && !isMoonrakerPrinter && reportedTrays.isEmpty(),
@@ -1035,6 +1064,27 @@ private fun QuickTransformStrip(
     }
 }
 
+/** Small swatches for the spool colours a piece or plate prints in (nothing when empty). */
+@Composable
+private fun ColourDots(hexes: List<String>) {
+    if (hexes.isEmpty()) return
+    val outline = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+        hexes.take(6).forEach { hex ->
+            Box(
+                Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(filamentColor(hex) ?: MaterialTheme.colorScheme.primary)
+                    .border(1.dp, outline, CircleShape),
+            )
+        }
+        if (hexes.size > 6) {
+            Text("+${hexes.size - 6}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 /**
  * Compact multi-part controls right beneath the 3D build plate so users can tap parts and watch
  * the gold highlight / skip state update live on the plate without scrolling past a wall of rows.
@@ -1042,6 +1092,7 @@ private fun QuickTransformStrip(
 @Composable
 private fun InlinePlatePickerStrip(
     plates: List<world.yemyat.slicepilot.model.ThreeMFPlate>,
+    plateColours: List<List<String>>,
     selectedPlateIndex: Int?,
     onSelectPlate: (Int?) -> Unit,
 ) {
@@ -1073,12 +1124,18 @@ private fun InlinePlatePickerStrip(
                     selected = active,
                     onClick = { onSelectPlate(idx) },
                     label = {
-                        Text(
-                            "${plate.name} (${plate.partIndices.size})",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontSize = 12.sp,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                "${plate.name} (${plate.partIndices.size})",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontSize = 12.sp,
+                            )
+                            ColourDots(plateColours.getOrElse(idx) { emptyList() })
+                        }
                     },
                 )
             }
@@ -1094,6 +1151,8 @@ private fun InlinePlatePickerStrip(
 @Composable
 private fun InlinePartsStrip(
     names: List<String>,
+    /** Spool colours each piece prints in; empty when the print is single-colour. */
+    partColours: List<List<String>>,
     selectedIndex: Int,
     skipped: Set<Int>,
     onSelect: (Int) -> Unit,
@@ -1201,6 +1260,7 @@ private fun InlinePartsStrip(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.widthIn(max = 140.dp),
                     )
+                    ColourDots(partColours.getOrElse(index) { emptyList() })
                 }
             }
         }
@@ -1224,11 +1284,17 @@ private fun InlinePartsStrip(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    if (selectedPrinted) "Included on plate" else "Skipped",
-                    fontSize = 11.sp,
-                    color = if (selectedPrinted) scheme.onSurfaceVariant else scheme.error,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        if (selectedPrinted) "Included on plate" else "Skipped",
+                        fontSize = 11.sp,
+                        color = if (selectedPrinted) scheme.onSurfaceVariant else scheme.error,
+                    )
+                    ColourDots(partColours.getOrElse(selectedIndex) { emptyList() })
+                }
             }
             Surface(
                 onClick = { onTogglePrint(selectedIndex) },
@@ -1421,6 +1487,10 @@ private fun PartsSheet(
 @Composable
 private fun AmsFilamentMapSection(
     assignments: List<ResolvedFilamentAssignment>,
+    /** Multi-plate files: the plates each filament index is used on. */
+    plateNamesByFilament: Map<Int, List<String>>,
+    /** The plate being sliced (name, filament indices it uses); null for all plates / one plate. */
+    currentPlate: Pair<String, Set<Int>>?,
     reportedTrays: List<world.yemyat.slicepilot.cloud.LoadedTray>,
     hasCustomMapping: Boolean,
     isLocalWithoutTrays: Boolean,
@@ -1479,10 +1549,14 @@ private fun AmsFilamentMapSection(
                     "Slot ${assignment.slot.trayId + 1} \u00b7 ${assignment.spoolType}"
                 }
 
+            // A colour the plate being sliced does not use is still mappable, just faded.
+            val onThisPlate = currentPlate == null || assignment.modelIndex in currentPlate.second
+            val usedOn = plateNamesByFilament[assignment.modelIndex].orEmpty()
             Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .alpha(if (onThisPlate) 1f else 0.5f)
                         .clip(RoundedCornerShape(Radius.sm))
                         .background(scheme.surfaceVariant.copy(alpha = 0.45f))
                         .border(1.dp, LanternGold.copy(alpha = 0.16f), RoundedCornerShape(Radius.sm))
@@ -1508,10 +1582,15 @@ private fun AmsFilamentMapSection(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        assignment.modelType,
+                        when {
+                            !onThisPlate -> "${assignment.modelType} \u00b7 not on ${currentPlate?.first}"
+                            usedOn.isNotEmpty() -> "${assignment.modelType} \u00b7 ${usedOn.joinToString(", ")}"
+                            else -> assignment.modelType
+                        },
                         fontSize = 11.sp,
                         color = scheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Icon(

@@ -3,6 +3,7 @@ package world.yemyat.slicepilot.preview
 import world.yemyat.slicepilot.model.GcodePart
 import world.yemyat.slicepilot.model.GcodePreview
 import world.yemyat.slicepilot.model.GcodePreviewParser
+import world.yemyat.slicepilot.model.MeshPart
 
 class MeshGeometry(
     val vertices: FloatArray,
@@ -67,6 +68,33 @@ object PreviewGeometry {
     val REVEAL_COLOR = floatArrayOf(0.24f, 0.51f, 0.85f)
     val GCODE_DEFAULT_COLOR = floatArrayOf(0.20f, 0.45f, 0.80f)
     val BACKGROUND_COLOR = floatArrayOf(0.93f, 0.94f, 0.96f)
+
+    /**
+     * [partMatrix] with the piece grown about its own centre by [thicknessMm] on every side
+     * (per axis, so a flat or long piece gets an even rim rather than a proportional one).
+     * Drawn behind a stencil of the piece itself, it leaves a gold outline around it.
+     */
+    fun outlineMatrix(
+        partMatrix: FloatArray,
+        part: MeshPart,
+        thicknessMm: Float,
+    ): FloatArray {
+        val cx = part.centerX
+        val cy = part.centerY
+        val cz = (part.minZ + part.maxZ) / 2f
+        val sx = 1f + thicknessMm / maxOf(part.halfX, 0.5f)
+        val sy = 1f + thicknessMm / maxOf(part.halfY, 0.5f)
+        val sz = 1f + thicknessMm / maxOf(part.halfZ, 0.5f)
+        // T(c) * S(s) * T(-c), column-major.
+        val grow =
+            floatArrayOf(
+                sx, 0f, 0f, 0f,
+                0f, sy, 0f, 0f,
+                0f, 0f, sz, 0f,
+                cx * (1f - sx), cy * (1f - sy), cz * (1f - sz), 1f,
+            )
+        return Mat4.multiply(partMatrix, grow)
+    }
 
     fun interleave(
         positions: FloatArray,

@@ -13,6 +13,7 @@ import world.yemyat.slicepilot.model.PartPlacement
 import world.yemyat.slicepilot.model.TextStamp
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -129,7 +130,7 @@ class ModelPreviewView(
 
     init {
         setEGLContextClientVersion(3)
-        setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+        setEGLConfigChooser(8, 8, 8, 8, 16, 8)
         preserveEGLContextOnPause = true
         setRenderer(renderer)
         renderMode = RENDERMODE_WHEN_DIRTY
@@ -804,6 +805,9 @@ class ModelPreviewView(
         requestRender()
     }
 
+    /** Outline width for the selected multi-colour piece: ~2.5 mm on a 256 mm bed. */
+    private fun outlineThicknessMm(): Float = max(1f, min(plateHalfX, plateHalfY) * 0.02f)
+
     /**
      * Fill PreviewScene.partDraws (and PreviewScene.modelGroups for single-part multi-colour
      * models) from baseMesh, its poses, and any active multi-colour filament palette.
@@ -865,6 +869,14 @@ class ModelPreviewView(
                             part.halfY,
                             part.halfZ,
                         )
+                    // The selected piece keeps its filament colours (a gold fill would hide
+                    // exactly what a multi-colour user needs to check) and gets a gold outline.
+                    val outline =
+                        if (index == selectedPart) {
+                            PreviewGeometry.outlineMatrix(matrix, part, outlineThicknessMm())
+                        } else {
+                            null
+                        }
                     for (f in 0 until k) {
                         if (counts[f] <= 0) continue
                         draws.add(
@@ -872,12 +884,8 @@ class ModelPreviewView(
                                 indexOffset = starts[f],
                                 indexCount = counts[f] * 3,
                                 matrix = matrix,
-                                color =
-                                    if (index == selectedPart) {
-                                        PreviewGeometry.SELECTED_PART_COLOR
-                                    } else {
-                                        palette[f]
-                                    },
+                                color = palette[f],
+                                outlineMatrix = outline,
                             ),
                         )
                     }

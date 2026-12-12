@@ -185,7 +185,7 @@ object GcodePreviewParser {
                     line.startsWith("total filament used [g]") -> grams = parseFloatSum(line.substringAfter('=').trim())
                     line.startsWith("filament used [g]") && grams == null -> grams = parseFloatSum(line.substringAfter('=').trim())
                     line.startsWith("filament_type") -> ftype = line.substringAfter('=').trim()
-                    line.startsWith("filament_colour") -> fcolor = line.substringAfter('=').trim().ifBlank { null }
+                    isFilamentColourKey(line) -> fcolor = line.substringAfter('=').trim().ifBlank { null }
                     line.startsWith("nozzle_diameter") -> nozzle = FastFloatParser.parseOrNull(line.substringAfter('=').trim().substringBefore(',').substringBefore(';'))
                 }
                 if (est != null && mm != null && grams != null && layers != null && ftype != null && fcolor != null && nozzle != null) break
@@ -200,6 +200,19 @@ object GcodePreviewParser {
                 .split(',', ';', '|')
                 .mapNotNull { FastFloatParser.parseOrNull(it) }
         return if (vals.isNotEmpty()) vals.sum() else null
+    }
+
+    /**
+     * True for the `filament_colour = #..;#..` config line and nothing else. The config footer
+     * also carries `filament_colour_type = 1;1` right after it (alphabetical order), and a prefix
+     * match let that line overwrite the real colours with "1", so every tool fell back to the
+     * default colour and multi-colour G-code previewed in one colour.
+     */
+    internal fun isFilamentColourKey(line: String): Boolean {
+        val eq = line.indexOf('=')
+        if (eq <= 0) return false
+        val key = line.substring(0, eq).trim()
+        return key.equals("filament_colour", ignoreCase = true) || key.equals("filament_color", ignoreCase = true)
     }
 
     internal fun parseColorList(raw: String): List<String> =
@@ -560,7 +573,7 @@ object GcodePreviewParser {
                             if (v != null && v in 0.05f..3.0f) width = v
                         }
                     }
-                    if ((trimmedUpper.startsWith("FILAMENT_COLOUR") || trimmedUpper.startsWith("FILAMENT_COLOR")) && "=" in trimmed) {
+                    if (isFilamentColourKey(trimmed)) {
                         val parsed = parseColorList(trimmed.substringAfter('='))
                         if (parsed.isNotEmpty()) filamentColors = parsed
                     }

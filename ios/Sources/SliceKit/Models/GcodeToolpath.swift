@@ -389,7 +389,10 @@ public enum GcodeToolpathParser {
                     let kind = comment[comment.index(after: colon)...].trimmingCharacters(in: .whitespaces).lowercased()
                     inCustomStartEnd = kind.contains("custom")
                     currentPart = classifyFeature(kind)
-                } else if (upper.hasPrefix("FILAMENT_COLOUR") || upper.hasPrefix("FILAMENT_COLOR")), let eq = comment.firstIndex(of: "=") {
+                } else if let eq = comment.firstIndex(of: "="),
+                          ["FILAMENT_COLOUR", "FILAMENT_COLOR"].contains(comment[..<eq].trimmingCharacters(in: .whitespaces).uppercased()) {
+                    // Exact key: `filament_colour_type = 1;1` follows in the config footer and
+                    // used to overwrite the tool colours through a prefix match.
                     let rhs = comment[comment.index(after: eq)...]
                     let parsed = rhs
                         .split(whereSeparator: { $0 == ";" || $0 == "|" || $0 == "," })

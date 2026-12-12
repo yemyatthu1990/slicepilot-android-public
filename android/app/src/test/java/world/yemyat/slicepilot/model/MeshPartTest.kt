@@ -267,4 +267,27 @@ class MeshPartTest {
         assertEquals(2f, packed!![0].scaleX, 0.001f)
         assertEquals(1f, packed[1].scaleX, 0.001f)
     }
+
+    @Test
+    fun `filamentsPerPart lists the colours each piece is printed with`() {
+        // Piece A: 2 triangles on filament 1; piece B: one triangle each on filaments 3 and 2.
+        val parts =
+            listOf(
+                cubePart("A", 0f, 0f).copy(indexOffset = 0, indexCount = 6),
+                cubePart("B", 20f, 0f).copy(indexOffset = 6, indexCount = 6),
+            )
+        val mesh =
+            MeshData(
+                positions = FloatArray(9),
+                normals = FloatArray(9),
+                indices = IntArray(12),
+                minX = 0f, minY = 0f, minZ = 0f, maxX = 30f, maxY = 10f, maxZ = 10f,
+                parts = parts,
+                triExtruders = intArrayOf(1, 1, 3, 2),
+            )
+        assertEquals(listOf(listOf(0), listOf(1, 2)), mesh.filamentsPerPart())
+        assertNull(
+            MeshData(FloatArray(9), FloatArray(9), IntArray(3), 0f, 0f, 0f, 1f, 1f, 1f).filamentsPerPart(),
+        )
+    }
 }

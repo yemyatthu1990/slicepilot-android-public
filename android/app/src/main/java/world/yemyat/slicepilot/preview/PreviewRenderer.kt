@@ -103,7 +103,7 @@ class PreviewRenderer(
 
         val background = scene.background
         GLES30.glClearColor(background[0], background[1], background[2], 1f)
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT or GLES30.GL_STENCIL_BUFFER_BIT)
         GLES30.glUseProgram(program)
 
         val camera = scene.camera
@@ -330,11 +330,21 @@ class PreviewRenderer(
         // Posed pieces: one draw per range of the shared index buffer, each with its own
         // matrix. A piece the user rotated moves alone, a piece they unticked is simply not
         // drawn, and the vertex buffers stay shared by every piece.
+        var anyOutline = false
         for (part in parts) {
             if (part.indexCount <= 0) continue
             // The picked piece is painted differently; the rest keep the filament colour.
             setColor(part.color ?: scene.modelColor)
             GLES30.glUniformMatrix4fv(uModel, 1, false, part.matrix, 0)
+            val outlined = part.outlineMatrix != null
+            if (outlined) {
+                // Mark the outlined piece's visible pixels so its outline stays outside it.
+                anyOutline = true
+                GLES30.glEnable(GLES30.GL_STENCIL_TEST)
+                GLES30.glStencilMask(0xFF)
+                GLES30.glStencilFunc(GLES30.GL_ALWAYS, 1, 0xFF)
+                GLES30.glStencilOp(GLES30.GL_KEEP, GLES30.GL_KEEP, GLES30.GL_REPLACE)
+            }
             // Indices are 4-byte unsigned ints, so the range's byte offset is offset * 4.
             GLES30.glDrawElements(
                 GLES30.GL_TRIANGLES,
@@ -342,7 +352,29 @@ class PreviewRenderer(
                 GLES30.GL_UNSIGNED_INT,
                 part.indexOffset * 4,
             )
+            if (outlined) GLES30.glDisable(GLES30.GL_STENCIL_TEST)
         }
+        if (!anyOutline) return
+        // Outline pass: the enlarged piece in gold, only where the piece itself did not draw.
+        // Depth testing hides it behind nearer pieces, and it writes depth so the translucent
+        // plate drawn afterwards does not wash the gold out.
+        GLES30.glEnable(GLES30.GL_STENCIL_TEST)
+        GLES30.glStencilMask(0x00)
+        GLES30.glStencilFunc(GLES30.GL_NOTEQUAL, 1, 0xFF)
+        setColor(PreviewGeometry.SELECTED_PART_COLOR)
+        for (part in parts) {
+            val outline = part.outlineMatrix ?: continue
+            if (part.indexCount <= 0) continue
+            GLES30.glUniformMatrix4fv(uModel, 1, false, outline, 0)
+            GLES30.glDrawElements(
+                GLES30.GL_TRIANGLES,
+                part.indexCount,
+                GLES30.GL_UNSIGNED_INT,
+                part.indexOffset * 4,
+            )
+        }
+        GLES30.glStencilMask(0xFF)
+        GLES30.glDisable(GLES30.GL_STENCIL_TEST)
     }
 
     private fun drawGcode() {
