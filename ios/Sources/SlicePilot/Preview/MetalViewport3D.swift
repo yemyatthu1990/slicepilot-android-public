@@ -702,7 +702,8 @@ private struct MetalModelRepresentable: UIViewRepresentable {
 @MainActor
 private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
     private struct ToolDrawBatch {
-        let extruder: Int
+        /// 0-based filament index (tool T<n>); `MeshData.triExtruders` is 1-based.
+        let filament: Int
         let indexOffset: Int
         let indexCount: Int
     }
@@ -975,7 +976,8 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
         toolIdxBuffer = nil
         partToolDraws = []
         if let triExt = mesh.triExtruders, triExt.count == mesh.indices.count / 3 {
-            let distinct = Set(triExt)
+            // triExtruders are 1-based 3MF extruder ids (0/1 both mean the first filament).
+            let distinct = Set(triExt.map { max($0 - 1, 0) })
             if distinct.count > 1 || (distinct.first ?? 0) > 0 {
                 let parts = mesh.partsForRendering
                 var packed: [UInt32] = []
@@ -988,19 +990,19 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
                     let triEnd = min(triExt.count, (part.indexOffset + part.indexCount) / 3)
                     if triStart < triEnd {
                         for t in triStart..<triEnd {
-                            let ext = max(0, triExt[t])
+                            let filament = max(triExt[t] - 1, 0)
                             let iBase = t * 3
-                            buckets[ext, default: []].append(contentsOf: [
+                            buckets[filament, default: []].append(contentsOf: [
                                 u32Indices[iBase], u32Indices[iBase + 1], u32Indices[iBase + 2]
                             ])
                         }
                     }
                     var batches: [ToolDrawBatch] = []
-                    for ext in buckets.keys.sorted() {
-                        guard let inds = buckets[ext], !inds.isEmpty else { continue }
+                    for filament in buckets.keys.sorted() {
+                        guard let inds = buckets[filament], !inds.isEmpty else { continue }
                         let offset = packed.count
                         packed.append(contentsOf: inds)
-                        batches.append(ToolDrawBatch(extruder: ext, indexOffset: offset, indexCount: inds.count))
+                        batches.append(ToolDrawBatch(filament: filament, indexOffset: offset, indexCount: inds.count))
                     }
                     drawsPerPart.append(batches)
                 }
@@ -1135,9 +1137,8 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
                     }
                     defer { enc.setDepthStencilState(depthState) }
                     for batch in partToolDraws[idx] {
-                        let rgb = batch.extruder < extruderPalette.count
-                            ? extruderPalette[batch.extruder]
-                            : modelColor
+                        // Android `rebuildPartDraws`: `(ext - 1).coerceIn(0, k - 1)`.
+                        let rgb = extruderPalette[min(batch.filament, extruderPalette.count - 1)]
                         var u = MeshUniforms(
                             model: modelMat,
                             viewProj: vp,
@@ -1434,7 +1435,9 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
         }
         let pathId = toolpath.layers.count ^ Int(truncatingIfNeeded: toolpath.maxZ.bitPattern) ^ (toolpath.layers.first?.segments.count ?? 0)
         let hiddenMask = hiddenParts.reduce(0) { $0 | (1 << Int($1.rawValue)) }
-        let renderKey = "\(pathId)|\(colorMode.rawValue)|\(hiddenMask)|\(defaultFilamentColorHex)"
+        // The tool colours are part of the key: re-slicing with other spools gives the same
+        // geometry, and the buffers would otherwise keep the previous slice's colours.
+        let renderKey = "\(pathId)|\(colorMode.rawValue)|\(hiddenMask)|\(defaultFilamentColorHex)|\(toolpath.filamentColors.joined(separator: ","))"
         if renderKey != cachedRenderKey {
             rebuildToolpathBuffer(toolpath, colorMode: colorMode, hiddenParts: hiddenParts)
             cachedRenderKey = renderKey
@@ -1908,8 +1911,8 @@ private struct SoftwareModelViewport: View {
                         if !extPalette.isEmpty, let triExt {
                             let triIdx = baseIdx / 3
                             if triIdx < triExt.count {
-                                let ext = max(0, triExt[triIdx])
-                                if ext < extPalette.count { return extPalette[ext] }
+                                let filament = max(triExt[triIdx] - 1, 0)
+                                return extPalette[min(filament, extPalette.count - 1)]
                             }
                         }
                         return baseColor

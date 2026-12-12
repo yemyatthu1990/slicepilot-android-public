@@ -238,8 +238,8 @@ func rewritingNozzleToken(in text: String, suffix: String) -> String {
 
 /// The native override lines that point support printing at a support spool. `AppViewModel.kt:108`.
 ///
-/// Kotlin appends `support_filament=0` / `support_interface_filament=2` / `wipe_tower=1` /
-/// `purge_in_prime_tower=1` and then **removes** `support_material` and `support_interface` because
+/// Kotlin appends `support_filament=0` / `support_interface_filament=2` / `enable_prime_tower=1`
+/// and then **removes** `support_material` and `support_interface` because
 /// the new slicer rejects those keys outright. In Swift that pattern needs no comment: the two
 /// removed keys were never fields on `SliceConfig`, so there is nothing stale to delete.
 public func buildSupportFilamentOverrides(interfaceOnly: Bool) -> String {
@@ -249,9 +249,9 @@ public func buildSupportFilamentOverrides(interfaceOnly: Bool) -> String {
     } else {
         lines = ["support_filament=2", "support_interface_filament=2"]
     }
-    // Purge/prime tower keeps the support material out of the model walls.
-    lines.append("wipe_tower=1")
-    lines.append("purge_in_prime_tower=1")
+    // Prime tower stabilises nozzle pressure after material swaps; `purge_in_prime_tower` stays
+    // with the printer profile (0 on CC2, which flushes via M6211 into the waste chute).
+    lines.append("enable_prime_tower=1")
     return lines.joined(separator: "\n") + "\n"
 }
 

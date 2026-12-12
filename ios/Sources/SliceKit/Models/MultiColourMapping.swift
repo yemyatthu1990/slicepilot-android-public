@@ -438,8 +438,10 @@ public enum MultiColourMapping {
         var lines = ["filament_colour=\(colours)", "filament_multi_colour=\(colours)"]
         if singleNozzle && assignments.count > 1 { lines.append("single_extruder_multi_material=1") }
         if assignments.count > 1 {
-            lines.append("wipe_tower=1")
-            lines.append("purge_in_prime_tower=1")
+            // Orca's prime-tower key (`wipe_tower` is not a libslic3r option and was dropped
+            // silently). `purge_in_prime_tower` stays with the printer profile: 0 on CC2, which
+            // purges via M6211 into the waste chute so the prime tower stays compact.
+            lines.append("enable_prime_tower=1")
         }
         return lines.joined(separator: "\n") + "\n"
     }
