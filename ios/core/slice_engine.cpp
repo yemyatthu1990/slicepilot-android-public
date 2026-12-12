@@ -592,6 +592,343 @@ void clamp_filament_selection(DynamicPrintConfig &config, int num_filaments, boo
     clamp_opt("bottom_surface_filament_id", 0, num_filaments);
 }
 
+// Ensures the prime/wipe tower is placed strictly inside the active printer's
+// build plate and clear of both bed exclusion zones and the placed model(s).
+// libslic3r's built-in defaults (wipe_tower_x=15, wipe_tower_y=220, width=60)
+// extend past Y=256 on 256x256 beds like the Centauri Carbon 2, and foreign
+// 3MF files can carry tower coordinates from larger/different beds.
+void place_wipe_tower_on_bed(DynamicPrintConfig &config, const Model &model) {
+    const auto *enabled = config.option<ConfigOptionBool>("enable_prime_tower", false);
+    if (!enabled || !enabled->value) return;
+
+    double bed_min_x = 0.0, bed_min_y = 0.0, bed_max_x = 256.0, bed_max_y = 256.0;
+    const Points bed_pts = get_bed_shape(config, false);
+    if (!bed_pts.empty()) {
+        const BoundingBox bed_bb = get_extents(bed_pts);
+        bed_min_x = unscale<double>(bed_bb.min.x());
+        bed_min_y = unscale<double>(bed_bb.min.y());
+        bed_max_x = unscale<double>(bed_bb.max.x());
+        bed_max_y = unscale<double>(bed_bb.max.y());
+    }
+    const double bed_w = bed_max_x - bed_min_x;
+    const double bed_h = bed_max_y - bed_min_y;
+    if (bed_w < 60.0 || bed_h < 60.0) return;
+
+    // Active printer exclusion area (e.g. front-left filament cutter / purge corner).
+    struct Rect2 {
+        double min_x, min_y, max_x, max_y;
+        double overlap_area(const Rect2 &o) const {
+            const double ox = std::max(0.0, std::min(max_x, o.max_x) - std::max(min_x, o.min_x));
+            const double oy = std::max(0.0, std::min(max_y, o.max_y) - std::max(min_y, o.min_y));
+            return ox * oy;
+        }
+    };
+    std::vector<Rect2> exclude_rects;
+    if (const auto *excl = config.option<ConfigOptionPoints>("bed_exclude_area", false)) {
+        if (excl->values.size() >= 3) {
+            double ex0 = DBL_MAX, ey0 = DBL_MAX, ex1 = -DBL_MAX, ey1 = -DBL_MAX;
+            for (const Vec2d &pt : excl->values) {
+                ex0 = std::min(ex0, pt.x());
+                ey0 = std::min(ey0, pt.y());
+                ex1 = std::max(ex1, pt.x());
+                ey1 = std::max(ey1, pt.y());
+            }
+            if (ex1 > ex0 && ey1 > ey0) {
+                exclude_rects.push_back(Rect2{ex0 - 4.0, ey0 - 4.0, ex1 + 4.0, ey1 + 4.0});
+            }
+        }
+    }
+
+    // Placed model footprints expanded by 6 mm clearance.
+    std::vector<Rect2> model_rects;
+    for (const ModelObject *obj : model.objects) {
+        for (const ModelInstance *inst : obj->instances) {
+            const BoundingBoxf3 bb = instance_world_bbox(obj, inst);
+            if (bb.defined) {
+                model_rects.push_back(Rect2{
+                    bb.min.x() - 6.0, bb.min.y() - 6.0,
+                    bb.max.x() + 6.0, bb.max.y() + 6.0,
+                });
+            }
+        }
+    }
+
+    const auto *w_opt = config.option<ConfigOptionFloat>("prime_tower_width", false);
+    const auto *vol_opt = config.option<ConfigOptionFloat>("prime_volume", false);
+    const auto *brim_opt = config.option<ConfigOptionFloat>("prime_tower_brim_width", false);
+    double width = (w_opt && w_opt->value > 2.0) ? w_opt->value : 35.0;
+    const double max_width = std::max(25.0, bed_w * 0.35);
+    if (width > max_width) {
+        width = max_width;
+        config.set_key_value("prime_tower_width", new ConfigOptionFloat(width));
+    }
+    const double volume = (vol_opt && vol_opt->value > 1.0) ? vol_opt->value : 45.0;
+    const double brim = (brim_opt && brim_opt->value >= 0.0) ? std::max(3.0, brim_opt->value) : 5.0;
+    // Conservative depth bound covering prime paths, extra walls, and stabilization cone base.
+    const double est_depth = std::clamp(std::max(45.0, (volume / std::max(width, 20.0)) * 6.0), 38.0, 65.0);
+    const double pad = brim + 8.0;
+
+    const double min_x = bed_min_x + pad;
+    const double max_x = std::max(min_x, bed_max_x - width - pad);
+    const double min_y = bed_min_y + pad;
+    const double max_y = std::max(min_y, bed_max_y - est_depth - pad);
+    const double mid_x = std::clamp((bed_min_x + bed_max_x - width) * 0.5, min_x, max_x);
+    const double mid_y = std::clamp((bed_min_y + bed_max_y - est_depth) * 0.5, min_y, max_y);
+
+    auto tower_rect = [&](double x, double y) -> Rect2 {
+        return Rect2{x - brim, y - brim, x + width + brim, y + est_depth + brim};
+    };
+    auto score = [&](double x, double y) -> std::pair<double, double> {
+        const Rect2 r = tower_rect(x, y);
+        double excl_ov = 0.0;
+        for (const Rect2 &e : exclude_rects) excl_ov += r.overlap_area(e);
+        double model_ov = 0.0;
+        for (const Rect2 &m : model_rects) model_ov += r.overlap_area(m);
+        return {excl_ov, model_ov};
+    };
+
+    // Keep current position only if rotation is 0, strictly in-bounds, and collision-free.
+    const auto *tx_opt = config.option<ConfigOptionFloats>("wipe_tower_x", false);
+    const auto *ty_opt = config.option<ConfigOptionFloats>("wipe_tower_y", false);
+    const auto *rot_opt = config.option<ConfigOptionFloat>("wipe_tower_rotation_angle", false);
+    if (tx_opt && !tx_opt->values.empty() && ty_opt && !ty_opt->values.empty() &&
+        (!rot_opt || std::abs(rot_opt->value) < 0.01)) {
+        const double cx = tx_opt->values.front();
+        const double cy = ty_opt->values.front();
+        if (cx >= min_x && cx <= max_x && cy >= min_y && cy <= max_y) {
+            const auto [e_ov, m_ov] = score(cx, cy);
+            if (e_ov == 0.0 && m_ov == 0.0) {
+                SLICE_LOGI("Keeping prime tower at (%.1f, %.1f) inside bed", cx, cy);
+                return;
+            }
+        }
+    }
+
+    // Evaluate perimeter candidates inside the build plate (rear-right preferred).
+    const std::vector<std::pair<double, double>> candidates = {
+        {max_x, max_y},
+        {min_x, max_y},
+        {max_x, min_y},
+        {min_x, min_y},
+        {mid_x, max_y},
+        {max_x, mid_y},
+        {min_x, mid_y},
+        {mid_x, min_y},
+    };
+    double best_x = max_x;
+    double best_y = max_y;
+    std::pair<double, double> best_score = {DBL_MAX, DBL_MAX};
+    for (const auto &[cx, cy] : candidates) {
+        const auto sc = score(cx, cy);
+        if (sc < best_score) {
+            best_score = sc;
+            best_x = cx;
+            best_y = cy;
+            if (sc.first == 0.0 && sc.second == 0.0) break;
+        }
+    }
+
+    config.set_key_value("wipe_tower_x", new ConfigOptionFloats{best_x});
+    config.set_key_value("wipe_tower_y", new ConfigOptionFloats{best_y});
+    config.set_key_value("wipe_tower_rotation_angle", new ConfigOptionFloat(0.0));
+    SLICE_LOGI("Placed prime tower at (%.1f, %.1f) size=%.0fx%.0fmm inside bed [%.0f..%.0f]x[%.0f..%.0f] (excl_ov=%.1f model_ov=%.1f)",
+         best_x, best_y, width, est_depth, bed_min_x, bed_max_x, bed_min_y, bed_max_y,
+         best_score.first, best_score.second);
+}
+
+// Verifies the *actual* generated wipe-tower geometry (including ribs, rib_offset,
+// brim, stabilization cone, and every extrusion move) against the active bed bounds
+// right after Print::process() and before G-code export. If any part of the generated
+// tower still extends past the build plate or enters an exclusion zone, snaps
+// wipe_tower_x/y using the exact local extents and re-runs only psSkirtBrim (~1 ms).
+void ensure_generated_wipe_tower_on_bed(Print *print, DynamicPrintConfig &config, const Model &model) {
+    if (!print || !print->has_wipe_tower()) return;
+    const auto &wt_data = print->wipe_tower_data();
+    if (wt_data.tool_changes.empty()) return;
+
+    double bed_min_x = 0.0, bed_min_y = 0.0, bed_max_x = 256.0, bed_max_y = 256.0;
+    const Points bed_pts = get_bed_shape(config, false);
+    if (!bed_pts.empty()) {
+        const BoundingBox bed_bb = get_extents(bed_pts);
+        bed_min_x = unscale<double>(bed_bb.min.x());
+        bed_min_y = unscale<double>(bed_bb.min.y());
+        bed_max_x = unscale<double>(bed_bb.max.x());
+        bed_max_y = unscale<double>(bed_bb.max.y());
+    }
+    const double bed_w = bed_max_x - bed_min_x;
+    const double bed_h = bed_max_y - bed_min_y;
+    if (bed_w < 60.0 || bed_h < 60.0) return;
+
+    const int plate_idx = print->get_plate_index();
+    const Vec3d origin = print->get_plate_origin();
+    const double cur_x = print->config().wipe_tower_x.get_at(plate_idx);
+    const double cur_y = print->config().wipe_tower_y.get_at(plate_idx);
+    const bool is_type2 = print->wipe_tower_type() == WipeTowerType::Type2;
+    const Vec2f rib_off = is_type2 ? Vec2f::Zero() : print->get_rib_offset();
+    const double rot_rad = print->config().wipe_tower_rotation_angle.value * (M_PI / 180.0);
+    const double ca = std::cos(rot_rad);
+    const double sa = std::sin(rot_rad);
+
+    double wt_min_x = DBL_MAX, wt_min_y = DBL_MAX;
+    double wt_max_x = -DBL_MAX, wt_max_y = -DBL_MAX;
+    auto expand = [&](double x, double y) {
+        if (!std::isfinite(x) || !std::isfinite(y)) return;
+        wt_min_x = std::min(wt_min_x, x);
+        wt_min_y = std::min(wt_min_y, y);
+        wt_max_x = std::max(wt_max_x, x);
+        wt_max_y = std::max(wt_max_y, y);
+    };
+
+    // 1. Exact first-layer corners (includes brim, rib_offset, and stabilization cone).
+    for (const Point &pt : print->first_layer_wipe_tower_corners(true)) {
+        expand(unscale<double>(pt.x()), unscale<double>(pt.y()));
+    }
+
+    // 2. Every actual prime-tower extrusion move as transformed by WipeTowerIntegration.
+    for (const auto &layer_tcrs : wt_data.tool_changes) {
+        for (const auto &tcr : layer_tcrs) {
+            if (tcr.priming) continue;
+            for (const auto &ext : tcr.extrusions) {
+                const double rx = ext.pos.x() * ca - ext.pos.y() * sa;
+                const double ry = ext.pos.x() * sa + ext.pos.y() * ca;
+                const double wx = rx + cur_x + rib_off.x() + origin.x();
+                const double wy = ry + cur_y + rib_off.y() + origin.y();
+                const double hw = std::max(0.25, static_cast<double>(ext.width) * 0.5);
+                expand(wx - hw, wy - hw);
+                expand(wx + hw, wy + hw);
+            }
+        }
+    }
+
+    if (wt_min_x > wt_max_x || wt_min_y > wt_max_y) return;
+
+    constexpr double kEdgeMargin = 6.0;
+    const double safe_min_x = bed_min_x + kEdgeMargin;
+    const double safe_max_x = bed_max_x - kEdgeMargin;
+    const double safe_min_y = bed_min_y + kEdgeMargin;
+    const double safe_max_y = bed_max_y - kEdgeMargin;
+
+    struct Rect2 {
+        double min_x, min_y, max_x, max_y;
+        double overlap_area(const Rect2 &o) const {
+            const double ox = std::max(0.0, std::min(max_x, o.max_x) - std::max(min_x, o.min_x));
+            const double oy = std::max(0.0, std::min(max_y, o.max_y) - std::max(min_y, o.min_y));
+            return ox * oy;
+        }
+    };
+    std::vector<Rect2> exclude_rects;
+    if (const auto *excl = config.option<ConfigOptionPoints>("bed_exclude_area", false)) {
+        if (excl->values.size() >= 3) {
+            double ex0 = DBL_MAX, ey0 = DBL_MAX, ex1 = -DBL_MAX, ey1 = -DBL_MAX;
+            for (const Vec2d &pt : excl->values) {
+                ex0 = std::min(ex0, pt.x());
+                ey0 = std::min(ey0, pt.y());
+                ex1 = std::max(ex1, pt.x());
+                ey1 = std::max(ey1, pt.y());
+            }
+            if (ex1 > ex0 && ey1 > ey0) {
+                exclude_rects.push_back(Rect2{ex0 - 4.0, ey0 - 4.0, ex1 + 4.0, ey1 + 4.0});
+            }
+        }
+    }
+    std::vector<Rect2> model_rects;
+    for (const ModelObject *obj : model.objects) {
+        for (const ModelInstance *inst : obj->instances) {
+            const BoundingBoxf3 bb = instance_world_bbox(obj, inst);
+            if (bb.defined) {
+                model_rects.push_back(Rect2{
+                    bb.min.x() - 4.0, bb.min.y() - 4.0,
+                    bb.max.x() + 4.0, bb.max.y() + 4.0,
+                });
+            }
+        }
+    }
+
+    const Rect2 cur_rect{wt_min_x, wt_min_y, wt_max_x, wt_max_y};
+    double cur_excl_ov = 0.0;
+    for (const Rect2 &e : exclude_rects) cur_excl_ov += cur_rect.overlap_area(e);
+    const bool in_bounds =
+        wt_min_x >= safe_min_x && wt_max_x <= safe_max_x &&
+        wt_min_y >= safe_min_y && wt_max_y <= safe_max_y;
+    if (in_bounds && cur_excl_ov == 0.0) {
+        SLICE_LOGI("Verified prime tower bbox [%.1f..%.1f]x[%.1f..%.1f] strictly inside bed [%.0f..%.0f]x[%.0f..%.0f]",
+             wt_min_x, wt_max_x, wt_min_y, wt_max_y, bed_min_x, bed_max_x, bed_min_y, bed_max_y);
+        return;
+    }
+
+    // Exact local extents relative to current (cur_x, cur_y).
+    const double local_min_x = wt_min_x - cur_x;
+    const double local_max_x = wt_max_x - cur_x;
+    const double local_min_y = wt_min_y - cur_y;
+    const double local_max_y = wt_max_y - cur_y;
+    const double exact_w = local_max_x - local_min_x;
+    const double exact_h = local_max_y - local_min_y;
+
+    double min_x = safe_min_x - local_min_x;
+    double max_x = safe_max_x - local_max_x;
+    if (min_x > max_x) {
+        const double center_x = (bed_min_x + bed_max_x) * 0.5 - (local_min_x + local_max_x) * 0.5;
+        min_x = max_x = center_x;
+    }
+    double min_y = safe_min_y - local_min_y;
+    double max_y = safe_max_y - local_max_y;
+    if (min_y > max_y) {
+        const double center_y = (bed_min_y + bed_max_y) * 0.5 - (local_min_y + local_max_y) * 0.5;
+        min_y = max_y = center_y;
+    }
+    const double mid_x = (min_x + max_x) * 0.5;
+    const double mid_y = (min_y + max_y) * 0.5;
+
+    auto score = [&](double cx, double cy) -> std::pair<double, double> {
+        const Rect2 r{cx + local_min_x, cy + local_min_y, cx + local_max_x, cy + local_max_y};
+        double excl_ov = 0.0;
+        for (const Rect2 &e : exclude_rects) excl_ov += r.overlap_area(e);
+        double model_ov = 0.0;
+        for (const Rect2 &m : model_rects) model_ov += r.overlap_area(m);
+        return {excl_ov, model_ov};
+    };
+
+    const std::vector<std::pair<double, double>> candidates = {
+        {std::clamp(cur_x, min_x, max_x), std::clamp(cur_y, min_y, max_y)},
+        {max_x, max_y},
+        {min_x, max_y},
+        {max_x, min_y},
+        {min_x, min_y},
+        {mid_x, max_y},
+        {max_x, mid_y},
+        {min_x, mid_y},
+        {mid_x, min_y},
+    };
+    double best_x = candidates.front().first;
+    double best_y = candidates.front().second;
+    std::pair<double, double> best_score = {DBL_MAX, DBL_MAX};
+    for (const auto &[cx, cy] : candidates) {
+        const auto sc = score(cx, cy);
+        if (sc < best_score) {
+            best_score = sc;
+            best_x = cx;
+            best_y = cy;
+            if (sc.first == 0.0 && sc.second == 0.0) break;
+        }
+    }
+
+    SLICE_LOGI("Snapping prime tower from (%.1f, %.1f) [%.1f..%.1f]x[%.1f..%.1f] to (%.1f, %.1f) [%.1f..%.1f]x[%.1f..%.1f] (exact %.1fx%.1fmm, excl_ov=%.1f model_ov=%.1f)",
+         cur_x, cur_y, wt_min_x, wt_max_x, wt_min_y, wt_max_y,
+         best_x, best_y,
+         best_x + local_min_x, best_x + local_max_x,
+         best_y + local_min_y, best_y + local_max_y,
+         exact_w, exact_h, best_score.first, best_score.second);
+
+    config.set_key_value("wipe_tower_x", new ConfigOptionFloats{best_x});
+    config.set_key_value("wipe_tower_y", new ConfigOptionFloats{best_y});
+    config.set_key_value("wipe_tower_rotation_angle", new ConfigOptionFloat(0.0));
+    {
+        ScopedApplyCancelCallback apply_cancel_guard(print);
+        print->apply(model, config);
+    }
+    print->process();
+}
+
 bool same_filament_colours(const DynamicPrintConfig &config, size_t n) {
     const auto *fc = config.option<ConfigOptionStrings>("filament_colour");
     if (!fc || fc->values.size() < 2) return true;
@@ -857,6 +1194,7 @@ void run_slice_worker(std::string model_path, DynamicPrintConfig config, std::st
             text_modifiers = g_text_modifiers;
         }
         apply_model_transform(model, bedCenter, text_modifiers);
+        place_wipe_tower_on_bed(config, model);
 
         {
             std::lock_guard<std::mutex> status_lock(g_state.status_mutex);
@@ -900,6 +1238,7 @@ void run_slice_worker(std::string model_path, DynamicPrintConfig config, std::st
             g_state.print_raw->apply(model, config);
         }
         g_state.print_raw->process();
+        ensure_generated_wipe_tower_on_bed(g_state.print_raw, config, model);
         g_state.print_raw->export_gcode(out_path, nullptr);
         SLICE_LOGI("G-code exported to %s", out_path.c_str());
 
