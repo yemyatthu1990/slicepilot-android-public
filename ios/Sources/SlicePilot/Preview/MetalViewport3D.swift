@@ -298,6 +298,11 @@ private final class MetalPipelineCache {
     let ribbonPipeline: MTLRenderPipelineState?
     let linePipeline: MTLRenderPipelineState?
     let depthState: MTLDepthStencilState?
+    /// Depth as [depthState], plus stencil = reference wherever the drawn piece is visible.
+    let stencilMarkState: MTLDepthStencilState?
+    /// Depth test + write, drawn only where the stencil is not the reference: the gold
+    /// outline around the selected multi-colour piece (Android `PreviewRenderer` outline pass).
+    let outlineState: MTLDepthStencilState?
     let sampleCount: Int
 
     private static let shaderSource = """
@@ -504,6 +509,8 @@ private final class MetalPipelineCache {
             self.ribbonPipeline = nil
             self.linePipeline = nil
             self.depthState = nil
+            self.stencilMarkState = nil
+            self.outlineState = nil
             self.sampleCount = 1
             return
         }
@@ -522,7 +529,8 @@ private final class MetalPipelineCache {
         meshDesc.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
         meshDesc.colorAttachments[0].sourceAlphaBlendFactor = .one
         meshDesc.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        meshDesc.depthAttachmentPixelFormat = .depth32Float
+        meshDesc.depthAttachmentPixelFormat = .depth32Float_stencil8
+        meshDesc.stencilAttachmentPixelFormat = .depth32Float_stencil8
 
         let ribbonDesc = MTLRenderPipelineDescriptor()
         ribbonDesc.vertexFunction = gv
@@ -530,7 +538,8 @@ private final class MetalPipelineCache {
         ribbonDesc.rasterSampleCount = msaa
         ribbonDesc.colorAttachments[0].pixelFormat = .bgra8Unorm
         ribbonDesc.colorAttachments[0].isBlendingEnabled = false
-        ribbonDesc.depthAttachmentPixelFormat = .depth32Float
+        ribbonDesc.depthAttachmentPixelFormat = .depth32Float_stencil8
+        ribbonDesc.stencilAttachmentPixelFormat = .depth32Float_stencil8
 
         let lineDesc = MTLRenderPipelineDescriptor()
         lineDesc.vertexFunction = lv
@@ -540,7 +549,8 @@ private final class MetalPipelineCache {
         lineDesc.colorAttachments[0].isBlendingEnabled = true
         lineDesc.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
         lineDesc.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
-        lineDesc.depthAttachmentPixelFormat = .depth32Float
+        lineDesc.depthAttachmentPixelFormat = .depth32Float_stencil8
+        lineDesc.stencilAttachmentPixelFormat = .depth32Float_stencil8
 
         let dsDesc = MTLDepthStencilDescriptor()
         dsDesc.depthCompareFunction = .lessEqual
@@ -553,6 +563,26 @@ private final class MetalPipelineCache {
         self.ribbonPipeline = try? dev.makeRenderPipelineState(descriptor: ribbonDesc)
         self.linePipeline = try? dev.makeRenderPipelineState(descriptor: lineDesc)
         self.depthState = dev.makeDepthStencilState(descriptor: dsDesc)
+
+        let mark = MTLStencilDescriptor()
+        mark.stencilCompareFunction = .always
+        mark.depthStencilPassOperation = .replace
+        let markDesc = MTLDepthStencilDescriptor()
+        markDesc.depthCompareFunction = .lessEqual
+        markDesc.isDepthWriteEnabled = true
+        markDesc.frontFaceStencil = mark
+        markDesc.backFaceStencil = mark
+        self.stencilMarkState = dev.makeDepthStencilState(descriptor: markDesc)
+
+        let outside = MTLStencilDescriptor()
+        outside.stencilCompareFunction = .notEqual
+        outside.writeMask = 0
+        let outlineDesc = MTLDepthStencilDescriptor()
+        outlineDesc.depthCompareFunction = .lessEqual
+        outlineDesc.isDepthWriteEnabled = true
+        outlineDesc.frontFaceStencil = outside
+        outlineDesc.backFaceStencil = outside
+        self.outlineState = dev.makeDepthStencilState(descriptor: outlineDesc)
     }
 }
 
@@ -621,7 +651,8 @@ private struct MetalModelRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> MTKView {
         let view = MTKView(frame: .zero, device: MetalPipelineCache.shared.device)
         view.colorPixelFormat = .bgra8Unorm
-        view.depthStencilPixelFormat = .depth32Float
+        view.depthStencilPixelFormat = .depth32Float_stencil8
+        view.clearStencil = 0
         view.sampleCount = MetalPipelineCache.shared.sampleCount
         view.clearColor = ViewportColors.clearColor(darkBackground: darkBackground)
         view.preferredFramesPerSecond = 60
@@ -1072,6 +1103,7 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
             enc.setRenderPipelineState(meshPipe)
             enc.setVertexBuffer(vPos, offset: 0, index: 0)
             enc.setVertexBuffer(vNorm, offset: 0, index: 1)
+            var outlined: (part: MeshPart, matrix: simd_float4x4, revealZ: Float)? = nil
 
             for (idx, part) in parts.enumerated() {
                 guard part.indexCount > 0, part.indexOffset + part.indexCount <= indexCount else { continue }
@@ -1084,12 +1116,24 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
                     plateCenter: plateCenter
                 )
                 let isHighlighted = targetRevealFraction == nil && parts.count > 1 && idx == selectedPart
-                if !isSkipped && !isHighlighted,
+                if !isSkipped,
                    let tBuf = toolIdxBuffer,
                    !extruderPalette.isEmpty,
                    idx < partToolDraws.count,
                    !partToolDraws[idx].isEmpty
                 {
+                    // A selected multi-colour piece keeps its filament colours (a gold fill would
+                    // hide what the user is checking); it is stencil-marked and outlined below.
+                    if isHighlighted, let markState = cache.stencilMarkState, cache.outlineState != nil {
+                        enc.setDepthStencilState(markState)
+                        enc.setStencilReferenceValue(1)
+                        outlined = (
+                            part,
+                            OrbitCamera3D.outlineMatrix(modelMat, part: part, thicknessMm: max(1, min(volume.width, volume.depth) * 0.01)),
+                            revealCutoffZ
+                        )
+                    }
+                    defer { enc.setDepthStencilState(depthState) }
                     for batch in partToolDraws[idx] {
                         let rgb = batch.extruder < extruderPalette.count
                             ? extruderPalette[batch.extruder]
@@ -1141,6 +1185,32 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
                         indexBufferOffset: part.indexOffset * MemoryLayout<UInt32>.size
                     )
                 }
+            }
+
+            // Outline pass for the selected multi-colour piece: the enlarged piece in gold, only
+            // where the piece itself did not draw (stencil != 1), still hidden behind nearer pieces.
+            if let o = outlined, let outlineState = cache.outlineState {
+                enc.setDepthStencilState(outlineState)
+                enc.setStencilReferenceValue(1)
+                var u = MeshUniforms(
+                    model: o.matrix,
+                    viewProj: vp,
+                    color: SIMD4<Float>(0.91, 0.72, 0.29, 1.0), // LanternGold
+                    plateMinMax: .zero,
+                    cameraPos: camPos4,
+                    plateEdge: 0,
+                    revealZ: o.revealZ
+                )
+                enc.setVertexBytes(&u, length: MemoryLayout<MeshUniforms>.size, index: 2)
+                enc.setFragmentBytes(&u, length: MemoryLayout<MeshUniforms>.size, index: 0)
+                enc.drawIndexedPrimitives(
+                    type: .triangle,
+                    indexCount: o.part.indexCount,
+                    indexType: .uint32,
+                    indexBuffer: iBuf,
+                    indexBufferOffset: o.part.indexOffset * MemoryLayout<UInt32>.size
+                )
+                enc.setDepthStencilState(depthState)
             }
         }
 
@@ -1207,7 +1277,8 @@ private struct MetalGcodeRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> MTKView {
         let view = MTKView(frame: .zero, device: MetalPipelineCache.shared.device)
         view.colorPixelFormat = .bgra8Unorm
-        view.depthStencilPixelFormat = .depth32Float
+        view.depthStencilPixelFormat = .depth32Float_stencil8
+        view.clearStencil = 0
         view.sampleCount = MetalPipelineCache.shared.sampleCount
         view.clearColor = ViewportColors.clearColor(darkBackground: darkBackground)
         view.enableSetNeedsDisplay = true

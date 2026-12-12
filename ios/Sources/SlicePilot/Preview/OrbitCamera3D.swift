@@ -126,6 +126,17 @@ struct OrbitCamera3D {
         return toPlate * rot * toOrigin
     }
 
+    /// `partMatrix` with the piece grown about its own centre by `thicknessMm` on every side (per
+    /// axis, so flat or long pieces get an even rim). Drawn outside a stencil of the piece itself it
+    /// leaves a gold outline (Android `PreviewGeometry.outlineMatrix`).
+    static func outlineMatrix(_ partMatrix: simd_float4x4, part: MeshPart, thicknessMm: Float) -> simd_float4x4 {
+        let c = SIMD3<Float>((part.minX + part.maxX) * 0.5, (part.minY + part.maxY) * 0.5, (part.minZ + part.maxZ) * 0.5)
+        let h = SIMD3<Float>(part.maxX - part.minX, part.maxY - part.minY, part.maxZ - part.minZ) * 0.5
+        let s = SIMD3<Float>(1, 1, 1) + SIMD3<Float>(repeating: thicknessMm) / simd_max(h, SIMD3<Float>(repeating: 0.5))
+        let scale = simd_float4x4(diagonal: SIMD4<Float>(s.x, s.y, s.z, 1))
+        return partMatrix * translation(c) * scale * translation(-c)
+    }
+
     static func translation(_ t: SIMD3<Float>) -> simd_float4x4 {
         simd_float4x4(
             SIMD4<Float>(1, 0, 0, 0),

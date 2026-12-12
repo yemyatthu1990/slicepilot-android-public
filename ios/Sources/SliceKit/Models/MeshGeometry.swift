@@ -94,6 +94,20 @@ public struct MeshData: Hashable, Sendable {
         ]
     }
 
+    /// The 0-based filament indices (tool T<n>) each entry of ``partsForRendering`` prints with,
+    /// ascending, so the UI can say what colour a piece or a plate gets. `nil` for a single-colour
+    /// mesh. `MeshData.kt filamentsPerPart`.
+    public func filamentsPerPart() -> [[Int]]? {
+        guard let ext = triExtruders, ext.count * 3 == indices.count else { return nil }
+        return partsForRendering.map { part in
+            let first = min(max(part.indexOffset / 3, 0), ext.count)
+            let last = min(max((part.indexOffset + part.indexCount) / 3, first), ext.count)
+            var used = Set<Int>()
+            for t in first..<last { used.insert(max(ext[t] - 1, 0)) }
+            return used.sorted()
+        }
+    }
+
     /// `MeshData.kt:57` - the circumradius of the authored box (clamped to 1 mm so a degenerate mesh
     /// still gives the preview a usable radius).
     public var maxRadius: Float {

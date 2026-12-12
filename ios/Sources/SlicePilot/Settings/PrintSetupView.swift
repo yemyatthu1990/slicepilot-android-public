@@ -424,6 +424,22 @@ struct PrintSetupView: View {
         }
     }
 
+    // MARK: - Colour hints (which colours each piece / plate prints in)
+
+    /// Filament indices each model plate uses (empty when the mesh carries no per-triangle extruders).
+    private func plateFilaments(_ partFilaments: [[Int]]?) -> [[Int]] {
+        guard let partFilaments else { return [] }
+        return vm.modelPlates.map { plate in
+            Array(Set(plate.partIndices.flatMap { $0 < partFilaments.count ? partFilaments[$0] : [] })).sorted()
+        }
+    }
+
+    /// The spool colours the given filament indices will print with; empty when not multi-colour.
+    private func spoolHexes(_ indices: [Int], _ assignments: [ResolvedFilamentAssignment]) -> [String] {
+        guard assignments.count > 1 else { return [] }
+        return indices.compactMap { $0 < assignments.count ? assignments[$0].spoolColorHex : nil }
+    }
+
     // MARK: - Card 1: Model & build plate (`PrintSetupScreen.kt:318`)
 
     private func modelCard(
@@ -565,9 +581,12 @@ struct PrintSetupView: View {
                     )
                 }
 
+                let multiForHints = vm.activeMultiColourAssignments()
+                let partFilaments = meshData?.filamentsPerPart()
                 if vm.modelPlates.count > 1 {
                     InlinePlatePickerStrip(
                         plates: vm.modelPlates,
+                        plateColours: plateFilaments(partFilaments).map { spoolHexes($0, multiForHints) },
                         selectedPlateIndex: vm.selectedPlateIndex,
                         onSelectPlate: { idx in
                             vm.selectModelPlate(idx, plateW: volume.width, plateH: volume.depth)
@@ -579,6 +598,7 @@ struct PrintSetupView: View {
                 if partNames.count > 1 {
                     InlinePartsStrip(
                         names: partNames,
+                        partColours: (partFilaments ?? []).map { spoolHexes($0, multiForHints) },
                         selectedIndex: min(max(vm.selectedPart, 0), partNames.count - 1),
                         skipped: vm.partsSkipped,
                         onSelect: { vm.selectPart($0) },
@@ -627,8 +647,23 @@ struct PrintSetupView: View {
                 }
 
                 if multiColourActive {
+                    let plateFils = plateFilaments(vm.mesh?.filamentsPerPart())
                     AmsFilamentMapSection(
                         assignments: multiAssignments,
+                        plateNamesByFilament: {
+                            guard vm.modelPlates.count > 1 else { return [:] }
+                            var out: [Int: [String]] = [:]
+                            for (pi, idxs) in plateFils.enumerated() where pi < vm.modelPlates.count {
+                                for i in idxs { out[i, default: []].append(vm.modelPlates[pi].name) }
+                            }
+                            return out
+                        }(),
+                        currentPlate: {
+                            guard vm.modelPlates.count > 1, !plateFils.isEmpty,
+                                  let pi = vm.selectedPlateIndex, pi < vm.modelPlates.count, pi < plateFils.count
+                            else { return nil }
+                            return (vm.modelPlates[pi].name, Set(plateFils[pi]))
+                        }(),
                         reportedTrays: reportedTrays,
                         hasCustomMapping: !vm.amsSlotOverrides.isEmpty,
                         isLocalWithoutTrays: vm.selectedPrinter?.isLocal == true && reportedTrays.isEmpty,
@@ -828,10 +863,38 @@ struct PrintSetupView: View {
     }
 }
 
+// MARK: - Colour swatches (`PrintSetupScreen.kt ColourDots`)
+
+/// Small swatches for the spool colours a piece or plate prints in (nothing when empty).
+private struct ColourDots: View {
+    let hexes: [String]
+    @Environment(\.appColorScheme) private var colors
+
+    var body: some View {
+        if !hexes.isEmpty {
+            HStack(spacing: 3) {
+                ForEach(Array(hexes.prefix(6).enumerated()), id: \.offset) { _, hex in
+                    Circle()
+                        .fill(filamentColor(hex) ?? colors.primary)
+                        .frame(width: 10, height: 10)
+                        .overlay(Circle().strokeBorder(colors.outline.opacity(0.45), lineWidth: 1))
+                }
+                if hexes.count > 6 {
+                    Text("+\(hexes.count - 6)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(colors.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Inline multi-plate picker (`PrintSetupScreen.kt:901 InlinePlatePickerStrip`)
 
 private struct InlinePlatePickerStrip: View {
     let plates: [ThreeMFPlate]
+    /// Spool colours each plate prints in; empty when the print is single-colour.
+    let plateColours: [[String]]
     let selectedPlateIndex: Int?
     let onSelectPlate: (Int?) -> Void
 
@@ -851,12 +914,14 @@ private struct InlinePlatePickerStrip: View {
                     ForEach(Array(plates.enumerated()), id: \.element.id) { idx, plate in
                         plateChip(
                             title: "\(plate.name) (\(plate.partIndices.count))",
+                            swatches: idx < plateColours.count ? plateColours[idx] : [],
                             active: selectedPlateIndex == idx,
                             onTap: { onSelectPlate(idx) }
                         )
                     }
                     plateChip(
                         title: "All",
+                        swatches: [],
                         active: selectedPlateIndex == nil,
                         onTap: { onSelectPlate(nil) }
                     )
@@ -865,12 +930,15 @@ private struct InlinePlatePickerStrip: View {
         }
     }
 
-    private func plateChip(title: String, active: Bool, onTap: @escaping () -> Void) -> some View {
+    private func plateChip(title: String, swatches: [String], active: Bool, onTap: @escaping () -> Void) -> some View {
         Button(action: onTap) {
-            Text(title)
-                .font(.system(size: 12, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? colors.onPrimaryContainer : colors.onSurface)
-                .lineLimit(1)
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 12, weight: active ? .semibold : .medium))
+                    .foregroundStyle(active ? colors.onPrimaryContainer : colors.onSurface)
+                    .lineLimit(1)
+                ColourDots(hexes: swatches)
+            }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(
@@ -890,6 +958,8 @@ private struct InlinePlatePickerStrip: View {
 
 private struct InlinePartsStrip: View {
     let names: [String]
+    /// Spool colours each piece prints in; empty when the print is single-colour.
+    let partColours: [[String]]
     let selectedIndex: Int
     let skipped: Set<Int>
     let onSelect: (Int) -> Void
@@ -956,6 +1026,7 @@ private struct InlinePartsStrip: View {
                                     .strikethrough(!isPrinted)
                                     .lineLimit(1)
                                     .frame(maxWidth: 140, alignment: .leading)
+                                ColourDots(hexes: index < partColours.count ? partColours[index] : [])
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
@@ -983,9 +1054,12 @@ private struct InlinePartsStrip: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(colors.onSurface)
                         .lineLimit(1)
-                    Text(selectedPrinted ? "Included on plate" : "Skipped")
-                        .font(.system(size: 11))
-                        .foregroundStyle(selectedPrinted ? colors.onSurfaceVariant : colors.error)
+                    HStack(spacing: 6) {
+                        Text(selectedPrinted ? "Included on plate" : "Skipped")
+                            .font(.system(size: 11))
+                            .foregroundStyle(selectedPrinted ? colors.onSurfaceVariant : colors.error)
+                        ColourDots(hexes: selectedIndex < partColours.count ? partColours[selectedIndex] : [])
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1165,6 +1239,10 @@ private struct PartsSheet: View {
 
 private struct AmsFilamentMapSection: View {
     let assignments: [ResolvedFilamentAssignment]
+    /// Multi-plate files: the plates each filament index is used on.
+    let plateNamesByFilament: [Int: [String]]
+    /// The plate being sliced (name, filament indices it uses); nil for all plates / one plate.
+    let currentPlate: (name: String, filaments: Set<Int>)?
     let reportedTrays: [LoadedTray]
     let hasCustomMapping: Bool
     let isLocalWithoutTrays: Bool
@@ -1173,6 +1251,21 @@ private struct AmsFilamentMapSection: View {
     let onEnterAccessCode: () -> Void
 
     @Environment(\.appColorScheme) private var colors
+
+    private func isOnCurrentPlate(_ a: ResolvedFilamentAssignment) -> Bool {
+        guard let currentPlate else { return true }
+        return currentPlate.filaments.contains(a.modelIndex)
+    }
+
+    private func rowSubtitle(_ a: ResolvedFilamentAssignment) -> String {
+        if let currentPlate, !currentPlate.filaments.contains(a.modelIndex) {
+            return "\(a.modelType) · not on \(currentPlate.name)"
+        }
+        if let plates = plateNamesByFilament[a.modelIndex], !plates.isEmpty {
+            return "\(a.modelType) · \(plates.joined(separator: ", "))"
+        }
+        return a.modelType
+    }
 
     var body: some View {
         let slots = MultiColourMapping.availableSlots(reported: reportedTrays)
@@ -1228,10 +1321,10 @@ private struct AmsFilamentMapSection: View {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(colors.onSurface)
                             .lineLimit(1)
-                        Text(assignment.modelType)
+                        Text(rowSubtitle(assignment))
                             .font(.system(size: 11))
                             .foregroundStyle(colors.onSurfaceVariant)
-                            .lineLimit(1)
+                            .lineLimit(2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1291,6 +1384,8 @@ private struct AmsFilamentMapSection: View {
                     RoundedRectangle(cornerRadius: Radius.sm, style: .circular)
                         .strokeBorder(Color.LanternGold.opacity(0.16), lineWidth: 1)
                 )
+                // A colour the plate being sliced does not use is still mappable, just faded.
+                .opacity(isOnCurrentPlate(assignment) ? 1 : 0.5)
             }
 
             if isLocalWithoutTrays {
