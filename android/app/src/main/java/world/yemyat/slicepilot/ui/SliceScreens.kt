@@ -292,6 +292,11 @@ fun SlicePreviewScreen(
     val maxLayer = total.coerceAtLeast(1)
     val currentLayer = layerCount.toInt().coerceIn(1, maxLayer)
     val currentLayerData = preview.layers.getOrNull(currentLayer - 1)
+    // The preview of a very large G-code keeps only every Nth layer. The slider steps
+    // through the drawn layers, but the label counts in the file's own layer numbers so it
+    // agrees with the "Layers" stat and with what the printer reports.
+    val sourceTotal = maxOf(preview.sourceLayerCount, total)
+    val currentSourceLayer = currentLayerData?.sourceLayer ?: currentLayer
     val context = LocalContext.current
     val config by vm.config.collectAsStateWithLifecycle()
     val historyEntries by vm.gcodeHistory.entries.collectAsStateWithLifecycle()
@@ -581,7 +586,7 @@ fun SlicePreviewScreen(
                                 StatCell("Time", s.estimatedTimeLabel ?: "—")
                                 StatCell("Filament", s.filamentGrams?.let { String.format("%.1f g", it) } ?: "—")
                                 StatCell("Length", s.filamentMm?.let { String.format("%.1f m", it / 1000f) } ?: "—")
-                                StatCell("Layers", (s.layerCount ?: total).toString())
+                                StatCell("Layers", (s.layerCount ?: sourceTotal).toString())
                             }
                             Spacer(Modifier.height(2.dp))
                         }
@@ -624,6 +629,14 @@ fun SlicePreviewScreen(
                                 }
                             }
                         }
+                        if (total in 1 until sourceTotal) {
+                            Text(
+                                "Large file: the preview draws $total of $sourceTotal layers. " +
+                                    "The G-code still contains every layer.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -634,7 +647,7 @@ fun SlicePreviewScreen(
                                     " · ${String.format("%.2f", it)} mm"
                                 }.orEmpty()
                             Text(
-                                "Layer $currentLayer of $total$zLabel",
+                                "Layer $currentSourceLayer of $sourceTotal$zLabel",
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 15.sp,
                                 style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
