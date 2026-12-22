@@ -408,7 +408,7 @@
     <string name="off">arrêt</string>
     <string name="or_e81c4e">ou</string>
     <string name="br_popular_load_failed">Impossible de charger les modèles populaires. Recherchez ci-dessus.</string>
-    <string name="br_search_intro">Recherchez sur Printables, Thingiverse, Nexprint et MakerWorld sans quitter l\'app.</string>
+    <string name="br_search_intro">Recherchez sur Printables, Thingiverse, Nexprint, PrintPal et MakerWorld sans quitter l\'app.</string>
     <string name="br_loading_popular">Chargement des modèles populaires…</string>
     <string name="br_searching_every_site">Recherche sur tous les sites…</string>
     <string name="br_still_loading">Chargement en cours : %1$s…</string>
@@ -545,6 +545,9 @@
     <string name="cl_mw_no_download_link">MakerWorld n\'a renvoyé aucun lien de téléchargement pour ce fichier.</string>
     <string name="cl_nexprint_sign_in_to_download">Connectez-vous avec votre compte Elegoo pour télécharger depuis Nexprint.</string>
     <string name="cl_nexprint_no_download_link">Nexprint n\'a renvoyé aucun lien de téléchargement pour ce fichier.</string>
+    <string name="cl_printpal_no_download_link">PrintPal n\'a renvoyé aucun lien de téléchargement pour ce modèle.</string>
+    <string name="cl_printpal_model_gone">Ce modèle PrintPal n\'est plus disponible.</string>
+    <string name="cl_printpal_paid_model">Ce modèle est payant. Achetez-le sur printpal.io pour le télécharger.</string>
     <string name="cl_printables_no_download_link">Printables ne propose aucun lien de téléchargement pour ce fichier.</string>
     <string name="cl_unknown_author">Inconnu</string>
     <string name="cl_untitled_model">Sans titre</string>

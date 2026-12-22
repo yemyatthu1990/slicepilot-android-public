@@ -408,7 +408,7 @@
     <string name="off">off</string>
     <string name="or_e81c4e">or</string>
     <string name="br_popular_load_failed">Couldn\'t load popular models. Search above.</string>
-    <string name="br_search_intro">Search Printables, Thingiverse, Nexprint and MakerWorld without leaving the app.</string>
+    <string name="br_search_intro">Search Printables, Thingiverse, Nexprint, PrintPal and MakerWorld without leaving the app.</string>
     <string name="br_loading_popular">Loading popular models…</string>
     <string name="br_searching_every_site">Searching every site…</string>
     <string name="br_still_loading">Still loading %1$s…</string>
@@ -545,6 +545,9 @@
     <string name="cl_mw_no_download_link">MakerWorld returned no download link for this file.</string>
     <string name="cl_nexprint_sign_in_to_download">Sign in with your Elegoo account to download from Nexprint.</string>
     <string name="cl_nexprint_no_download_link">Nexprint returned no download link for this file.</string>
+    <string name="cl_printpal_no_download_link">PrintPal returned no download link for this model.</string>
+    <string name="cl_printpal_model_gone">This PrintPal model is no longer available.</string>
+    <string name="cl_printpal_paid_model">This is a paid model. Buy it on printpal.io to download it.</string>
     <string name="cl_printables_no_download_link">Printables has no download link for this file.</string>
     <string name="cl_unknown_author">Unknown</string>
     <string name="cl_untitled_model">Untitled</string>

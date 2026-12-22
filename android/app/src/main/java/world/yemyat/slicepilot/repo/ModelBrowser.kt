@@ -235,6 +235,7 @@ enum class ModelSource(
     PRINTABLES("printables", "Printables"),
     THINGIVERSE("thingiverse", "Thingiverse"),
     NEXPRINT("nexprint", "Nexprint"),
+    PRINTPAL("printpal", "PrintPal"),
     ;
 
     companion object {
@@ -243,7 +244,7 @@ enum class ModelSource(
 }
 
 /**
- * Searches model repositories (Printables, Thingiverse) through their web APIs
+ * Searches model repositories (MakerWorld, Printables, Thingiverse, Nexprint, PrintPal) through their web APIs
  * and downloads STL/3MF files into the app cache, feeding the existing
  * "open model" pipeline.
  */
@@ -697,6 +698,10 @@ class ModelBrowser(
                 NexprintApi.search(q, page)
             }
 
+            ModelSource.PRINTPAL -> {
+                PrintpalApi.search(q, page)
+            }
+
             ModelSource.MAKERWORLD -> {
                 MakerworldApi.search(q, page, bambuToken.takeIf { it.isNotBlank() })
             }
@@ -721,6 +726,10 @@ class ModelBrowser(
 
             ModelSource.NEXPRINT -> {
                 NexprintApi.popular(page)
+            }
+
+            ModelSource.PRINTPAL -> {
+                PrintpalApi.popular(page)
             }
 
             ModelSource.MAKERWORLD -> {
@@ -942,6 +951,7 @@ class ModelBrowser(
                             ModelSource.PRINTABLES.id -> PrintablesApi.detail(listing)
                             ModelSource.NEXPRINT.id -> NexprintApi.detail(listing, cloudTokenProvider())
                             ModelSource.MAKERWORLD.id -> MakerworldApi.detail(listing, bambuToken)
+                            ModelSource.PRINTPAL.id -> PrintpalApi.detail(listing)
                             else -> ThingiverseApi.detail(listing, thingiverseToken)
                         }
                     }
@@ -1258,6 +1268,9 @@ class ModelBrowser(
             if (parts.size < 2) throw IOException("Bad Nexprint file reference.")
             return NexprintApi.presignedDownloadUrl(parts[0], parts[1], cloudTokenProvider())
         }
+        if (file.url.startsWith("printpal://")) {
+            return PrintpalApi.downloadLink(file.url.removePrefix("printpal://file/"))
+        }
         if (file.url.startsWith("makerworld://")) {
             // The sub-scheme (instance/ or profile/) is part of the reference: MakerWorld moved the
             // 3mf off the profile record, so which one we hold decides which endpoint answers.
@@ -1334,6 +1347,8 @@ internal fun modelProviderIdFor(
             ModelSource.PRINTABLES.id
         lower.startsWith("nexprint://") || lower.contains("nexprint") ->
             ModelSource.NEXPRINT.id
+        lower.startsWith("printpal://") || lower.contains("printpal") ->
+            ModelSource.PRINTPAL.id
         lower.contains("thingiverse") ->
             ModelSource.THINGIVERSE.id
         !fallbackSource.isNullOrBlank() ->

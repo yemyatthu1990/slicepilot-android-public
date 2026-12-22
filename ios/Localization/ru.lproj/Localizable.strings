@@ -724,6 +724,7 @@
 "Print started" = "Печать запущена";
 "Print stopped" = "Печать остановлена";
 "Print without signing in when your phone and printer are on the same Wi-Fi." = "Печатайте без входа, если телефон и принтер в одной сети Wi-Fi.";
+"PrintPal returned no download link for this model." = "PrintPal не вернул ссылку для скачивания этой модели.";
 "Printables Browser Sign-In" = "Вход в Printables через браузер";
 "Printables has no download link for this file." = "У Printables нет ссылки для скачивания этого файла.";
 "Printables model not found." = "Модель Printables не найдена.";
@@ -833,7 +834,7 @@
 "Script" = "Рукописные";
 "Seam position" = "Позиция шва";
 "Search" = "Поиск";
-"Search Printables, Thingiverse, Nexprint and MakerWorld without leaving the app." = "Ищите на Printables, Thingiverse, Nexprint и MakerWorld, не выходя из приложения.";
+"Search Printables, Thingiverse, Nexprint, PrintPal and MakerWorld without leaving the app." = "Ищите на Printables, Thingiverse, Nexprint, PrintPal и MakerWorld, не выходя из приложения.";
 "Search Snapmaker, Bambu, Creality, Klipper…" = "Поиск Snapmaker, Bambu, Creality, Klipper…";
 "Search all sites…" = "Поиск по всем сайтам…";
 "Search fonts…" = "Поиск шрифтов…";
@@ -1018,8 +1019,10 @@
 "This G-code contains no printable extrusion moves." = "В этом G-коде нет движений с экструзией.";
 "This G-code triggered safety checks. Inspect the preview before starting:" = "Этот G-code вызвал предупреждения безопасности. Проверьте предпросмотр:";
 "This G-code was sliced for %@. Slice again for %@ before printing." = "Этот G-код нарезан для %1$@. Перед печатью нарежьте заново для %2$@.";
+"This PrintPal model is no longer available." = "Эта модель PrintPal больше недоступна.";
 "This design includes multiple customizable templates. Pick the one you want to personalize." = "Дизайн содержит несколько шаблонов. Выберите нужный.";
 "This face points at the plate, so the model would stand on the raised letters. Engrave instead, or turn the model." = "Эта грань обращена к столу, и модель встанет на выпуклые буквы. Используйте гравировку или поверните модель.";
+"This is a paid model. Buy it on printpal.io to download it." = "Это платная модель. Купите её на printpal.io, чтобы скачать.";
 "This is a protected MakerWorld design. Open it in MakerWorld's editor once to customize and send directly back to SlicePilot." = "Это защищённая модель MakerWorld. Откройте её один раз в редакторе MakerWorld, чтобы настроить и отправить прямо в SlicePilot.";
 "This model uses %lld colours, while %lld AMS slots are available — extra colours share a slot." = "Цветов в модели: %lld, доступно слотов AMS: %lld — лишние цвета делят слот.";
 "This parametric design uses MakerWorld's web customizer (%@)." = "Эта параметрическая модель использует веб-конструктор MakerWorld (%@).";

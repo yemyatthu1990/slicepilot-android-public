@@ -724,6 +724,7 @@
 "Print started" = "Print started";
 "Print stopped" = "Print stopped";
 "Print without signing in when your phone and printer are on the same Wi-Fi." = "Print without signing in when your phone and printer are on the same Wi-Fi.";
+"PrintPal returned no download link for this model." = "PrintPal returned no download link for this model.";
 "Printables Browser Sign-In" = "Printables Browser Sign-In";
 "Printables has no download link for this file." = "Printables has no download link for this file.";
 "Printables model not found." = "Printables model not found.";
@@ -833,7 +834,7 @@
 "Script" = "Script";
 "Seam position" = "Seam position";
 "Search" = "Search";
-"Search Printables, Thingiverse, Nexprint and MakerWorld without leaving the app." = "Search Printables, Thingiverse, Nexprint and MakerWorld without leaving the app.";
+"Search Printables, Thingiverse, Nexprint, PrintPal and MakerWorld without leaving the app." = "Search Printables, Thingiverse, Nexprint, PrintPal and MakerWorld without leaving the app.";
 "Search Snapmaker, Bambu, Creality, Klipper…" = "Search Snapmaker, Bambu, Creality, Klipper…";
 "Search all sites…" = "Search all sites…";
 "Search fonts…" = "Search fonts…";
@@ -1018,8 +1019,10 @@
 "This G-code contains no printable extrusion moves." = "This G-code contains no printable extrusion moves.";
 "This G-code triggered safety checks. Inspect the preview before starting:" = "This G-code triggered safety checks. Inspect the preview before starting:";
 "This G-code was sliced for %@. Slice again for %@ before printing." = "This G-code was sliced for %@. Slice again for %@ before printing.";
+"This PrintPal model is no longer available." = "This PrintPal model is no longer available.";
 "This design includes multiple customizable templates. Pick the one you want to personalize." = "This design includes multiple customizable templates. Pick the one you want to personalize.";
 "This face points at the plate, so the model would stand on the raised letters. Engrave instead, or turn the model." = "This face points at the plate, so the model would stand on the raised letters. Engrave instead, or turn the model.";
+"This is a paid model. Buy it on printpal.io to download it." = "This is a paid model. Buy it on printpal.io to download it.";
 "This is a protected MakerWorld design. Open it in MakerWorld's editor once to customize and send directly back to SlicePilot." = "This is a protected MakerWorld design. Open it in MakerWorld's editor once to customize and send directly back to SlicePilot.";
 "This model uses %lld colours, while %lld AMS slots are available — extra colours share a slot." = "This model uses %lld colours, while %lld AMS slots are available — extra colours share a slot.";
 "This parametric design uses MakerWorld's web customizer (%@)." = "This parametric design uses MakerWorld's web customizer (%@).";

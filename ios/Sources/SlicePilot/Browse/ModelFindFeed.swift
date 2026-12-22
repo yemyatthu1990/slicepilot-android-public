@@ -283,7 +283,7 @@ struct ModelFindFeed: View {
     private var emptyFeedMessage: String {
         if browser.state.hasSearched { return String(localized: "No results.") }
         if browser.state.isHomeFeed { return String(localized: "Couldn't load popular models. Search above.") }
-        return String(localized: "Search Printables, Thingiverse, Nexprint and MakerWorld without leaving the app.")
+        return String(localized: "Search Printables, Thingiverse, Nexprint, PrintPal and MakerWorld without leaving the app.")
     }
 
     /// `favEntries.mapNotNull { e -> e.listingId.takeIf { it.isNotBlank() }

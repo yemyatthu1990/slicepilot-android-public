@@ -724,6 +724,7 @@
 "Print started" = "Druck gestartet";
 "Print stopped" = "Druck gestoppt";
 "Print without signing in when your phone and printer are on the same Wi-Fi." = "Ohne Anmeldung drucken, wenn Handy und Drucker im selben WLAN sind.";
+"PrintPal returned no download link for this model." = "PrintPal hat für dieses Modell keinen Download-Link geliefert.";
 "Printables Browser Sign-In" = "Printables-Anmeldung im Browser";
 "Printables has no download link for this file." = "Printables hat für diese Datei keinen Download-Link.";
 "Printables model not found." = "Printables-Modell nicht gefunden.";
@@ -833,7 +834,7 @@
 "Script" = "Schreibschrift";
 "Seam position" = "Nahtposition";
 "Search" = "Suchen";
-"Search Printables, Thingiverse, Nexprint and MakerWorld without leaving the app." = "Durchsuche Printables, Thingiverse, Nexprint und MakerWorld, ohne die App zu verlassen.";
+"Search Printables, Thingiverse, Nexprint, PrintPal and MakerWorld without leaving the app." = "Durchsuche Printables, Thingiverse, Nexprint, PrintPal und MakerWorld, ohne die App zu verlassen.";
 "Search Snapmaker, Bambu, Creality, Klipper…" = "Snapmaker, Bambu, Creality, Klipper suchen…";
 "Search all sites…" = "Alle Seiten durchsuchen…";
 "Search fonts…" = "Schriften suchen…";
@@ -1018,8 +1019,10 @@
 "This G-code contains no printable extrusion moves." = "Dieser G-Code enthält keine druckbaren Extrusionsbewegungen.";
 "This G-code triggered safety checks. Inspect the preview before starting:" = "Dieser G-code hat Sicherheitsprüfungen ausgelöst. Prüfe die Vorschau vor dem Start:";
 "This G-code was sliced for %@. Slice again for %@ before printing." = "Dieser G-Code wurde für %1$@ geslict. Vor dem Drucken für %2$@ neu slicen.";
+"This PrintPal model is no longer available." = "Dieses PrintPal-Modell ist nicht mehr verfügbar.";
 "This design includes multiple customizable templates. Pick the one you want to personalize." = "Dieses Design enthält mehrere anpassbare Vorlagen. Wähle die gewünschte aus.";
 "This face points at the plate, so the model would stand on the raised letters. Engrave instead, or turn the model." = "Diese Fläche zeigt zur Platte, das Modell würde auf den erhabenen Buchstaben stehen. Graviere stattdessen oder dreh das Modell.";
+"This is a paid model. Buy it on printpal.io to download it." = "Dies ist ein kostenpflichtiges Modell. Kaufe es auf printpal.io, um es herunterzuladen.";
 "This is a protected MakerWorld design. Open it in MakerWorld's editor once to customize and send directly back to SlicePilot." = "Dies ist ein geschütztes MakerWorld-Design. Öffne es einmal im MakerWorld-Editor, um es anzupassen und direkt an SlicePilot zurückzusenden.";
 "This model uses %lld colours, while %lld AMS slots are available — extra colours share a slot." = "Dieses Modell nutzt %lld Farben, verfügbar sind %lld AMS-Slots – überzählige Farben teilen sich einen Slot.";
 "This parametric design uses MakerWorld's web customizer (%@)." = "Dieses parametrische Design nutzt den Web-Customizer von MakerWorld (%@).";

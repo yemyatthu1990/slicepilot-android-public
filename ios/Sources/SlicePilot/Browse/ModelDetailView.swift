@@ -298,7 +298,7 @@ private struct ModelDetailScreen: View {
         case .makerWorld: bambuSignedIn
         case .printables: printablesSignedIn
         case .nexprint: nexprintSignedIn
-        case .thingiverse, .none: true
+        case .thingiverse, .printpal, .none: true
         }
     }
 
@@ -443,7 +443,7 @@ private struct ModelDetailScreen: View {
                                 pendingCustomize = false
                             }
                         )
-                    case .thingiverse:
+                    case .thingiverse, .printpal:
                         EmptyView()
                     }
                 }

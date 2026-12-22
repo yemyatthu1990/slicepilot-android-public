@@ -17,6 +17,7 @@ public enum ModelSource: String, CaseIterable, Hashable, Sendable {
     case printables = "printables"
     case thingiverse = "thingiverse"
     case nexprint = "nexprint"
+    case printpal = "printpal"
 
     /// `ModelSource.label` — the brand spelling the UI prints (not the raw id).
     public var label: String {
@@ -25,6 +26,7 @@ public enum ModelSource: String, CaseIterable, Hashable, Sendable {
         case .printables: "Printables"
         case .thingiverse: "Thingiverse"
         case .nexprint: "Nexprint"
+        case .printpal: "PrintPal"
         }
     }
 
@@ -1351,6 +1353,7 @@ public final class ModelBrowser: ObservableObject {
         case .printables: return try await PrintablesAPI.popular(page: page)
         case .makerWorld: return try await MakerworldAPI.popular(page: page, token: bambuToken.isEmpty ? nil : bambuToken)
         case .nexprint: return try await NexprintAPI.popular(page: page)
+        case .printpal: return try await PrintpalAPI.popular(page: page)
         case .thingiverse:
             guard !tvToken.isEmpty else { return [] }
             return try await ThingiverseAPI.popular(token: tvToken, page: page)
@@ -1368,6 +1371,7 @@ public final class ModelBrowser: ObservableObject {
         case .printables: return try await PrintablesAPI.search(query, page: page)
         case .makerWorld: return try await MakerworldAPI.search(query, page: page, token: bambuToken.isEmpty ? nil : bambuToken)
         case .nexprint: return try await NexprintAPI.search(query, page: page)
+        case .printpal: return try await PrintpalAPI.search(query, page: page)
         case .thingiverse:
             guard !tvToken.isEmpty else { return [] }
             return try await ThingiverseAPI.search(query, token: tvToken, page: page)
@@ -1387,6 +1391,8 @@ public final class ModelBrowser: ObservableObject {
             return try await MakerworldAPI.detail(listing, token: bambuToken.isEmpty ? nil : bambuToken)
         case ModelSource.nexprint.rawValue:
             return try await NexprintAPI.detail(listing, token: cloudToken)
+        case ModelSource.printpal.rawValue:
+            return try await PrintpalAPI.detail(listing)
         default:
             return try await ThingiverseAPI.detail(listing, token: tvToken)
         }
@@ -1429,6 +1435,9 @@ public final class ModelBrowser: ObservableObject {
             let parts = file.url.dropFirst("nexprint://file/".count).split(separator: "/").map(String.init)
             guard parts.count >= 2 else { throw ModelBrowserError.message(String(localized: "Bad Nexprint file reference.")) }
             return try await NexprintAPI.presignedDownloadUrl(fileId: parts[0], modelId: parts[1], token: cloudToken)
+        }
+        if file.url.hasPrefix("printpal://file/") {
+            return try await PrintpalAPI.downloadLink(uid: String(file.url.dropFirst("printpal://file/".count)))
         }
         if file.url.hasPrefix("makerworld://") {
             let ref = String(file.url.dropFirst("makerworld://".count))
