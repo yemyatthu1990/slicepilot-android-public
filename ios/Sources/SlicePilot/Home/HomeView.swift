@@ -100,10 +100,11 @@ struct HomeView: View {
 
 // MARK: - Header (HomeScreen.kt's header row)
 
-/// The header row: wordmark, ambient printer-status pill, theme toggle.
+/// The header row: wordmark, ambient printer-status pill, settings (theme, language).
 private struct HomeHeader: View {
     @ObservedObject var vm: HomeViewModel
     var compact: Bool = true
+    @State private var settingsOpen = false
     @Environment(\.appColorScheme) private var colors
 
     var body: some View {
@@ -115,11 +116,15 @@ private struct HomeHeader: View {
                 maxLabelWidth: compact ? 128 : 220
             ) { vm.openConnect() }
             BrandIconButton(
-                icon: vm.darkTheme ? "sun.max.fill" : "moon.fill",
-                contentDescription: vm.darkTheme ? String(localized: "Light mode") : String(localized: "Dark mode"),
-                onClick: { vm.toggleTheme() },
+                icon: "gearshape.fill",
+                contentDescription: String(localized: "Settings"),
+                onClick: { settingsOpen = true },
                 role: .Secondary
             )
+        }
+        .sheet(isPresented: $settingsOpen) {
+            AppSettingsSheet(vm: vm, onDismiss: { settingsOpen = false })
+                .environment(\.appColorScheme, colors)
         }
     }
 }

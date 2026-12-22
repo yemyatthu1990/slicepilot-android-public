@@ -154,6 +154,7 @@
     <string name="keep_slicing">Seguir laminando</string>
     <string name="lan_setup">Configuración LAN</string>
     <string name="language">Idioma</string>
+    <string name="system_language">Idioma del sistema</string>
     <string name="layer">Capa</string>
     <string name="layer_height">Altura de capa</string>
     <string name="layers">Capas</string>

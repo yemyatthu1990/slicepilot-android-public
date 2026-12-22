@@ -154,6 +154,7 @@
     <string name="keep_slicing">Продолжить слайсинг</string>
     <string name="lan_setup">Настройка LAN</string>
     <string name="language">Язык</string>
+    <string name="system_language">Как в системе</string>
     <string name="layer">Слой</string>
     <string name="layer_height">Высота слоя</string>
     <string name="layers">Слои</string>

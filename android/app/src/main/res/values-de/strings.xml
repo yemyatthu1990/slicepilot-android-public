@@ -154,6 +154,7 @@
     <string name="keep_slicing">Weiterslicen</string>
     <string name="lan_setup">LAN-Einrichtung</string>
     <string name="language">Sprache</string>
+    <string name="system_language">Systemstandard</string>
     <string name="layer">Schicht</string>
     <string name="layer_height">Schichthöhe</string>
     <string name="layers">Schichten</string>

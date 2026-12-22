@@ -88,6 +88,10 @@ class MainActivity : ComponentActivity() {
             !getSharedPreferences("slicer_prefs", Context.MODE_PRIVATE)
                 .getBoolean("notifications_asked", false)
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLanguage.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)

@@ -7,14 +7,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -63,6 +66,8 @@ fun HomeScreen(
     val mErr = modelError
     val progress by vm.modelLoadProgress.collectAsStateWithLifecycle()
     val printStatus by vm.printStatus.collectAsStateWithLifecycle()
+    var showSettings by remember { mutableStateOf(false) }
+    if (showSettings) AppSettingsSheet(vm = vm, onDismiss = { showSettings = false })
     val selectedPrinter by vm.selectedPrinterState.collectAsStateWithLifecycle()
     val modelPath = vm.modelPath
     val hasModel = modelPath != null
@@ -117,7 +122,7 @@ fun HomeScreen(
                 }
             }
 
-            // Header: wordmark + ambient printer status pill + theme toggle.
+            // Header: wordmark + ambient printer status pill + settings (theme, language).
             item {
                 Row(
                     modifier = contentWidth,
@@ -132,11 +137,10 @@ fun HomeScreen(
                             if (layoutSpec.widthClass == WindowWidthClass.Compact) 128.dp else 220.dp,
                         onClick = onOpenConnect,
                     )
-                    val dark = LocalIsDarkTheme.current
                     BrandIconButton(
-                        icon = if (dark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                        contentDescription = stringResource(if (dark) R.string.light_theme else R.string.dark_theme),
-                        onClick = { vm.toggleTheme() },
+                        icon = Icons.Filled.Settings,
+                        contentDescription = stringResource(R.string.settings),
+                        onClick = { showSettings = true },
                         role = ButtonRole.Secondary,
                     )
                 }

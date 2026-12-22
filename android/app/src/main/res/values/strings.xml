@@ -154,6 +154,7 @@
     <string name="keep_slicing">Keep slicing</string>
     <string name="lan_setup">LAN setup</string>
     <string name="language">Language</string>
+    <string name="system_language">System default</string>
     <string name="layer">Layer</string>
     <string name="layer_height">Layer height</string>
     <string name="layers">Layers</string>

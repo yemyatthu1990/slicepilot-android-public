@@ -20,7 +20,12 @@ object AppStrings {
     private var appContext: Context? = null
 
     fun init(context: Context) {
-        if (appContext == null) appContext = context.applicationContext ?: context
+        if (appContext == null) appContext = AppLanguage.wrap(context.applicationContext ?: context)
+    }
+
+    /** After an in-app language change on Android 9-12 (see [AppLanguage.set]). */
+    fun reset(context: Context) {
+        appContext = AppLanguage.wrap(context.applicationContext ?: context)
     }
 
     fun get(

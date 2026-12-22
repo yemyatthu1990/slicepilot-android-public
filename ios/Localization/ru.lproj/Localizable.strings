@@ -1141,3 +1141,4 @@
 "· %lld of %lld" = "· %1$lld из %2$lld";
 "· %lld plates" = "· столов: %lld";
 "→ %@ °C" = "→ %@ °C";
+"Change it in iOS Settings → SlicePilot → Language." = "Измените в Настройки iOS → SlicePilot → Язык.";

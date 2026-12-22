@@ -154,6 +154,7 @@
     <string name="keep_slicing">Continuer le tranchage</string>
     <string name="lan_setup">Configuration LAN</string>
     <string name="language">Langue</string>
+    <string name="system_language">Langue du système</string>
     <string name="layer">Couche</string>
     <string name="layer_height">Hauteur de couche</string>
     <string name="layers">Couches</string>
