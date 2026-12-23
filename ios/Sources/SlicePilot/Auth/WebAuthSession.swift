@@ -114,6 +114,35 @@ struct GoogleSignInButton: View {
     }
 }
 
+/// Apple's button in the shape of the Google one: black on light, white on dark, as Apple asks.
+struct AppleSignInButton: View {
+    var enabled: Bool = true
+    var height: CGFloat = 50
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "applelogo")
+                    .font(.system(size: 18))
+                    .frame(width: 20, height: 20)
+                Text("Sign in with Apple")
+                    .font(.system(size: 16, weight: .medium))
+            }
+            .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .background(scheme == .dark ? Color.white : Color.black, in: RoundedRectangle(cornerRadius: 16, style: .circular))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .circular))
+            .opacity(enabled ? 1.0 : 0.55)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+}
+
 struct GoogleOrDivider: View {
     @Environment(\.appColorScheme) private var colors
 

@@ -76,6 +76,7 @@ import kotlinx.coroutines.withContext
 import world.yemyat.slicepilot.R
 import world.yemyat.slicepilot.cloud.auth.CloudEmailCodeLogin
 import world.yemyat.slicepilot.repo.BambuSocialLogin
+import world.yemyat.slicepilot.repo.CultsWeb
 import world.yemyat.slicepilot.repo.ModelBrowser
 import world.yemyat.slicepilot.repo.ModelComment
 import world.yemyat.slicepilot.repo.ModelDetail
@@ -283,6 +284,7 @@ fun ModelFindFeed(
                         favoritedListings = favListings,
                         onOpen = { browser.openDetail(it) },
                         onSeeMore = { onSeeMore(section.source) },
+                        onCheck = { browser.cultsCheckForList() },
                     )
                 }
                 if (loadingSections.isNotEmpty()) {
@@ -490,6 +492,24 @@ fun ModelDetailHost(
     val detail = st.detail
     val active = detail != null || st.loadingDetail
     BackHandler(enabled = active) { browser.closeDetail() }
+    // Its own window, so it covers the list, sign-in form or file picker that ran into the check and
+    // leaves it in place for when it is done.
+    if (st.cultsNeedsCheck) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { browser.cultsCheckCancelled() },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Cults3dWebScreen(
+                title = ModelSource.CULTS3D.label,
+                url = CultsWeb.ORDERS_URL,
+                downloadProgress = null,
+                error = null,
+                onFile = {},
+                onBack = { browser.cultsCheckCancelled() },
+                onCheckPassed = { browser.cultsCheckPassed() },
+            )
+        }
+    }
     if (st.loadingDetail) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
@@ -533,6 +553,25 @@ fun ModelDetailHost(
                     } else {
                         stringResource(R.string.br_bambu_sign_in_hint)
                     },
+            )
+            return true
+        }
+
+        var onWebPage by rememberSaveable(detail.listing.source, detail.listing.id) { mutableStateOf(false) }
+        if (onWebPage && detail.webDownloadUrl != null) {
+            Cults3dWebScreen(
+                title = detail.listing.name,
+                url = detail.webDownloadUrl,
+                downloadProgress = st.downloadProgress.takeIf { st.downloadingFile != null },
+                error = st.error,
+                onFile = { file ->
+                    browser.download(file) { path ->
+                        onModelDownloaded()
+                        browser.closeDetail()
+                        vm.requestLoadModel(path)
+                    }
+                },
+                onBack = { onWebPage = false },
             )
             return true
         }
@@ -585,6 +624,7 @@ fun ModelDetailHost(
                 }
             },
             onCustomize = { customizing = true },
+            onWebDownload = { onWebPage = true },
             onBambuSignIn = { email, pass, onDone -> browser.bambuLogin(email, pass, onDone) },
             onBambuGoogleSignIn = { browser.bambuStartGoogleSignIn(context) },
             onBambuWebSignIn = { forCustomize, fromCaptcha ->
@@ -607,6 +647,11 @@ fun ModelDetailHost(
                 } else {
                     null
                 },
+            cultsSignedIn = st.cultsSignedIn,
+            cultsSigningIn = st.cultsSigningIn,
+            cultsEmail = st.cultsEmail,
+            onCultsSignIn = { email, pass, onDone -> browser.cultsLogin(email, pass, onDone) },
+            onCultsGoogleSignedIn = { browser.cultsSignedIn("google") },
             onNexprintSignIn = { email, pass, onResult ->
                 vm.nativeLogin(email, pass) { ok ->
                     onResult(if (ok) null else vm.cloudMessage.value)
@@ -648,6 +693,7 @@ private fun SourceSectionBlock(
     previewLimit: Int = 4,
     onOpen: (ModelListing) -> Unit,
     onSeeMore: () -> Unit,
+    onCheck: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(cardSpacing)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -657,6 +703,28 @@ private fun SourceSectionBlock(
             Spacer(Modifier.weight(1f))
             if (section.results.size > previewLimit || section.hasMore) {
                 TextButton(onClick = onSeeMore) { Text(stringResource(R.string.see_more)) }
+            }
+        }
+        if (section.needsCheck) {
+            BrandCard(modifier = Modifier.fillMaxWidth(), contentPadding = Space.md) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                ) {
+                    Text(
+                        stringResource(R.string.br_cults_check_hint),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    BrandButton(
+                        text = stringResource(R.string.ui_continue),
+                        onClick = onCheck,
+                        modifier = Modifier.widthIn(min = 120.dp),
+                        role = ButtonRole.Secondary,
+                        height = ButtonSize.Small,
+                    )
+                }
             }
         }
         // A source still fetching is simply absent: the feed owns the one loading animation
@@ -867,7 +935,7 @@ internal fun ModelCard(
                 )
                 // Always render author/downloads rows (empty when absent) so cards stay equal height.
                 Text(
-                    item.author?.takeIf { it.isNotBlank() } ?: " ",
+                    listOfNotNull(item.price, item.author?.takeIf { it.isNotBlank() }).joinToString(" · ").ifEmpty { " " },
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -922,6 +990,8 @@ private fun ModelDetailScreen(
     onBack: () -> Unit,
     onDownload: (ModelFile) -> Unit,
     onCustomize: () -> Unit = {},
+    /** Opens the site's own page, for a model that can only be downloaded there. */
+    onWebDownload: () -> Unit = {},
     favoritingFile: String?,
     favoritedKeys: Set<String>,
     fileKey: (ModelFile) -> String,
@@ -946,6 +1016,12 @@ private fun ModelDetailScreen(
     onPrintablesSignIn: (email: String, password: String, onDone: () -> Unit) -> Unit = { _, _, _ -> },
     onPrintablesGoogleSignIn: (() -> Unit)? = null,
     onPrintablesBrowserSignIn: (() -> Unit)? = null,
+    cultsSignedIn: Boolean = false,
+    cultsSigningIn: Boolean = false,
+    cultsEmail: String = "",
+    onCultsSignIn: (email: String, password: String, onDone: () -> Unit) -> Unit = { _, _, _ -> },
+    /** Cults' own page finished a Google sign-in. */
+    onCultsGoogleSignedIn: () -> Unit = {},
     /** Elegoo sign-in for Nexprint: null result means signed in, else the failure text. */
     onNexprintSignIn: (email: String, password: String, onResult: (String?) -> Unit) -> Unit,
     onNexprintSendCode: (email: String, onResult: (cooldownSeconds: Int?, error: String?) -> Unit) -> Unit,
@@ -977,6 +1053,7 @@ private fun ModelDetailScreen(
             ModelSource.MAKERWORLD.id -> bambuSignedIn
             ModelSource.PRINTABLES.id -> printablesSignedIn
             ModelSource.NEXPRINT.id -> nexprintSignedIn
+            ModelSource.CULTS3D.id -> cultsSignedIn
             else -> true
         }
 
@@ -985,6 +1062,8 @@ private fun ModelDetailScreen(
         if (pendingCustomize) {
             pendingCustomize = false
             onCustomize()
+        } else if (detail.webDownloadUrl != null) {
+            onWebDownload()
         } else {
             pickingFile = true
         }
@@ -1014,12 +1093,14 @@ private fun ModelDetailScreen(
     fun startDownloadFlow() {
         pendingCustomize = false
         when {
+            detail.webDownloadUrl != null && signedIn -> onWebDownload()
+
             // A download is already running and its progress lives in the picker.
             downloading -> pickingFile = true
 
             signedIn -> pickingFile = true
 
-            // `signedIn` is false only for the two account-gated sources.
+            // `signedIn` is false only for the account-gated sources.
             else -> signingInFor = ModelSource.from(listing.source)
         }
     }
@@ -1043,7 +1124,7 @@ private fun ModelDetailScreen(
                 icon = if (anyFavorited) Icons.Filled.Star else Icons.Outlined.StarBorder,
                 contentDescription = stringResource(if (anyFavorited) R.string.br_saved_in_files else R.string.br_save_to_files),
                 onClick = {
-                    if (signedIn && detail.files.size == 1 && !downloading && favoritingFile == null) {
+                    if (detail.webDownloadUrl == null && signedIn && detail.files.size == 1 && !downloading && favoritingFile == null) {
                         val sole = detail.files.first()
                         val key = fileKey(sole)
                         if (key in favoritedKeys) onUnfavorite(key) else onFavorite(sole)
@@ -1422,13 +1503,46 @@ private fun ModelDetailScreen(
         }
 
         ModelSource.PRINTABLES -> {
-            PrintablesSignInDialog(
+            PasswordSignInDialog(
+                title = stringResource(R.string.sign_in_to_printables),
+                message = stringResource(R.string.br_printables_needs_account),
+                emailLabel = stringResource(R.string.br_prusa_account_email),
                 signingIn = printablesSigningIn,
                 savedEmail = printablesEmail,
                 error = error,
                 onSignIn = { mail, pass -> onPrintablesSignIn(mail, pass) { resumeAfterSignIn() } },
                 onGoogleSignIn = onPrintablesGoogleSignIn,
                 onBrowserSignIn = onPrintablesBrowserSignIn,
+                onDismiss = { signingInFor = null },
+            )
+        }
+
+        ModelSource.CULTS3D -> {
+            var withGoogle by remember { mutableStateOf(false) }
+            if (withGoogle) {
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = { withGoogle = false },
+                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+                ) {
+                    CultsGoogleSignIn(
+                        onSignedIn = {
+                            onCultsGoogleSignedIn()
+                            resumeAfterSignIn()
+                        },
+                        onBack = { withGoogle = false },
+                    )
+                }
+                return
+            }
+            PasswordSignInDialog(
+                title = stringResource(R.string.sign_in_to_cults),
+                message = stringResource(R.string.br_cults_needs_account),
+                emailLabel = stringResource(R.string.br_cults_email),
+                signingIn = cultsSigningIn,
+                savedEmail = cultsEmail,
+                error = error,
+                onSignIn = { mail, pass -> onCultsSignIn(mail, pass) { resumeAfterSignIn() } },
+                onGoogleSignIn = { withGoogle = true },
                 onDismiss = { signingInFor = null },
             )
         }
@@ -1776,15 +1890,17 @@ private fun MakerworldSignInDialog(
 }
 
 /**
- * Printables' credential window, shaped by the same rule as [MakerworldSignInDialog] and the Elegoo one:
+ * The credential window for Printables and Cults3D, shaped by the same rule as [MakerworldSignInDialog] and the Elegoo one:
  * one window per source, opened from the model sheet, never a row in the browse feed. It is the
- * credentials stage of [SignInDialog] with nothing to switch to, because the Prusa Account has no
- * emailed-code sign-in: either the password works (repo/PrintablesAuth's `password` grant) or the
- * provider's own Google page does, through the Custom Tab [ModelBrowser.printablesStartGoogleSignIn]
- * opens.
+ * credentials stage of [SignInDialog] with nothing to switch to, because neither account has an
+ * emailed-code sign-in. A Prusa Account can also go through the provider's own Google page, in the
+ * Custom Tab [ModelBrowser.printablesStartGoogleSignIn] opens; Cults3D runs its Google sign-in in [CultsGoogleSignIn].
  */
 @Composable
-private fun PrintablesSignInDialog(
+private fun PasswordSignInDialog(
+    title: String,
+    message: String,
+    emailLabel: String,
     signingIn: Boolean,
     /** The account the last sign-in used, offered back. The password is never kept. */
     savedEmail: String,
@@ -1801,11 +1917,11 @@ private fun PrintablesSignInDialog(
     var attempted by rememberSaveable { mutableStateOf(false) }
 
     SignInDialog(
-        title = stringResource(R.string.sign_in_to_printables),
+        title = title,
         mark = Icons.Filled.Person,
-        message = stringResource(R.string.br_printables_needs_account),
+        message = message,
         stage = SignInStage.Credentials,
-        emailLabel = stringResource(R.string.br_prusa_account_email),
+        emailLabel = emailLabel,
         email = email,
         onEmail = { email = it },
         password = password,

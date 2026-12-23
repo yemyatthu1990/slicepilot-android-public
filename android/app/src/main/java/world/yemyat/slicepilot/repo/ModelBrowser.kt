@@ -35,6 +35,8 @@ data class ModelListing(
     val downloads: Int?,
     /** True when the listing advertises parametric customization (MakerWorld MakerLab). */
     val customizable: Boolean = false,
+    /** Formatted price when the site sells this model, null when it is free (or doesn't say). */
+    val price: String? = null,
 )
 
 /** A downloadable file (STL / 3MF / ZIP) belonging to a listing. */
@@ -42,6 +44,8 @@ data class ModelFile(
     val name: String,
     val url: String,
     val sizeBytes: Long?,
+    /** User agent of the in-app web page that offered this file; its cookies go with the download. */
+    val webUserAgent: String? = null,
 )
 
 /**
@@ -168,6 +172,8 @@ data class ModelDetail(
     val commentsTotal: Int? = null,
     /** Present on MakerWorld parametric (MakerLab) models that can be customized before slicing. */
     val parametric: ParametricInfo? = null,
+    /** Set when the site only hands out files on its own page: the download runs there, in a web view. */
+    val webDownloadUrl: String? = null,
 )
 
 /** Per-source search results shown as one section in the combined results list. */
@@ -180,6 +186,8 @@ data class SourceSection(
     /** More pages may exist: the list grid auto-fetches them while scrolling. */
     val hasMore: Boolean = false,
     val loadingMore: Boolean = false,
+    /** Cults3D wants a person to pass its check before it shows this list. */
+    val needsCheck: Boolean = false,
 )
 
 data class BrowseState(
@@ -224,6 +232,12 @@ data class BrowseState(
     val printablesSigningIn: Boolean = false,
     /** The Prusa Account last used, offered back by the form. The password is never kept. */
     val printablesEmail: String = "",
+    /** The user's Cults3D account, needed for downloads only. The session itself is in the cookie store. */
+    val cultsSignedIn: Boolean = false,
+    val cultsSigningIn: Boolean = false,
+    val cultsEmail: String = "",
+    /** True while Cults wants its human check done; the UI shows that page, then calls [ModelBrowser.cultsCheckPassed]. */
+    val cultsNeedsCheck: Boolean = false,
 )
 
 /** Declaration order is the fixed section display order. */
@@ -236,6 +250,7 @@ enum class ModelSource(
     THINGIVERSE("thingiverse", "Thingiverse"),
     NEXPRINT("nexprint", "Nexprint"),
     PRINTPAL("printpal", "PrintPal"),
+    CULTS3D("cults3d", "Cults3D"),
     ;
 
     companion object {
@@ -253,7 +268,20 @@ class ModelBrowser(
     private val cacheDir: File,
     private val cloudTokenProvider: () -> String? = { null },
     val favorites: FavoritesStore,
+    /** Hosts the unseen web view Cults3D is read through (see [CultsWeb]). */
+    appContext: Context,
 ) {
+    private val cultsWeb = CultsWeb(appContext)
+
+    /** What to run again once the user has passed Cults' check. */
+    private var cultsRetry: (() -> Unit)? = null
+
+    /** Checks shown since something last worked, so one that keeps coming back can't loop. */
+    @Volatile private var cultsChecks = 0
+
+    /** The last ZIP fetched from Cults by creation, so picking a second file of it is instant. */
+    private var cultsArchive: Pair<String, File>? = null
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val _state = MutableStateFlow(BrowseState())
     val state: StateFlow<BrowseState> = _state.asStateFlow()
@@ -344,6 +372,8 @@ class ModelBrowser(
                 // An expired token still counts as signed in: resolveUrl refreshes it before a download.
                 printablesSignedIn = printablesAuth.stored != null,
                 printablesEmail = printablesAuth.savedEmail,
+                cultsSignedIn = prefs.getBoolean(KEY_CULTS_SIGNED_IN, false),
+                cultsEmail = prefs.getString(KEY_CULTS_EMAIL, "").orEmpty(),
             )
         PrintablesApi.accessToken = printablesAuth.stored?.accessToken.orEmpty()
         PrintablesApi.onTokenRejected = ::printablesTokenRejected
@@ -670,13 +700,111 @@ class ModelBrowser(
         _state.value = _state.value.copy(printablesEmail = "")
     }
 
+    /** Signs in to the user's Cults3D account; the password goes to Cults and is not stored. */
+    fun cultsLogin(
+        email: String,
+        password: String,
+        onDone: () -> Unit = {},
+    ) {
+        if (_state.value.cultsSigningIn) return
+        _state.update { it.copy(cultsSigningIn = true, error = null) }
+        scope.launch {
+            try {
+                val accepted = onCults { it.signIn(email.trim(), password) }
+                if (accepted) {
+                    prefs.edit().putString(KEY_CULTS_EMAIL, email.trim()).apply()
+                    _state.update { it.copy(cultsSigningIn = false, cultsEmail = email.trim()) }
+                    cultsSignedIn("password")
+                    onDone()
+                } else {
+                    _state.update { it.copy(cultsSigningIn = false, error = AppStrings.get(R.string.cl_cults_wrong_login)) }
+                }
+            } catch (e: CultsCheckNeeded) {
+                _state.update { it.copy(cultsSigningIn = false) }
+                askCultsCheck { cultsLogin(email, password, onDone) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("ModelBrowser", "cults sign-in failed", e)
+                _state.update { it.copy(cultsSigningIn = false, error = readable(e)) }
+            }
+        }
+    }
+
+    /** The cookie store now holds a Cults session, from the form above or a Google sign-in. */
+    fun cultsSignedIn(method: String) {
+        prefs.edit().putBoolean(KEY_CULTS_SIGNED_IN, true).apply()
+        _state.update { it.copy(cultsSignedIn = true, error = null) }
+        EventNotifier.trackEvent("cults_login_success", mapOf("method" to method))
+    }
+
+    private suspend fun <T> onCults(block: suspend (CultsWeb) -> T): T = block(cultsWeb).also { cultsChecks = 0 }
+
+    /** The user is ready to pass the check a Cults3D list is waiting for. */
+    fun cultsCheckForList() {
+        val q = _state.value.query.trim().takeIf { !_state.value.isHomeFeed }
+        askCultsCheck { loadSection(ModelSource.CULTS3D, q) }
+    }
+
+    private fun askCultsCheck(retry: () -> Unit) {
+        if (++cultsChecks > 2) {
+            cultsChecks = 0
+            _state.update { it.copy(error = AppStrings.get(R.string.cl_cults_check_failed)) }
+            return
+        }
+        cultsRetry = retry
+        _state.update { it.copy(cultsNeedsCheck = true, error = null) }
+    }
+
+    /** The user got past Cults' check: carry on with whatever ran into it. */
+    fun cultsCheckPassed() {
+        android.webkit.CookieManager.getInstance().flush()
+        val retry = cultsRetry
+        cultsRetry = null
+        cultsCheckCancelled()
+        retry?.invoke()
+    }
+
+    fun cultsCheckCancelled() {
+        // Backing out is the user's choice, not another failed round; passing keeps the count.
+        if (cultsRetry != null) cultsChecks = 0
+        cultsRetry = null
+        _state.update { it.copy(cultsNeedsCheck = false) }
+    }
+
+    private fun cultsSignedOut() {
+        prefs.edit().putBoolean(KEY_CULTS_SIGNED_IN, false).apply()
+        _state.update { it.copy(cultsSignedIn = false) }
+    }
+
+    /** Fetches the creation's ZIP and returns the picked file from it. */
+    private suspend fun fetchFromCults(file: ModelFile): String {
+        val (slug, only) = Cults3dApi.parseFileRef(file.url) ?: throw IOException("Bad Cults3D file reference.")
+        val cached = cultsArchive?.takeIf { it.first == slug && it.second.isFile }?.second
+        val archive =
+            cached ?: run {
+                val offered = onCults { it.freeDownload(slug) }.copy(name = "cults-$slug.zip")
+                File(withContext(Dispatchers.IO) { downloadToCache(offered) }).also { cultsArchive = slug to it }
+            }
+        return withContext(Dispatchers.IO) { extractFromModelZip(archive.path, file.name, only) }
+    }
+
+    private suspend fun fetchModel(file: ModelFile): String =
+        if (file.url.startsWith(Cults3dApi.FILE_REF)) {
+            fetchFromCults(file)
+        } else {
+            withContext(Dispatchers.IO) {
+                downloadToCache(file).let { if (file.webUserAgent != null) unwrapModelZip(it) else it }
+            }
+        }
+
     fun setQuery(q: String) {
         _state.value = _state.value.copy(query = q)
         // Clearing the search bar goes back to the popular-models home feed.
         if (q.isBlank() && _state.value.hasSearched) loadHome()
     }
 
-    private fun searchSource(
+    private suspend fun searchSource(
         source: ModelSource,
         q: String,
         page: Int = 1,
@@ -702,12 +830,16 @@ class ModelBrowser(
                 PrintpalApi.search(q, page)
             }
 
+            ModelSource.CULTS3D -> {
+                onCults { Cults3dApi.search(it, q, page) }
+            }
+
             ModelSource.MAKERWORLD -> {
                 MakerworldApi.search(q, page, bambuToken.takeIf { it.isNotBlank() })
             }
         }
 
-    private fun popularSource(
+    private suspend fun popularSource(
         source: ModelSource,
         page: Int = 1,
     ): List<ModelListing> =
@@ -732,6 +864,10 @@ class ModelBrowser(
                 PrintpalApi.popular(page)
             }
 
+            ModelSource.CULTS3D -> {
+                onCults { Cults3dApi.popular(it, cacheDir, page) }
+            }
+
             ModelSource.MAKERWORLD -> {
                 MakerworldApi.popular(page, bambuToken.takeIf { it.isNotBlank() })
             }
@@ -752,38 +888,53 @@ class ModelBrowser(
             }
         if (cached.isNotEmpty()) {
             _state.value = st.copy(sections = cached, isHomeFeed = true, hasSearched = false, error = null)
+            // Its check may have kept it out before, and can be passed by now.
+            if (cached.none { it.source == ModelSource.CULTS3D }) loadSection(ModelSource.CULTS3D, null)
             return
         }
         if (homeLoaded) return
         homeLoaded = true
-        val generation = ++searchGeneration
+        searchGeneration++
         _state.value = st.copy(sections = emptyList(), isHomeFeed = true, hasSearched = false, error = null)
         for (src in ModelSource.entries) {
             if (src == ModelSource.THINGIVERSE && thingiverseToken.isBlank()) continue
-            updateSection(src) { SourceSection(src, loading = true) }
-            scope.launch {
-                val outcome: Result<List<ModelListing>> =
-                    try {
-                        Result.success(withContext(Dispatchers.IO) { popularSource(src) })
-                    } catch (e: Exception) {
-                        Result.failure(e)
-                    }
-                if (generation != searchGeneration) return@launch
-                outcome
-                    .onSuccess { results ->
-                        if (results.isEmpty()) {
-                            updateSection(src) { null }
-                        } else {
-                            resultsCache[homeKey(src)] = results
-                            updateSection(src) {
-                                SourceSection(src, results = results, hasMore = results.isNotEmpty())
-                            }
-                        }
-                    }.onFailure {
-                        android.util.Log.w("ModelBrowser", "${src.id} popular failed", it)
-                        updateSection(src) { null }
-                    }
+            loadSection(src, null)
+        }
+    }
+
+    /** Fills one source's section with results for [q], or its popular models when that is null. */
+    private fun loadSection(
+        src: ModelSource,
+        q: String?,
+    ) {
+        val generation = searchGeneration
+        updateSection(src) { SourceSection(src, loading = true) }
+        scope.launch {
+            val outcome: Result<List<ModelListing>> =
+                try {
+                    Result.success(withContext(Dispatchers.IO) { if (q == null) popularSource(src) else searchSource(src, q) })
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            // Kept even when the user has moved on: Cults3D can take a while, and they may come back.
+            outcome.getOrNull()?.takeIf { it.isNotEmpty() }?.let {
+                resultsCache[if (q == null) homeKey(src) else "${src.id}|$q"] = it
             }
+            if (if (q == null) !_state.value.isHomeFeed else generation != searchGeneration) return@launch
+            outcome
+                .onSuccess { results ->
+                    if (results.isEmpty()) {
+                        updateSection(src) { null } // empty → section disappears
+                    } else {
+                        updateSection(src) {
+                            SourceSection(src, results = results, hasMore = results.isNotEmpty())
+                        }
+                    }
+                }.onFailure { e ->
+                    android.util.Log.w("ModelBrowser", "${src.id} ${if (q == null) "popular" else "search"} failed", e)
+                    // failed → section is hidden, unless the user can do something about it
+                    updateSection(src) { if (e is CultsCheckNeeded) SourceSection(src, needsCheck = true) else null }
+                }
         }
     }
 
@@ -822,7 +973,7 @@ class ModelBrowser(
         if (q.isEmpty()) return
         val updatedHistory = SearchHistory.record(st.searchHistory, q)
         persistSearchHistory(updatedHistory)
-        val generation = ++searchGeneration
+        searchGeneration++
         EventNotifier.trackEvent("model_search", mapOf("sources" to "all", "query" to q))
         // Cached results show instantly; the rest stream in as they arrive.
         val cached =
@@ -842,30 +993,7 @@ class ModelBrowser(
         for (src in ModelSource.entries) {
             if (src == ModelSource.THINGIVERSE && thingiverseToken.isBlank()) continue
             if (cached.any { it.source == src }) continue
-            updateSection(src) { SourceSection(src, loading = true) }
-            scope.launch {
-                val outcome: Result<List<ModelListing>> =
-                    try {
-                        Result.success(withContext(Dispatchers.IO) { searchSource(src, q) })
-                    } catch (e: Exception) {
-                        Result.failure(e)
-                    }
-                if (generation != searchGeneration) return@launch
-                outcome
-                    .onSuccess { results ->
-                        if (results.isEmpty()) {
-                            updateSection(src) { null } // empty → section disappears
-                        } else {
-                            resultsCache["${src.id}|$q"] = results
-                            updateSection(src) {
-                                SourceSection(src, results = results, hasMore = results.isNotEmpty())
-                            }
-                        }
-                    }.onFailure {
-                        android.util.Log.w("ModelBrowser", "${src.id} search failed", it)
-                        updateSection(src) { null } // failed → section is hidden
-                    }
-            }
+            loadSection(src, q)
         }
     }
 
@@ -891,6 +1019,11 @@ class ModelBrowser(
                     Result.failure(e)
                 }
             if (generation != searchGeneration) return@launch
+            if (outcome.exceptionOrNull() is CultsCheckNeeded) {
+                updateSection(source) { it?.copy(loadingMore = false) }
+                askCultsCheck { loadMore(source) }
+                return@launch
+            }
             updateSection(source) { cur ->
                 cur ?: return@updateSection null
                 val more = outcome.getOrNull()
@@ -952,12 +1085,17 @@ class ModelBrowser(
                             ModelSource.NEXPRINT.id -> NexprintApi.detail(listing, cloudTokenProvider())
                             ModelSource.MAKERWORLD.id -> MakerworldApi.detail(listing, bambuToken)
                             ModelSource.PRINTPAL.id -> PrintpalApi.detail(listing)
+                            ModelSource.CULTS3D.id -> onCults { Cults3dApi.detail(it, listing) }
                             else -> ThingiverseApi.detail(listing, thingiverseToken)
                         }
                     }
                 if (gen != detailGeneration) return@launch
                 _state.update { it.copy(detail = detail, loadingDetail = false) }
                 loadComments(detail.listing)
+            } catch (e: CultsCheckNeeded) {
+                if (gen != detailGeneration) return@launch
+                _state.update { it.copy(loadingDetail = false) }
+                askCultsCheck { openDetail(listing) }
             } catch (e: Exception) {
                 if (gen != detailGeneration) return@launch
                 _state.update { it.copy(loadingDetail = false, error = readable(e)) }
@@ -1146,13 +1284,19 @@ class ModelBrowser(
         _state.update { it.copy(favoritingFile = file.name, downloadProgress = 0, error = null) }
         scope.launch {
             try {
-                val path = withContext(Dispatchers.IO) { downloadToCache(file) }
-                val entry = favorites.add(File(path), file.name, detail.listing.source, key, detail.listing.id)
+                val path = fetchModel(file)
+                // A ZIP from Cults is already unpacked here, so the kept copy is named after what is in it.
+                val name = if (file.url.startsWith(Cults3dApi.FILE_REF)) File(path).name else file.name
+                val entry = favorites.add(File(path), name, detail.listing.source, key, detail.listing.id)
                 favorites.setThumb(entry, detail.listing.thumbnailUrl ?: detail.images.firstOrNull())
                 android.util.Log.i("ModelBrowser", "favorited ${file.name} (${entry.path})")
                 _state.update { it.copy(favoritingFile = null) }
                 onDone(true)
+            } catch (e: CultsCheckNeeded) {
+                _state.update { it.copy(favoritingFile = null) }
+                askCultsCheck { favoriteFile(detail, file, onDone) }
             } catch (e: Exception) {
+                if (e is CultsSignedOut) cultsSignedOut()
                 android.util.Log.w("ModelBrowser", "favorite failed", e)
                 _state.update { it.copy(favoritingFile = null, error = readable(e)) }
                 onDone(false)
@@ -1181,10 +1325,7 @@ class ModelBrowser(
         _state.update { it.copy(downloadingFile = file.name, downloadProgress = 0, error = null) }
         scope.launch {
             try {
-                val path =
-                    withContext(Dispatchers.IO) {
-                        downloadToCache(file)
-                    }
+                val path = fetchModel(file)
                 EventNotifier.trackEvent(
                     "model_downloaded",
                     mapOf("source" to provider),
@@ -1194,7 +1335,11 @@ class ModelBrowser(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 _state.update { it.copy(downloadingFile = null, downloadProgress = 0) }
                 throw e
+            } catch (e: CultsCheckNeeded) {
+                _state.update { it.copy(downloadingFile = null, downloadProgress = 0) }
+                askCultsCheck { download(file, onDone) }
             } catch (e: Exception) {
+                if (e is CultsSignedOut) cultsSignedOut()
                 val msg = readable(e)
                 android.util.Log.w("ModelBrowser", "download failed: $msg", e)
                 EventNotifier.trackError(
@@ -1284,14 +1429,14 @@ class ModelBrowser(
         val safeName = file.name.replace(Regex("[/\\\\:*?\"<>|\\x00-\\x1F]"), "_")
         val target = File(dir, safeName)
         val url = resolveUrl(file)
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 15_000
-        conn.readTimeout = 30_000
-        conn.instanceFollowRedirects = true
-        conn.setRequestProperty("User-Agent", USER_AGENT)
+        val conn = if (file.webUserAgent != null) openWithWebSession(url, file.webUserAgent) else openDownload(url)
         try {
             if (conn.responseCode !in 200..299) {
                 throw IOException("HTTP ${conn.responseCode} downloading ${file.name}")
+            }
+            // A page instead of a file: the site wants a sign-in or a check the download can't answer.
+            if (file.webUserAgent != null && conn.contentType.orEmpty().startsWith("text/html")) {
+                throw IOException(AppStrings.get(R.string.cl_web_download_refused))
             }
             val total = conn.contentLength.toLong()
             conn.inputStream.use { input ->
@@ -1316,6 +1461,41 @@ class ModelBrowser(
             conn.disconnect()
         }
         return target.absolutePath
+    }
+
+    private fun openDownload(url: String): HttpURLConnection =
+        (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", USER_AGENT)
+        }
+
+    /**
+     * Opens a file the in-app web page offered, as that page's own session. Redirects are followed by
+     * hand because the cookies are looked up per hop: a site's session must not travel to the storage
+     * host it redirects to.
+     */
+    private fun openWithWebSession(
+        startUrl: String,
+        userAgent: String,
+    ): HttpURLConnection {
+        var url = startUrl
+        repeat(6) {
+            if (!url.startsWith("https://")) throw IOException(AppStrings.get(R.string.cl_network_request_failed))
+            val conn = openDownload(url)
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent", userAgent)
+            android.webkit.CookieManager
+                .getInstance()
+                .getCookie(url)
+                ?.let { conn.setRequestProperty("Cookie", it) }
+            if (conn.responseCode !in 300..399) return conn
+            val location = conn.getHeaderField("Location")
+            conn.disconnect()
+            url = URL(URL(url), location ?: throw IOException("HTTP ${conn.responseCode} without a location")).toString()
+        }
+        throw IOException("Too many redirects")
     }
 
     fun dispose() {
@@ -1349,6 +1529,8 @@ internal fun modelProviderIdFor(
             ModelSource.NEXPRINT.id
         lower.startsWith("printpal://") || lower.contains("printpal") ->
             ModelSource.PRINTPAL.id
+        lower.startsWith(Cults3dApi.FILE_REF) || lower.contains("cults3d.com") ->
+            ModelSource.CULTS3D.id
         lower.contains("thingiverse") ->
             ModelSource.THINGIVERSE.id
         !fallbackSource.isNullOrBlank() ->
@@ -1356,3 +1538,72 @@ internal fun modelProviderIdFor(
         else -> "unknown"
     }
 }
+
+/**
+ * Sites with several files per model hand them out as one plain ZIP. Returns the model inside it
+ * (3MF before STL, the largest first), or [path] itself when it already is a model file.
+ */
+internal fun unwrapModelZip(path: String): String {
+    val archive = File(path)
+    val isZip = archive.inputStream().use { it.read() == 'P'.code && it.read() == 'K'.code }
+    if (!isZip) return path
+    java.util.zip.ZipFile(archive).use { zip ->
+        val entries = zip.entries().asSequence().filter { !it.isDirectory && !it.name.contains("__MACOSX") }.toList()
+        if (entries.any { it.name.endsWith(".model", ignoreCase = true) }) return path
+        val inner =
+            listOf(".3mf", ".stl").firstNotNullOfOrNull { ext ->
+                entries.filter { it.name.endsWith(ext, ignoreCase = true) }.maxByOrNull { it.size }
+            } ?: throw IOException(AppStrings.get(R.string.cl_zip_without_model))
+        val name = inner.name.substringAfterLast('/').replace(Regex("[\\\\:*?\"<>|\\x00-\\x1F]"), "_")
+        val out = File(archive.parentFile, name)
+        zip.getInputStream(inner).use { input -> out.outputStream().use { input.copyTo(it) } }
+        return out.absolutePath
+    }
+}
+
+/**
+ * The file called [wanted] from a site's "all files" ZIP. The names are compared by letters and digits
+ * only, since sites tidy up spaces and dashes when they pack. When it is the model's [only] file, a
+ * name that doesn't match is no reason to give up. A picked ZIP is unpacked in turn.
+ */
+internal fun extractFromModelZip(
+    path: String,
+    wanted: String,
+    only: Boolean,
+): String {
+    val archive = File(path)
+    val isZip = archive.inputStream().use { it.read() == 'P'.code && it.read() == 'K'.code }
+    if (!isZip) {
+        if (!only) throw IOException(AppStrings.get(R.string.cl_zip_without_model))
+        return archive.copyTo(File(archive.parentFile, safeFileName(wanted)), overwrite = true).path
+    }
+    fun nameOf(entry: java.util.zip.ZipEntry) = percentDecoded(entry.name.substringAfterLast('/'))
+
+    fun plain(name: String) = name.lowercase().filter(Char::isLetterOrDigit)
+    val picked =
+        java.util.zip.ZipFile(archive).use { zip ->
+            val entries = zip.entries().asSequence().filter { !it.isDirectory && !it.name.contains("__MACOSX") }.toList()
+            val entry =
+                entries.firstOrNull { nameOf(it) == wanted }
+                    ?: entries.firstOrNull { plain(nameOf(it)) == plain(wanted) }
+                    ?: entries.singleOrNull { only && it.name.endsWith(".zip", ignoreCase = true) }
+            if (entry == null) {
+                null
+            } else {
+                val out = File(archive.parentFile, safeFileName(nameOf(entry)))
+                zip.getInputStream(entry).use { input -> out.outputStream().use { input.copyTo(it) } }
+                out
+            }
+        }
+    if (picked == null && !only) throw IOException(AppStrings.get(R.string.cl_zip_without_model))
+    return unwrapModelZip((picked ?: archive).path)
+}
+
+/** "di%C5%9Fi.stl" as "dişi.stl": Cults encodes some names, also inside its ZIPs. */
+internal fun percentDecoded(name: String): String =
+    runCatching { java.net.URLDecoder.decode(name.replace("+", "%2B"), "UTF-8") }.getOrDefault(name)
+
+private fun safeFileName(name: String): String = name.replace(Regex("[/\\\\:*?\"<>|\\x00-\\x1F]"), "_")
+
+private const val KEY_CULTS_SIGNED_IN = "cults_signed_in"
+private const val KEY_CULTS_EMAIL = "cults_email"

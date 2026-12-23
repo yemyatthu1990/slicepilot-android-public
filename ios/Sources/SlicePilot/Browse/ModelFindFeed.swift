@@ -264,7 +264,8 @@ struct ModelFindFeed: View {
                     previewLimit: selectedSourceId != nil ? layoutSpec.previewLimitSingle : layoutSpec.previewLimitAll,
                     favoritedListings: favoritedListings,
                     onOpen: { browser.openDetail($0) },
-                    onSeeMore: { onSeeMore(section.source) }
+                    onSeeMore: { onSeeMore(section.source) },
+                    onCheck: { browser.cultsCheckForList() }
                 )
             }
             if !loadingSections.isEmpty {
@@ -283,7 +284,7 @@ struct ModelFindFeed: View {
     private var emptyFeedMessage: String {
         if browser.state.hasSearched { return String(localized: "No results.") }
         if browser.state.isHomeFeed { return String(localized: "Couldn't load popular models. Search above.") }
-        return String(localized: "Search Printables, Thingiverse, Nexprint, PrintPal and MakerWorld without leaving the app.")
+        return String(localized: "Search Printables, Thingiverse, Nexprint, PrintPal, Cults3D and MakerWorld without leaving the app.")
     }
 
     /// `favEntries.mapNotNull { e -> e.listingId.takeIf { it.isNotBlank() }
@@ -396,6 +397,7 @@ private struct SourceSectionBlock: View {
     var favoritedListings: Set<String> = []
     let onOpen: (ModelListing) -> Void
     let onSeeMore: () -> Void
+    let onCheck: () -> Void
 
     @Environment(\.appColorScheme) private var colors
 
@@ -422,6 +424,24 @@ private struct SourceSectionBlock: View {
                 }
             }
             .zIndex(1)
+
+            if section.needsCheck {
+                BrandCard(contentPadding: Space.md) {
+                    HStack(spacing: Space.sm) {
+                        Text("Cults3D wants to check that you're human. Once that's done, SlicePilot carries on by itself.")
+                            .styled(Typography.bodySmall)
+                            .foregroundStyle(colors.onSurfaceVariant)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        BrandButton(
+                            text: String(localized: "Continue"),
+                            onClick: onCheck,
+                            role: .Secondary,
+                            height: ButtonSize.Small
+                        )
+                        .fixedSize()
+                    }
+                }
+            }
 
             // "A source still fetching is simply absent: the feed owns the one loading animation
             // (see ModelFindFeed), so a half-arrived search never shows a spinner per site."
@@ -463,6 +483,11 @@ struct ModelCard: View {
 
     @Environment(\.appColorScheme) private var colors
 
+    private var priceAndAuthor: String {
+        let parts = [item.price, item.author].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? " " : parts.joined(separator: " · ")
+    }
+
     var body: some View {
         Button(action: onClick) {
             BrandCard(contentPadding: 0) {
@@ -473,7 +498,7 @@ struct ModelCard: View {
                             .styled(Typography.bodyMedium)
                             .foregroundStyle(.primary)
                             .lineLimit(2, reservesSpace: true)
-                        Text(item.author?.isEmpty == false ? item.author! : " ")
+                        Text(priceAndAuthor)
                             .styled(Typography.bodySmall)
                             .foregroundStyle(colors.onSurfaceVariant)
                             .lineLimit(1)

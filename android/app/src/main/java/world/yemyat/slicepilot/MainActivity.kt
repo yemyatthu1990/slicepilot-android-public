@@ -440,6 +440,7 @@ class MainActivity : ComponentActivity() {
                     cacheDir = applicationContext.cacheDir,
                     cloudTokenProvider = { cloud.auth.accessToken.takeIf { cloud.auth.isLoggedIn } },
                     favorites = favorites,
+                    appContext = applicationContext,
                 )
             }
         DisposableEffect(browser) { onDispose { browser.dispose() } }

@@ -39,8 +39,18 @@ struct ModelDetailView: View {
     @State private var showMakerWorldWebSignIn = false
     @State private var webSignInFromCaptcha = false
     @State private var resumeCustomizeAfterWebSignIn = false
+    @State private var cultsProvider: CultsProvider?
+    /// What the sign-in dialog goes on with once Google or Apple is through.
+    @State private var cultsDone: () -> Void = {}
+    @State private var showCultsPage = false
 
     var body: some View {
+        // Outside of what it covers: a model can run into the check while it is still loading.
+        ZStack { content }
+            .cultsCheck(browser)
+    }
+
+    @ViewBuilder private var content: some View {
         if browser.state.loadingDetail {
             ZStack {
                 colors.background.ignoresSafeArea()
@@ -68,6 +78,9 @@ struct ModelDetailView: View {
                 printablesSigningIn: browser.state.printablesSigningIn,
                 printablesEmail: browser.state.printablesEmail,
                 nexprintSignedIn: nexprintSignedIn,
+                cultsSignedIn: browser.state.cultsSignedIn,
+                cultsSigningIn: browser.state.cultsSigningIn,
+                cultsEmail: browser.state.cultsEmail,
                 onBack: { browser.closeDetail() },
                 onDownload: { file in
                     browser.download(file) { path in
@@ -96,6 +109,12 @@ struct ModelDetailView: View {
                 onPrintablesBrowserSignIn: browser.printablesOauthConfigured
                     ? { onDone in startPrintablesOAuthSignIn(service: nil, onDone: onDone) }
                     : nil,
+                onCultsSignIn: { email, password, onDone in browser.cultsLogin(email, password: password, onDone: onDone) },
+                onCultsSocialSignIn: { provider, onDone in
+                    cultsDone = onDone
+                    cultsProvider = provider
+                },
+                onOpenWebDownload: { showCultsPage = true },
                 nexprintGoogleAvailable: nexprintGoogleAvailable,
                 onNexprintSignIn: onNexprintSignIn,
                 onNexprintSendEmailCode: onNexprintSendEmailCode,
@@ -121,6 +140,34 @@ struct ModelDetailView: View {
                             browser.closeDetail()
                         },
                         onDismiss: { customizing = false }
+                    )
+                }
+            }
+            .fullScreenCover(item: $cultsProvider) { provider in
+                CultsSocialSignIn(
+                    provider: provider,
+                    onSignedIn: {
+                        browser.cultsSignedIn(method: provider.rawValue)
+                        cultsProvider = nil
+                        cultsDone()
+                    },
+                    onBack: { cultsProvider = nil }
+                )
+            }
+            .fullScreenCover(isPresented: $showCultsPage) {
+                if let page = detail.webDownloadUrl.flatMap(URL.init(string:)) {
+                    CultsPageScreen(
+                        title: detail.listing.name,
+                        url: page,
+                        error: browser.state.error,
+                        onFile: { file in
+                            browser.openWebDownload(file) { path in
+                                showCultsPage = false
+                                onRequestLoadModel(path)
+                                browser.closeDetail()
+                            }
+                        },
+                        onBack: { showCultsPage = false }
                     )
                 }
             }
@@ -251,6 +298,9 @@ private struct ModelDetailScreen: View {
     let printablesSigningIn: Bool
     let printablesEmail: String
     let nexprintSignedIn: Bool
+    let cultsSignedIn: Bool
+    let cultsSigningIn: Bool
+    let cultsEmail: String
     let onBack: () -> Void
     let onDownload: (ModelFile) -> Void
     let onBambuSignIn: (String, String, @escaping () -> Void) -> Void
@@ -263,6 +313,10 @@ private struct ModelDetailScreen: View {
     let onPrintablesSignIn: (String, String, @escaping () -> Void) -> Void
     let onPrintablesGoogleSignIn: ((@escaping () -> Void) -> Void)?
     let onPrintablesBrowserSignIn: ((@escaping () -> Void) -> Void)?
+    let onCultsSignIn: (String, String, @escaping () -> Void) -> Void
+    let onCultsSocialSignIn: (CultsProvider, @escaping () -> Void) -> Void
+    /// Opens the page a paid model is downloaded from (`detail.webDownloadUrl`).
+    let onOpenWebDownload: () -> Void
     let nexprintGoogleAvailable: Bool
     let onNexprintSignIn: (String, String, @escaping (String?) -> Void) -> Void
     let onNexprintSendEmailCode: ((String, @escaping (String?) -> Void) -> Void)?
@@ -298,6 +352,7 @@ private struct ModelDetailScreen: View {
         case .makerWorld: bambuSignedIn
         case .printables: printablesSignedIn
         case .nexprint: nexprintSignedIn
+        case .cults3d: cultsSignedIn
         case .thingiverse, .printpal, .none: true
         }
     }
@@ -427,7 +482,10 @@ private struct ModelDetailScreen: View {
                             onDismiss: { signingInFor = nil }
                         )
                     case .printables:
-                        PrintablesSignInDialog(
+                        PasswordSignInDialog(
+                            title: String(localized: "Sign in to Printables"),
+                            message: String(localized: "Printables now asks for a Prusa Account before it hands out files - sign in once and downloads stop asking."),
+                            emailLabel: String(localized: "Prusa Account email"),
                             signingIn: printablesSigningIn,
                             savedEmail: printablesEmail,
                             error: error,
@@ -443,6 +501,19 @@ private struct ModelDetailScreen: View {
                                 pendingCustomize = false
                             }
                         )
+                    case .cults3d:
+                        PasswordSignInDialog(
+                            title: String(localized: "Sign in to Cults3D"),
+                            message: String(localized: "Cults3D needs a free account before it hands out files. Sign in once, and downloads stop asking."),
+                            emailLabel: String(localized: "Cults3D email"),
+                            signingIn: cultsSigningIn,
+                            savedEmail: cultsEmail,
+                            error: error,
+                            onSignIn: { mail, pass in onCultsSignIn(mail, pass) { completePostSignIn() } },
+                            onGoogleSignIn: { onCultsSocialSignIn(.google) { completePostSignIn() } },
+                            onAppleSignIn: { onCultsSocialSignIn(.apple) { completePostSignIn() } },
+                            onDismiss: { signingInFor = nil }
+                        )
                     case .thingiverse, .printpal:
                         EmptyView()
                     }
@@ -457,8 +528,13 @@ private struct ModelDetailScreen: View {
             pendingCustomize = false
             onCustomize()
         } else {
-            pickingFile = true
+            openFiles()
         }
+    }
+
+    /// The file picker, or the model's own page when the site only hands its files out there.
+    private func openFiles() {
+        if detail.webDownloadUrl == nil { pickingFile = true } else { onOpenWebDownload() }
     }
 
     /// `fun openFilePicker() { signingInFor = null; pickingFile = true }` — the callback every
@@ -484,7 +560,7 @@ private struct ModelDetailScreen: View {
         if downloading {
             pickingFile = true
         } else if signedIn {
-            pickingFile = true
+            openFiles()
         } else {
             signingInFor = ModelSource.from(id: listing.source)
         }
@@ -615,7 +691,7 @@ private struct ModelDetailScreen: View {
             Divider()
             HStack(spacing: Space.sm) {
                 Button {
-                    if signedIn, detail.files.count == 1, !downloading, favoritingFile == nil {
+                    if signedIn, detail.files.count == 1, detail.webDownloadUrl == nil, !downloading, favoritingFile == nil {
                         let sole = detail.files[0]
                         if favoritedKeys.contains(fileKey(sole)) {
                             onUnfavorite(fileKey(sole))
@@ -1013,15 +1089,19 @@ private struct MakerworldSignInDialog: View {
     }
 }
 
-/// Printables' wall (Android `PrintablesSignInDialog`): the credentials stage of `SignInDialog` with
-/// nothing to switch to - the Prusa Account has no emailed-code sign-in, only a password or the
-/// provider's own browser/Google page.
-private struct PrintablesSignInDialog: View {
+/// The wall for Printables and Cults3D (Android `PasswordSignInDialog`): the credentials stage of
+/// `SignInDialog` with nothing to switch to - neither account has an emailed-code sign-in, only a
+/// password or a web page (Google, Apple, the provider's own).
+private struct PasswordSignInDialog: View {
+    let title: String
+    let message: String
+    let emailLabel: String
     let signingIn: Bool
     let savedEmail: String
     let error: String?
     let onSignIn: (String, String) -> Void
     let onGoogleSignIn: (() -> Void)?
+    let onAppleSignIn: (() -> Void)?
     let onBrowserSignIn: (() -> Void)?
     let onDismiss: () -> Void
 
@@ -1031,19 +1111,27 @@ private struct PrintablesSignInDialog: View {
     @State private var attempted = false
 
     init(
+        title: String,
+        message: String,
+        emailLabel: String,
         signingIn: Bool,
         savedEmail: String,
         error: String?,
         onSignIn: @escaping (String, String) -> Void,
         onGoogleSignIn: (() -> Void)?,
-        onBrowserSignIn: (() -> Void)?,
+        onAppleSignIn: (() -> Void)? = nil,
+        onBrowserSignIn: (() -> Void)? = nil,
         onDismiss: @escaping () -> Void
     ) {
+        self.title = title
+        self.message = message
+        self.emailLabel = emailLabel
         self.signingIn = signingIn
         self.savedEmail = savedEmail
         self.error = error
         self.onSignIn = onSignIn
         self.onGoogleSignIn = onGoogleSignIn
+        self.onAppleSignIn = onAppleSignIn
         self.onBrowserSignIn = onBrowserSignIn
         self.onDismiss = onDismiss
         _email = State(initialValue: savedEmail)
@@ -1051,11 +1139,11 @@ private struct PrintablesSignInDialog: View {
 
     var body: some View {
         SignInDialog(
-            title: String(localized: "Sign in to Printables"),
+            title: title,
             symbol: "person.fill",
-            message: String(localized: "Printables now asks for a Prusa Account before it hands out files - sign in once and downloads stop asking."),
+            message: message,
             stage: .credentials,
-            emailLabel: String(localized: "Prusa Account email"),
+            emailLabel: emailLabel,
             email: email,
             onEmail: { email = $0 },
             password: password,
@@ -1070,6 +1158,12 @@ private struct PrintablesSignInDialog: View {
             },
             onDismiss: onDismiss,
             onGoogleSignIn: onGoogleSignIn.map { start in
+                {
+                    attempted = true
+                    start()
+                }
+            },
+            onAppleSignIn: onAppleSignIn.map { start in
                 {
                     attempted = true
                     start()
@@ -1342,6 +1436,7 @@ private struct SignInDialog: View {
     var onBackToCredentials: (() -> Void)?
     /// Optional Google sign-in button rendered above email/password credentials (`BrowseScreen.kt:1877`).
     var onGoogleSignIn: (() -> Void)? = nil
+    var onAppleSignIn: (() -> Void)? = nil
     /// Optional in-app/browser sign-in action (MakerWorld WebView or Printables Prusa Account OAuth).
     var onWebSignIn: (() -> Void)? = nil
     var webSignInLabel: String = String(localized: "Sign in via MakerWorld browser")
@@ -1390,7 +1485,7 @@ private struct SignInDialog: View {
                             .styled(Typography.bodyMedium)
                             .foregroundStyle(colors.onSurfaceVariant)
 
-                        if stage == .credentials, (onGoogleSignIn != nil || onWebSignIn != nil) {
+                        if stage == .credentials, (onGoogleSignIn != nil || onAppleSignIn != nil || onWebSignIn != nil) {
                             if let onGoogleSignIn {
                                 GoogleSignInButton(
                                     title: String(localized: "Sign in with Google"),
@@ -1399,6 +1494,9 @@ private struct SignInDialog: View {
                                     height: 48,
                                     action: onGoogleSignIn
                                 )
+                            }
+                            if let onAppleSignIn {
+                                AppleSignInButton(enabled: !busy, height: 48, action: onAppleSignIn)
                             }
                             if let onWebSignIn {
                                 BrandButton(

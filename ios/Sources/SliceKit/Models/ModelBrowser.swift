@@ -18,6 +18,7 @@ public enum ModelSource: String, CaseIterable, Hashable, Sendable {
     case thingiverse = "thingiverse"
     case nexprint = "nexprint"
     case printpal = "printpal"
+    case cults3d = "cults3d"
 
     /// `ModelSource.label` — the brand spelling the UI prints (not the raw id).
     public var label: String {
@@ -27,6 +28,7 @@ public enum ModelSource: String, CaseIterable, Hashable, Sendable {
         case .thingiverse: "Thingiverse"
         case .nexprint: "Nexprint"
         case .printpal: "PrintPal"
+        case .cults3d: "Cults3D"
         }
     }
 
@@ -43,6 +45,8 @@ public struct ModelListing: Hashable, Sendable, Identifiable {
     public let author: String?
     public let thumbnailUrl: String?
     public let downloads: Int?
+    /// Formatted price when the site sells this model, nil when it is free (or doesn't say).
+    public let price: String?
 
     public init(
         source: String,
@@ -50,7 +54,8 @@ public struct ModelListing: Hashable, Sendable, Identifiable {
         name: String,
         author: String? = nil,
         thumbnailUrl: String? = nil,
-        downloads: Int? = nil
+        downloads: Int? = nil,
+        price: String? = nil
     ) {
         self.source = source
         self.id = id
@@ -58,6 +63,7 @@ public struct ModelListing: Hashable, Sendable, Identifiable {
         self.author = author
         self.thumbnailUrl = thumbnailUrl
         self.downloads = downloads
+        self.price = price
     }
 
     /// `"<source>|<id>"` — the key Kotlin uses to share a star across screens.
@@ -294,6 +300,9 @@ public struct ModelDetail: Hashable, Sendable {
     /// Non-nil for MakerWorld MakerLab parametric/OpenSCAD models.
     public var parametric: ParametricInfo? = nil
 
+    /// Set when the site only hands out files on its own page: the download runs there, in a web view.
+    public var webDownloadUrl: String?
+
     public init(
         listing: ModelListing,
         description: String,
@@ -303,7 +312,8 @@ public struct ModelDetail: Hashable, Sendable {
         files: [ModelFile] = [],
         comments: [ModelComment] = [],
         commentsTotal: Int? = nil,
-        parametric: ParametricInfo? = nil
+        parametric: ParametricInfo? = nil,
+        webDownloadUrl: String? = nil
     ) {
         self.listing = listing
         self.description = description
@@ -314,6 +324,7 @@ public struct ModelDetail: Hashable, Sendable {
         self.comments = comments
         self.commentsTotal = commentsTotal
         self.parametric = parametric
+        self.webDownloadUrl = webDownloadUrl
     }
 }
 
@@ -331,13 +342,17 @@ public struct SourceSection: Hashable, Sendable {
     public var hasMore: Bool = false
     public var loadingMore: Bool = false
 
+    /// Cults3D wants a person to pass its check before it shows this list.
+    public var needsCheck: Bool = false
+
     public init(
         source: ModelSource,
         loading: Bool = false,
         results: [ModelListing] = [],
         page: Int = 1,
         hasMore: Bool = false,
-        loadingMore: Bool = false
+        loadingMore: Bool = false,
+        needsCheck: Bool = false
     ) {
         self.source = source
         self.loading = loading
@@ -345,6 +360,7 @@ public struct SourceSection: Hashable, Sendable {
         self.page = page
         self.hasMore = hasMore
         self.loadingMore = loadingMore
+        self.needsCheck = needsCheck
     }
 }
 
@@ -392,6 +408,13 @@ public struct BrowseState: Hashable, Sendable {
     public var printablesSigningIn: Bool = false
     /// The account last used, offered back by the form. The password is never kept.
     public var printablesEmail: String = ""
+
+    /// The user's Cults3D account, needed for downloads only. The session itself is in the web cookies.
+    public var cultsSignedIn: Bool = false
+    public var cultsSigningIn: Bool = false
+    public var cultsEmail: String = ""
+    /// True while Cults wants its human check done; the UI shows that page, then calls `cultsCheckPassed`.
+    public var cultsNeedsCheck: Bool = false
 
     /// Recent search queries, newest first (persisted in `UserDefaults`).
     public var searchHistory: [String] = []
@@ -502,6 +525,14 @@ public final class ModelBrowser: ObservableObject {
     private let defaults: UserDefaults
     private var bambuToken: String = ""
     private let printablesAuth: PrintablesAuth
+
+    /// What to run again once the user has passed Cults' check.
+    private var cultsRetry: (() -> Void)?
+    /// Checks shown since something last worked, so one that keeps coming back can't loop.
+    private var cultsChecks = 0
+    /// The last ZIP fetched from Cults by creation, so picking a second file of it is instant.
+    private var cultsArchive: (slug: String, file: URL)?
+
     public let customizer: MakerworldCustomizer
     private var favoritesCancellable: AnyCancellable?
 
@@ -518,6 +549,8 @@ public final class ModelBrowser: ObservableObject {
 
     private static let thingiverseTokenKey = "slicepilot.thingiverse_token"
     private static let bambuTokenKey = "slicepilot.bambu_access_token"
+    private static let cultsSignedInKey = "slicepilot.cults_signed_in"
+    private static let cultsEmailKey = "slicepilot.cults_email"
     private static let searchHistoryKey = "slicepilot.search_history"
     private static let maxSearchHistory = 10
     private static let commentPageSize = 30
@@ -537,6 +570,8 @@ public final class ModelBrowser: ObservableObject {
         // An expired token still counts as signed in: a download refreshes it first.
         self.state.printablesSignedIn = self.printablesAuth.stored != nil
         self.state.printablesEmail = self.printablesAuth.savedEmail
+        self.state.cultsSignedIn = defaults.bool(forKey: Self.cultsSignedInKey)
+        self.state.cultsEmail = defaults.string(forKey: Self.cultsEmailKey) ?? ""
         self.state.searchHistory = defaults.stringArray(forKey: Self.searchHistoryKey) ?? []
         self.favorites = favoritesStore.entries
         self.favoritesCancellable = favoritesStore.$entries
@@ -575,46 +610,57 @@ public final class ModelBrowser: ObservableObject {
             state.isHomeFeed = true
             state.hasSearched = false
             state.error = nil
+            // Its check may have kept it out before, and can be passed by now.
+            if !cached.contains(where: { $0.source == .cults3d }) { loadSection(.cults3d, query: nil) }
             return
         }
         if homeLoaded { return }
         homeLoaded = true
         searchGeneration += 1
-        let gen = searchGeneration
         state.sections = []
         state.isHomeFeed = true
         state.hasSearched = false
         state.error = nil
 
+        for src in ModelSource.allCases {
+            if src == .thingiverse && thingiverseToken.isEmpty { continue }
+            loadSection(src, query: nil)
+        }
+    }
+
+    /// Fills one source's section with results for `query`, or its popular models when that is nil.
+    private func loadSection(_ src: ModelSource, query: String?) {
+        let gen = searchGeneration
         let tvToken = thingiverseToken
         let bToken = bambuToken
-
-        for src in ModelSource.allCases {
-            if src == .thingiverse && tvToken.isEmpty { continue }
-            replaceSection(src) { _ in SourceSection(source: src, loading: true) }
-            let task = Task { [weak self] in
-                do {
-                    let results = try await Self.fetchPopular(src, page: 1, tvToken: tvToken, bambuToken: bToken)
-                    await MainActor.run {
-                        guard let self, self.searchGeneration == gen else { return }
-                        if results.isEmpty {
-                            self.replaceSection(src) { _ in nil }
-                        } else {
-                            self.resultsCache[self.homeKey(src)] = results
-                            self.replaceSection(src) { _ in
-                                SourceSection(source: src, results: results, page: 1, hasMore: !results.isEmpty)
-                            }
-                        }
-                    }
-                } catch {
-                    await MainActor.run {
-                        guard let self, self.searchGeneration == gen else { return }
-                        self.replaceSection(src) { _ in nil }
-                    }
+        replaceSection(src) { _ in SourceSection(source: src, loading: true) }
+        let task = Task { [weak self] in
+            var section: SourceSection?
+            do {
+                let results = if let query {
+                    try await Self.fetchSearch(src, query: query, page: 1, tvToken: tvToken, bambuToken: bToken)
+                } else {
+                    try await Self.fetchPopular(src, page: 1, tvToken: tvToken, bambuToken: bToken)
                 }
+                if !results.isEmpty {
+                    // Kept even when the user has moved on: Cults3D can take a while, and they may come back.
+                    self?.cacheResults(results, for: src, query: query)
+                    section = SourceSection(source: src, results: results, page: 1, hasMore: true)
+                }
+                if src == .cults3d { self?.cultsChecks = 0 }
+            } catch is CultsCheckNeeded {
+                section = SourceSection(source: src, needsCheck: true)
+            } catch {
+                NSLog("[ModelBrowser] \(src.rawValue) \(query == nil ? "popular" : "search") failed: \(error)")
             }
-            activeTasks.append(task)
+            guard let self, query == nil ? self.state.isHomeFeed : self.searchGeneration == gen else { return }
+            self.replaceSection(src) { _ in section }
         }
+        activeTasks.append(task)
+    }
+
+    private func cacheResults(_ results: [ModelListing], for src: ModelSource, query: String?) {
+        resultsCache[query.map { "\(src.rawValue)|\($0)" } ?? homeKey(src)] = results
     }
 
     /// `ModelBrowser.setQuery(q)` (`repo/ModelBrowser.kt:458`) — clearing the bar after a search
@@ -665,7 +711,6 @@ public final class ModelBrowser: ObservableObject {
         }
         recordSearchHistory(q)
         searchGeneration += 1
-        let gen = searchGeneration
 
         let cached: [SourceSection] = ModelSource.allCases.compactMap { src in
             guard let items = resultsCache["\(src.rawValue)|\(q)"] else { return nil }
@@ -676,35 +721,10 @@ public final class ModelBrowser: ObservableObject {
         state.isHomeFeed = false
         state.error = nil
 
-        let tvToken = thingiverseToken
-        let bToken = bambuToken
-
         for src in ModelSource.allCases {
-            if src == .thingiverse && tvToken.isEmpty { continue }
+            if src == .thingiverse && thingiverseToken.isEmpty { continue }
             if cached.contains(where: { $0.source == src }) { continue }
-            replaceSection(src) { _ in SourceSection(source: src, loading: true) }
-            let task = Task { [weak self] in
-                do {
-                    let results = try await Self.fetchSearch(src, query: q, page: 1, tvToken: tvToken, bambuToken: bToken)
-                    await MainActor.run {
-                        guard let self, self.searchGeneration == gen else { return }
-                        if results.isEmpty {
-                            self.replaceSection(src) { _ in nil }
-                        } else {
-                            self.resultsCache["\(src.rawValue)|\(q)"] = results
-                            self.replaceSection(src) { _ in
-                                SourceSection(source: src, results: results, page: 1, hasMore: !results.isEmpty)
-                            }
-                        }
-                    }
-                } catch {
-                    await MainActor.run {
-                        guard let self, self.searchGeneration == gen else { return }
-                        self.replaceSection(src) { _ in nil }
-                    }
-                }
-            }
-            activeTasks.append(task)
+            loadSection(src, query: q)
         }
     }
 
@@ -727,13 +747,25 @@ public final class ModelBrowser: ObservableObject {
 
         mutateSection(source) { $0.loadingMore = true }
         let task = Task { [weak self] in
-            let fetched: [ModelListing]? = try? await (
-                isHome
-                    ? Self.fetchPopular(source, page: nextPage, tvToken: tvToken, bambuToken: bToken)
-                    : Self.fetchSearch(source, query: q, page: nextPage, tvToken: tvToken, bambuToken: bToken)
-            )
+            var fetched: [ModelListing]?
+            var needsCheck = false
+            do {
+                fetched = try await (
+                    isHome
+                        ? Self.fetchPopular(source, page: nextPage, tvToken: tvToken, bambuToken: bToken)
+                        : Self.fetchSearch(source, query: q, page: nextPage, tvToken: tvToken, bambuToken: bToken)
+                )
+            } catch {
+                needsCheck = error is CultsCheckNeeded
+            }
             await MainActor.run {
                 guard let self, self.searchGeneration == gen else { return }
+                if needsCheck {
+                    self.mutateSection(source) { $0.loadingMore = false }
+                    self.askCultsCheck { [weak self] in self?.loadMore(source) }
+                    return
+                }
+                if source == .cults3d, fetched != nil { self.cultsChecks = 0 }
                 self.mutateSection(source) { cur in
                     guard let more = fetched, !more.isEmpty else {
                         cur.loadingMore = false
@@ -785,9 +817,17 @@ public final class ModelBrowser: ObservableObject {
                 )
                 await MainActor.run {
                     guard let self, self.detailGeneration == gen else { return }
+                    if listing.source == ModelSource.cults3d.rawValue { self.cultsChecks = 0 }
                     self.state.detail = detail
                     self.state.loadingDetail = false
                     self.loadComments(detail.listing)
+                }
+            } catch is CultsCheckNeeded {
+                await MainActor.run {
+                    guard let self, self.detailGeneration == gen else { return }
+                    // The page stays on "loading", with the check on top of it.
+                    self.askCultsCheck { [weak self] in self?.openDetail(listing) }
+                    if !self.state.cultsNeedsCheck { self.state.loadingDetail = false }
                 }
             } catch {
                 await MainActor.run {
@@ -932,24 +972,16 @@ public final class ModelBrowser: ObservableObject {
         state.favoritingFile = file.name
         state.error = nil
         let key = favoriteKey(file)
-        let bToken = bambuToken
-        let cToken = cloudTokenProvider()
 
         let task = Task { [weak self] in
             do {
-                let pToken = try await self?.printablesBearer(for: file) ?? ""
-                let localURL = try await Self.downloadToCache(
-                    file,
-                    bambuToken: bToken,
-                    cloudToken: cToken,
-                    printablesToken: pToken,
-                    onProgress: { _ in }
-                )
+                guard let localURL = try await self?.fetchModel(file, onProgress: { _ in }) else { return }
                 await MainActor.run {
                     guard let self else { return }
                     let saved = self.favoritesStore.add(
                         sourceFile: localURL,
-                        name: file.name,
+                        // A ZIP from Cults is already unpacked here, so the kept copy is named after what is in it.
+                        name: file.url.hasPrefix(Cults3dAPI.fileRef) ? localURL.lastPathComponent : file.name,
                         source: detail.listing.source,
                         key: key,
                         listingId: detail.listing.id
@@ -957,9 +989,16 @@ public final class ModelBrowser: ObservableObject {
                     self.state.favoritingFile = nil
                     onDone(saved)
                 }
+            } catch is CultsCheckNeeded {
+                await MainActor.run {
+                    guard let self else { return }
+                    self.state.favoritingFile = nil
+                    self.askCultsCheck { [weak self] in self?.favoriteFile(detail, file: file, onDone: onDone) }
+                }
             } catch {
                 await MainActor.run {
                     guard let self else { return }
+                    if error is CultsSignedOut { self.cultsSignedOut() }
                     self.state.favoritingFile = nil
                     self.state.error = ModelBrowserHTTP.readableError(error)
                     onDone(false)
@@ -981,33 +1020,32 @@ public final class ModelBrowser: ObservableObject {
         state.downloadProgress = 0
         state.error = nil
 
-        let bToken = bambuToken
-        let cToken = cloudTokenProvider()
-
         let task = Task { [weak self] in
             do {
-                let pToken = try await self?.printablesBearer(for: file) ?? ""
-                let localURL = try await Self.downloadToCache(
-                    file,
-                    bambuToken: bToken,
-                    cloudToken: cToken,
-                    printablesToken: pToken,
-                    onProgress: { [weak self] pct in
-                        Task { @MainActor [weak self] in
-                            guard let self, self.state.downloadingFile == file.name else { return }
-                            self.state.downloadProgress = pct
-                        }
+                let fetched = try await self?.fetchModel(file, onProgress: { [weak self] pct in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.state.downloadingFile == file.name else { return }
+                        self.state.downloadProgress = pct
                     }
-                )
+                })
+                guard let localURL = fetched else { return }
                 await MainActor.run {
                     guard let self else { return }
                     self.state.downloadingFile = nil
                     self.state.downloadProgress = 100
                     onDone(localURL.path)
                 }
+            } catch is CultsCheckNeeded {
+                await MainActor.run {
+                    guard let self else { return }
+                    self.state.downloadingFile = nil
+                    self.state.downloadProgress = 0
+                    self.askCultsCheck { [weak self] in self?.download(file, onDone: onDone) }
+                }
             } catch {
                 await MainActor.run {
                     guard let self else { return }
+                    if error is CultsSignedOut { self.cultsSignedOut() }
                     let msg = ModelBrowserHTTP.readableError(error)
                     self.state.downloadingFile = nil
                     self.state.downloadProgress = 0
@@ -1020,6 +1058,129 @@ public final class ModelBrowser: ObservableObject {
             }
         }
         activeTasks.append(task)
+    }
+
+    private func fetchModel(_ file: ModelFile, onProgress: @escaping @Sendable (Int) -> Void) async throws -> URL {
+        if let ref = Cults3dAPI.parseFileRef(file.url) {
+            return try await fetchFromCults(file, slug: ref.slug, only: ref.only, onProgress: onProgress)
+        }
+        return try await Self.downloadToCache(
+            file,
+            bambuToken: bambuToken,
+            cloudToken: cloudTokenProvider(),
+            printablesToken: printablesBearer(for: file),
+            onProgress: onProgress
+        )
+    }
+
+    // --- Cults3D: the user's own account, through the site's pages (Android `ModelBrowser.cults*`) ---
+
+    /// Fetches the creation's ZIP and returns the picked file from it.
+    private func fetchFromCults(
+        _ file: ModelFile, slug: String, only: Bool, onProgress: @escaping @Sendable (Int) -> Void
+    ) async throws -> URL {
+        let archive: URL
+        if let cached = cultsArchive, cached.slug == slug, FileManager.default.fileExists(atPath: cached.file.path) {
+            archive = cached.file
+        } else {
+            archive = WebFileSaver.cacheTarget("cults-\(slug).zip")
+            try await CultsWeb.freeDownload(slug: slug, to: archive, onProgress: onProgress)
+            cultsChecks = 0
+            cultsArchive = (slug, archive)
+        }
+        let name = file.name
+        return try await Task.detached { try ModelZip.extract(name, from: archive, only: only) }.value
+    }
+
+    /// Unpacks what a paid creation's own page handed out.
+    public func openWebDownload(_ file: URL, onDone: @escaping (String) -> Void) {
+        state.error = nil
+        Task { [weak self] in
+            do {
+                onDone(try await Task.detached { try ModelZip.unwrap(file) }.value.path)
+            } catch {
+                self?.state.error = ModelBrowserHTTP.readableError(error)
+            }
+        }
+    }
+
+    /// Signs in to the user's Cults3D account; the password goes to Cults and is not stored.
+    public func cultsLogin(_ email: String, password: String, onDone: @escaping () -> Void = {}) {
+        guard !state.cultsSigningIn else { return }
+        let mail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        state.cultsSigningIn = true
+        state.error = nil
+        Task { [weak self] in
+            do {
+                let accepted = try await CultsWeb.signIn(email: mail, password: password)
+                guard let self else { return }
+                self.cultsChecks = 0
+                self.state.cultsSigningIn = false
+                if accepted {
+                    self.defaults.set(mail, forKey: Self.cultsEmailKey)
+                    self.state.cultsEmail = mail
+                    self.cultsSignedIn(method: "password")
+                    onDone()
+                } else {
+                    self.state.error = String(localized: "Cults3D didn't accept this email and password.")
+                }
+            } catch is CultsCheckNeeded {
+                self?.state.cultsSigningIn = false
+                self?.askCultsCheck { [weak self] in self?.cultsLogin(email, password: password, onDone: onDone) }
+            } catch {
+                self?.state.cultsSigningIn = false
+                self?.state.error = ModelBrowserHTTP.readableError(error)
+            }
+        }
+    }
+
+    /// The web cookies now hold a Cults session, from the form above or a Google or Apple sign-in.
+    public func cultsSignedIn(method: String) {
+        defaults.set(true, forKey: Self.cultsSignedInKey)
+        state.cultsSignedIn = true
+        state.error = nil
+        FirebaseTelemetry.logEvent("cults_login_success", parameters: ["method": method])
+    }
+
+    private func cultsSignedOut() {
+        defaults.set(false, forKey: Self.cultsSignedInKey)
+        state.cultsSignedIn = false
+    }
+
+    /// The user is ready to pass the check a Cults3D list is waiting for.
+    public func cultsCheckForList() {
+        let query = state.isHomeFeed ? nil : state.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        askCultsCheck { [weak self] in self?.loadSection(.cults3d, query: query) }
+    }
+
+    private func askCultsCheck(retry: @escaping () -> Void) {
+        cultsChecks += 1
+        if cultsChecks > 2 {
+            cultsChecks = 0
+            state.error = String(localized: "Cults3D's check didn't go through. Try again later.")
+            return
+        }
+        cultsRetry = retry
+        state.error = nil
+        state.cultsNeedsCheck = true
+    }
+
+    /// The user got past Cults' check: carry on with whatever ran into it.
+    public func cultsCheckPassed() {
+        let retry = cultsRetry
+        cultsRetry = nil
+        cultsCheckCancelled()
+        retry?()
+    }
+
+    public func cultsCheckCancelled() {
+        guard state.cultsNeedsCheck else { return }
+        // Backing out is the user's choice, not another failed round; passing keeps the count.
+        if cultsRetry != nil { cultsChecks = 0 }
+        cultsRetry = nil
+        state.cultsNeedsCheck = false
+        // A model that was waiting for the check has nothing to show without it.
+        state.loadingDetail = false
     }
 
     // --- MakerWorld (Bambu Lab) sign-in --------------------------------------
@@ -1354,6 +1515,7 @@ public final class ModelBrowser: ObservableObject {
         case .makerWorld: return try await MakerworldAPI.popular(page: page, token: bambuToken.isEmpty ? nil : bambuToken)
         case .nexprint: return try await NexprintAPI.popular(page: page)
         case .printpal: return try await PrintpalAPI.popular(page: page)
+        case .cults3d: return try await Cults3dAPI.popular(page: page)
         case .thingiverse:
             guard !tvToken.isEmpty else { return [] }
             return try await ThingiverseAPI.popular(token: tvToken, page: page)
@@ -1372,6 +1534,7 @@ public final class ModelBrowser: ObservableObject {
         case .makerWorld: return try await MakerworldAPI.search(query, page: page, token: bambuToken.isEmpty ? nil : bambuToken)
         case .nexprint: return try await NexprintAPI.search(query, page: page)
         case .printpal: return try await PrintpalAPI.search(query, page: page)
+        case .cults3d: return try await Cults3dAPI.search(query, page: page)
         case .thingiverse:
             guard !tvToken.isEmpty else { return [] }
             return try await ThingiverseAPI.search(query, token: tvToken, page: page)
@@ -1393,6 +1556,8 @@ public final class ModelBrowser: ObservableObject {
             return try await NexprintAPI.detail(listing, token: cloudToken)
         case ModelSource.printpal.rawValue:
             return try await PrintpalAPI.detail(listing)
+        case ModelSource.cults3d.rawValue:
+            return try await Cults3dAPI.detail(listing)
         default:
             return try await ThingiverseAPI.detail(listing, token: tvToken)
         }

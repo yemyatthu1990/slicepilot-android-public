@@ -259,6 +259,12 @@
 "Create a free app at thingiverse.com/developers, paste the Access Token here." = "Créez une app gratuite sur thingiverse.com/developers et collez le jeton d'accès ici.";
 "Creating Bambu Cloud project…" = "Création du projet Bambu Cloud…";
 "Cubic" = "Cubique";
+"Cults3D didn't accept this email and password." = "Cults3D n'a pas accepté cet e-mail et ce mot de passe.";
+"Cults3D email" = "E-mail Cults3D";
+"Cults3D has no download link for this model." = "Cults3D n'a pas de lien de téléchargement pour ce modèle.";
+"Cults3D needs a free account before it hands out files. Sign in once, and downloads stop asking." = "Cults3D demande un compte gratuit avant de fournir les fichiers. Connectez-vous une fois et les téléchargements ne le redemanderont plus.";
+"Cults3D wants to check that you're human. Once that's done, SlicePilot carries on by itself." = "Cults3D veut vérifier que vous êtes humain. Ensuite, SlicePilot continue tout seul.";
+"Cults3D's check didn't go through. Try again later." = "La vérification de Cults3D n'a pas abouti. Réessayez plus tard.";
 "Custom" = "Personnalisé";
 "Custom model ready" = "Modèle personnalisé prêt";
 "Custom speeds" = "Vitesses personnalisées";
@@ -667,6 +673,7 @@
 "Overrides the %@ preset (%@)." = "Remplace le préréglage %1$@ (%2$@).";
 "Overrides the %@ preset." = "Remplace le préréglage %1$@.";
 "PIN code" = "Code PIN";
+"Paid model: %@ on Cults. You can download it here once you own it." = "Modèle payant : %@ sur Cults. Vous pourrez le télécharger ici une fois acheté.";
 "Pair" = "Jumeler";
 "Pairing check failed." = "Échec de la vérification de l'association.";
 "Pairing failed." = "Échec de l'association.";
@@ -834,7 +841,7 @@
 "Script" = "Manuscrite";
 "Seam position" = "Position de la couture";
 "Search" = "Rechercher";
-"Search Printables, Thingiverse, Nexprint, PrintPal and MakerWorld without leaving the app." = "Recherchez sur Printables, Thingiverse, Nexprint, PrintPal et MakerWorld sans quitter l'app.";
+"Search Printables, Thingiverse, Nexprint, PrintPal, Cults3D and MakerWorld without leaving the app." = "Recherchez sur Printables, Thingiverse, Nexprint, PrintPal, Cults3D et MakerWorld sans quitter l'app.";
 "Search Snapmaker, Bambu, Creality, Klipper…" = "Chercher Snapmaker, Bambu, Creality, Klipper…";
 "Search all sites…" = "Rechercher sur tous les sites…";
 "Search fonts…" = "Rechercher des polices…";
@@ -867,6 +874,8 @@
 "Sign in to Bambu Lab Cloud to print on %@." = "Connectez-vous à Bambu Lab Cloud pour imprimer sur %@.";
 "Sign in to Bambu Lab with Google, Apple, or email — your printers load automatically." = "Connectez-vous à Bambu Lab avec Google, Apple ou un e-mail — vos imprimantes se chargent automatiquement.";
 "Sign in to Bambu Lab with Google, Apple, or email — your session is saved automatically." = "Connectez-vous à Bambu Lab avec Google, Apple ou e-mail — votre session est enregistrée automatiquement.";
+"Sign in to Cults if asked, then tap Download on the page. The model opens in SlicePilot." = "Connectez-vous à Cults si nécessaire, puis touchez Télécharger sur la page. Le modèle s'ouvre dans SlicePilot.";
+"Sign in to Cults3D" = "Connexion à Cults3D";
 "Sign in to Elegoo" = "Connexion à Elegoo";
 "Sign in to Elegoo Cloud first." = "Connectez-vous d'abord à Elegoo Cloud.";
 "Sign in to MakerWorld" = "Se connecter à MakerWorld";
@@ -875,6 +884,7 @@
 "Sign in via MakerWorld browser" = "Connexion via le navigateur MakerWorld";
 "Sign in via browser" = "Connexion via navigateur";
 "Sign in via browser (Apple / Facebook / SSO)" = "Connexion via navigateur (Apple / Facebook / SSO)";
+"Sign in with Apple" = "Se connecter avec Apple";
 "Sign in with Google" = "Se connecter avec Google";
 "Sign in with your Bambu Lab account below to download from MakerWorld." = "Connectez-vous ci-dessous avec votre compte Bambu Lab pour télécharger depuis MakerWorld.";
 "Sign in with your Bambu Lab account to customize this model." = "Connectez-vous avec votre compte Bambu Lab pour personnaliser ce modèle.";
@@ -995,6 +1005,7 @@
 "The cloud knows this PIN but not its printer." = "Le cloud connaît ce PIN mais pas son imprimante.";
 "The native library failed to load. Reinstall SlicePilot from Google Play." = "La bibliothèque native n'a pas pu charger. Réinstallez SlicePilot depuis Google Play.";
 "The native library failed to load. Reinstall SlicePilot from the App Store." = "La bibliothèque native n'a pas pu être chargée. Réinstallez SlicePilot depuis l'App Store.";
+"The price is up to you: downloading here is free, and you can support %@ on Cults3D." = "Le prix est libre : le téléchargement ici est gratuit, et vous pouvez soutenir %@ sur Cults3D.";
 "The print will be stopped and the printer will cool down. A stopped print cannot be resumed — the file has to be started again." = "L'impression sera arrêtée et l'imprimante refroidira. Impossible de reprendre ensuite.";
 "The printer did not announce a camera stream." = "L'imprimante n'a annoncé aucun flux caméra.";
 "The printer didn't report its loaded AMS spools — mapping to Slots 1–4 directly." = "L'imprimante n'a pas renvoyé ses bobines AMS — association directe aux emplacements 1–4.";
@@ -1016,10 +1027,12 @@
 "Theme" = "Thème";
 "Thingiverse API token required" = "Jeton API Thingiverse requis";
 "This 3MF uses %lld colours, but this printer has no AMS/Canvas — it will slice in one colour." = "Ce 3MF utilise %lld couleurs, mais cette imprimante n'a pas d'AMS/Canvas — il sera tranché en une couleur.";
+"This Cults model is no longer available." = "Ce modèle Cults n'est plus disponible.";
 "This G-code contains no printable extrusion moves." = "Ce G-code ne contient aucun mouvement d'extrusion imprimable.";
 "This G-code triggered safety checks. Inspect the preview before starting:" = "Ce G-code a déclenché des alertes de sécurité. Vérifiez l'aperçu avant de lancer :";
 "This G-code was sliced for %@. Slice again for %@ before printing." = "Ce G-code a été tranché pour %1$@. Tranchez-le à nouveau pour %2$@ avant d'imprimer.";
 "This PrintPal model is no longer available." = "Ce modèle PrintPal n'est plus disponible.";
+"This ZIP has no STL or 3MF file in it." = "Ce ZIP ne contient aucun fichier STL ou 3MF.";
 "This design includes multiple customizable templates. Pick the one you want to personalize." = "Ce modèle inclut plusieurs gabarits personnalisables. Choisissez celui à modifier.";
 "This face points at the plate, so the model would stand on the raised letters. Engrave instead, or turn the model." = "Cette face est tournée vers le plateau : le modèle reposerait sur les lettres en relief. Gravez plutôt, ou tournez le modèle.";
 "This is a paid model. Buy it on printpal.io to download it." = "Ce modèle est payant. Achetez-le sur printpal.io pour le télécharger.";
@@ -1115,6 +1128,7 @@
 "Yellow" = "Jaune";
 "Yes" = "Oui";
 "You can customize this design in MakerWorld's web editor and load the generated model straight back into SlicePilot." = "Personnalisez ce modèle dans l'éditeur web MakerWorld et chargez-le dans SlicePilot.";
+"Your Cults3D sign-in expired. Sign in again to download." = "Votre connexion Cults3D a expiré. Reconnectez-vous pour télécharger.";
 "Your Printables sign-in expired - sign in again to download." = "Votre connexion Printables a expiré — reconnectez-vous pour télécharger.";
 "\"%@\" will be deleted from the app." = "« %@ » sera supprimée de l'app.";
 "\"%@\" will be permanently removed." = "« %@ » sera définitivement supprimée.";

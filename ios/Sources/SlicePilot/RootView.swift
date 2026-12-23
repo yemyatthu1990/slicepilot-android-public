@@ -474,6 +474,8 @@ private struct ModelDetailOverlayHost: View {
 
     var body: some View {
         Color.clear
+            // For the lists; an open model shows it itself, being on top.
+            .cultsCheck(browser, active: !presented.wrappedValue)
             .fullScreenCover(isPresented: presented) {
                 ModelDetailView(
                     browser: browser,

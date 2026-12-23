@@ -18,6 +18,7 @@
         <domain includeSubdomains="true">thingiverse.com</domain>
         <domain includeSubdomains="true">nexprint.com</domain>
         <domain includeSubdomains="true">printpal.io</domain>
+        <domain includeSubdomains="true">cults3d.com</domain>
         <domain includeSubdomains="true">slicepilot.eu</domain>
         <domain includeSubdomains="true">agora.io</domain>
         <domain includeSubdomains="true">sd-rtn.com</domain>
