@@ -13,7 +13,7 @@
 Tranchez STL & 3MF sur iPhone/iPad avec OrcaSlicer 2.5.4, aperçu Metal 3D et impression vers Bambu, Centauri Carbon ou Klipper.
 
 ## Keywords (≤ 100 chars)
-imprimante 3d,slicer,impression 3d,gcode,stl,3mf,filament,multicolore,klipper,moonraker,bambu
+imprimante 3d,slicer,impression 3d,gcode,stl,3mf,filament,multicolore,klipper,moonraker
 
 ## Description
 SlicePilot réunit un slicer 3D de bureau (OrcaSlicer 2.5.4), un aperçu Metal 3D, la gravure de texte 3D, le personnaliseur MakerWorld, l'impression multicolore AMS/Canvas et le contrôle cloud/LAN sur iPhone et iPad.
@@ -25,7 +25,7 @@ TRANCHAGE 3D & APERÇU METAL 3D
 - Inspectez chaque couche G-code en Metal 3D (type de ligne, vitesse, déplacements)
 
 DÉCOUVRIR & PERSONNALISER
-- Parcourez Printables, MakerWorld, Thingiverse et Nexprint au même endroit
+- Parcourez Printables, MakerWorld, Thingiverse, Nexprint, Cults3D et PrintPal au même endroit
 - Personnalisez les modèles paramétriques MakerWorld directement dans l'app
 - Archivez vos fichiers G-code pour les réimprimer facilement
 
@@ -38,7 +38,11 @@ CONTRÔLE CLOUD & WI-FI MULTI-IMPRIMANTES
 SlicePilot est une application indépendante non affiliée à Elegoo, Bambu Lab, Prusa Research, MakerBot, Snapmaker, Creality ou OpenCentauri.
 
 ## What's New
-Moteur OrcaSlicer 2.5.4, nouveaux profils Bambu Lab (H2C, H2D Pro, A2L, X2D), tour d'amorçage renforcée et localisation complète en français, allemand, espagnol, italien et russe.
+• Nouvelles sources de modèles : Cults3D et PrintPal
+• SlicePilot est disponible en français, allemand, espagnol, italien et russe
+• Mode LAN corrigé pour les Anycubic Kobra 3 / S1 / X : détection, caméra, températures et impression
+• Progression du tranchage en direct, sans blocage à 5 %
+• La tour d'amorçage trouve sa place et ne chevauche plus les modèles
 
 ## App Review Information (Notes for Apple Reviewer)
 > Testing without a physical 3D printer: open a model from Home or Files, select a printer profile, tap Slice, inspect the Metal 3D G-code preview, and save G-code.

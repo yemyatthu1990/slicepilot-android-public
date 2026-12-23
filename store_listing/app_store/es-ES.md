@@ -13,7 +13,7 @@
 Lamina STL y 3MF en iPhone/iPad con OrcaSlicer 2.5.4, vista Metal 3D e impresión en Bambu, Centauri Carbon o Klipper.
 
 ## Keywords (≤ 100 chars)
-impresora 3d,laminador,slicer,gcode,stl,3mf,filamento,multicolor,klipper,moonraker,bambu,ams
+impresora 3d,laminador,slicer,gcode,stl,3mf,filamento,multicolor,klipper,moonraker
 
 ## Description
 SlicePilot trae un laminador 3D de escritorio (OrcaSlicer 2.5.4), vista previa Metal 3D, grabado de texto 3D, personalizador MakerWorld, impresión multicolor AMS/Canvas y control cloud/LAN a tu iPhone y iPad.
@@ -25,7 +25,7 @@ LAMINADO 3D Y VISTA METAL 3D
 - Inspecciona cada capa G-code en Metal 3D (tipo de línea, velocidad, desplazamientos)
 
 DESCUBRIR Y PERSONALIZAR
-- Explora Printables, MakerWorld, Thingiverse y Nexprint desde un solo feed
+- Explora Printables, MakerWorld, Thingiverse, Nexprint, Cults3D y PrintPal desde un solo feed
 - Personaliza diseños paramétricos de MakerWorld dentro de la app
 - Guarda tu historial G-code listo para volver a imprimir
 
@@ -38,7 +38,11 @@ CONTROL CLOUD Y WI-FI MULTIMARCA
 SlicePilot es una aplicación independiente sin afiliación con Elegoo, Bambu Lab, Prusa Research, MakerBot, Snapmaker, Creality ni OpenCentauri.
 
 ## What's New
-Motor actualizado a OrcaSlicer 2.5.4, perfiles Bambu Lab (H2C, H2D Pro, A2L, X2D), torre de purga mejorada y localización completa en español, alemán, francés, italiano y ruso.
+• Nuevas fuentes de modelos: Cults3D y PrintPal
+• SlicePilot ya está en español, alemán, francés, italiano y ruso
+• Modo LAN corregido en Anycubic Kobra 3 / S1 / X: detección, cámara, temperaturas e impresión
+• Progreso del laminado en directo, sin quedarse en el 5 %
+• La torre de purga busca su propio sitio y ya no se solapa con los modelos
 
 ## App Review Information (Notes for Apple Reviewer)
 > Testing without a physical 3D printer: open a model from Home or Files, select a printer profile, tap Slice, inspect the Metal 3D G-code preview, and save G-code.

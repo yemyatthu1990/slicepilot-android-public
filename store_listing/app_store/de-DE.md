@@ -13,7 +13,7 @@
 Slice STL & 3MF auf iPhone/iPad mit OrcaSlicer 2.5.4, Metal-3D-Vorschau und direktem Druck an Bambu, Centauri Carbon oder Klipper.
 
 ## Keywords (≤ 100 chars)
-3d drucker,slicer,3d druck,gcode,stl,3mf,filament,mehrfarbig,klipper,moonraker,bambu,ams
+3d drucker,slicer,3d druck,gcode,stl,3mf,filament,mehrfarbig,klipper,moonraker
 
 ## Description
 SlicePilot bringt einen vollwertigen Desktop-3D-Slicer (OrcaSlicer 2.5.4), Metal-3D-Vorschau, 3D-Textgravur, den parametrischen MakerWorld-Customizer, Mehrfarbendruck (AMS/Canvas) und Cloud-/LAN-Steuerung auf iPhone und iPad.
@@ -25,7 +25,7 @@ SlicePilot bringt einen vollwertigen Desktop-3D-Slicer (OrcaSlicer 2.5.4), Metal
 - Jede G-code-Schicht in Metal 3D mit Linientyp-, Geschwindigkeits- und Leerfahrtansicht prüfen
 
 MODELLE ENTDECKEN & ANPASSEN
-- Printables, MakerWorld, Thingiverse und Nexprint in einem Feed durchsuchen
+- Printables, MakerWorld, Thingiverse, Nexprint, Cults3D und PrintPal in einem Feed durchsuchen
 - Parametrische MakerWorld-Designs direkt in der App anpassen
 - Geslicte G-code-Dateien für schnellen Nachdruck archivieren
 
@@ -38,7 +38,11 @@ CLOUD- & WLAN-DRUCKERSTEUERUNG
 SlicePilot ist eine unabhängige App und nicht mit Elegoo, Bambu Lab, Prusa Research, MakerBot, Snapmaker, Creality oder OpenCentauri verbunden.
 
 ## What's New
-OrcaSlicer-2.5.4-Engine, neue Bambu-Lab-Profile (H2C, H2D Pro, A2L, X2D), stabilerer Prime Tower sowie vollständige Lokalisierung auf Deutsch, Französisch, Spanisch, Italienisch und Russisch.
+• Neue Modellquellen: Cults3D und PrintPal
+• SlicePilot gibt es jetzt auf Deutsch, Französisch, Spanisch, Italienisch und Russisch
+• LAN-Modus für Anycubic Kobra 3 / S1 / X behoben: Erkennung, Kamera, Temperaturen und Drucken
+• Slicing-Fortschritt läuft live mit, statt bei 5 % zu stehen
+• Der Prime Tower sucht sich selbst Platz und überlappt keine Modelle mehr
 
 ## App Review Information (Notes for Apple Reviewer)
 > Testing without a physical 3D printer: open a model from Home or Files, select a printer profile, tap Slice, inspect the Metal 3D G-code preview, and save G-code.

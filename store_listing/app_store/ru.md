@@ -13,7 +13,7 @@
 Нарезайте STL и 3MF на iPhone и iPad с OrcaSlicer 2.5.4, просматривайте G-code в Metal 3D и печатайте на Bambu, Centauri Carbon и Klipper.
 
 ## Keywords (≤ 100 chars)
-3d принтер,слайсер,3d печать,gcode,stl,3mf,филамент,klipper,moonraker,bambu,ams,многоцвет
+3d принтер,слайсер,3d печать,gcode,stl,3mf,филамент,klipper,moonraker,многоцвет
 
 ## Description
 SlicePilot — это полноценный 3D-слайсер (движок OrcaSlicer 2.5.4), предпросмотр Metal 3D, гравировка 3D-текста, параметрический редактор MakerWorld, многоцветная печать AMS/Canvas и управление принтерами по Cloud/LAN на iPhone и iPad.
@@ -25,7 +25,7 @@ SlicePilot — это полноценный 3D-слайсер (движок Orc
 - Послойный просмотр G-code в Metal 3D (типы линий, скорость, холостой ход)
 
 ПОИСК И КАСТОМИЗАЦИЯ
-- Единая лента Printables, MakerWorld, Thingiverse и Nexprint
+- Единая лента Printables, MakerWorld, Thingiverse, Nexprint, Cults3D и PrintPal
 - Настройка параметрических моделей MakerWorld прямо в приложении
 - Архив готовых G-code для повторной печати
 
@@ -38,7 +38,11 @@ SlicePilot — это полноценный 3D-слайсер (движок Orc
 SlicePilot — независимое приложение и не связано с Elegoo, Bambu Lab, Prusa Research, MakerBot, Snapmaker, Creality или OpenCentauri.
 
 ## What's New
-Обновлён движок до OrcaSlicer 2.5.4, добавлены профили Bambu Lab (H2C, H2D Pro, A2L, X2D), усилена башня очистки и добавлена локализация на русский, немецкий, французский, испанский и итальянский языки.
+• Новые источники моделей: Cults3D и PrintPal
+• SlicePilot теперь на русском, немецком, французском, испанском и итальянском
+• Исправлен режим LAN для Anycubic Kobra 3 / S1 / X: поиск, камера, температуры и печать
+• Ход нарезки виден в реальном времени и не замирает на 5 %
+• Башня очистки сама находит место и не пересекается с моделями
 
 ## App Review Information (Notes for Apple Reviewer)
 > Testing without a physical 3D printer: open a model from Home or Files, select a printer profile, tap Slice, inspect the Metal 3D G-code preview, and save G-code.

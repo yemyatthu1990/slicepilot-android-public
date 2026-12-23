@@ -9,6 +9,7 @@ Usage:
     python3 scripts/upload_play_listings.py
     python3 scripts/upload_play_listings.py --apply
     python3 scripts/upload_play_listings.py --apply --with-screenshots
+    python3 scripts/upload_play_listings.py --apply --with-screenshots --locales de-DE fr-FR   # leave the rest alone
 """
 import argparse
 import glob
@@ -19,6 +20,7 @@ import sys
 PKG = "world.yemyat.slicepilot"
 DEFAULT_DIR = "store_listing/play_store"
 DEFAULT_SHOTS_DIR = "store_listing/screenshots/localized/android-phone"
+DEFAULT_FEATURE_DIR = "store_listing/feature_graphic_localized"
 DEFAULT_CREDS = "secrets/play-service-account.json"
 
 LIMITS = {
@@ -53,12 +55,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default=DEFAULT_DIR)
     ap.add_argument("--shots-dir", default=DEFAULT_SHOTS_DIR)
+    ap.add_argument("--feature-dir", default=DEFAULT_FEATURE_DIR)
+    ap.add_argument("--locales", nargs="+", help="only these locales (default: every JSON in --dir)")
     ap.add_argument("--creds", default=DEFAULT_CREDS)
     ap.add_argument("--with-screenshots", action="store_true")
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args()
 
     listings = load_and_validate(a.dir)
+    if a.locales:
+        missing = set(a.locales) - set(listings)
+        if missing:
+            sys.exit(f"No listing JSON for {sorted(missing)}")
+        listings = {loc: listings[loc] for loc in a.locales}
     print(f"Validated {len(listings)} Play Store listings:")
     for loc, d in listings.items():
         shots = sorted(glob.glob(os.path.join(a.shots_dir, loc, "*.png")))
@@ -66,7 +75,8 @@ def main():
             f"  {loc}: title={len(d['title'])}/30, "
             f"short={len(d['shortDescription'])}/80, "
             f"full={len(d['fullDescription'])}/4000, "
-            f"phone_shots={len(shots)}"
+            f"phone_shots={len(shots)}, "
+            f"feature_graphic={os.path.exists(os.path.join(a.feature_dir, loc + '.png'))}"
         )
 
     if not a.apply:
@@ -105,6 +115,16 @@ def main():
                             media_body=MediaFileUpload(sp, mimetype="image/png"),
                         ).execute()
                     print(f"  Uploaded {len(shots[:8])} phoneScreenshots for {loc}")
+                feature = os.path.join(a.feature_dir, f"{loc}.png")
+                if os.path.exists(feature):  # Play replaces the single feature graphic on upload
+                    svc.edits().images().upload(
+                        packageName=PKG,
+                        editId=eid,
+                        language=loc,
+                        imageType="featureGraphic",
+                        media_body=MediaFileUpload(feature, mimetype="image/png"),
+                    ).execute()
+                    print(f"  Uploaded featureGraphic for {loc}")
         svc.edits().commit(packageName=PKG, editId=eid).execute()
         print(f"Committed Play edit {eid}")
     except Exception:
