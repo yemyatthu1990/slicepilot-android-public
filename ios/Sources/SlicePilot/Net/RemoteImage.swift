@@ -55,6 +55,10 @@ public final class RemoteImageEngine {
         return URLSession(configuration: config)
     }()
 
+    /// Writes and prunes one after another: when every picture of a long list did that at the same
+    /// time, `URLResourceValues` crashed in `pruneDisk`.
+    private static let diskQueue = DispatchQueue(label: "imagecache", qos: .background)
+
     /// `diskRoot = File(app.cacheDir, "imagecache")`, and `if (!dir.isDirectory) return false` —
     /// an engine with nowhere to cache refuses to load rather than degrading silently.
     private var diskRoot: URL? {
@@ -165,7 +169,7 @@ public final class RemoteImageEngine {
                 Self.decode(data, maxDim: maxDim)
             }.value
             guard let image else { continue }
-            Task.detached(priority: .background) {
+            Self.diskQueue.async {
                 try? data.write(to: cacheFile, options: .atomic)
                 Self.pruneDisk(root: diskRoot)
             }
