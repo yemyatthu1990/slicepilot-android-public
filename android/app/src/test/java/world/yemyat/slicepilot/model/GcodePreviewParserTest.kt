@@ -176,6 +176,154 @@ class GcodePreviewParserTest {
         }
     }
 
+    /**
+     * 300 layers (60mm) with 20 outer wall, 20 sparse infill and 20 support moves each:
+     * 18000 extrusion segments, 12000 of them in features kept at reduced detail. About
+     * 450 KB, so the LOD tests below run against a small cap instead of a huge file.
+     */
+    private fun writeTallFixture(
+        file: File,
+        header: String = "",
+        trailer: String = "",
+        supportMoves: (Int) -> Int = { 20 },
+    ) {
+        file.bufferedWriter().use { w ->
+            w.write(header)
+            w.write("M83\nG90\n")
+            for (layer in 1..300) {
+                w.write("; CHANGE_LAYER\n; LAYER_HEIGHT: 0.2\nG1 Z%.2f\n".format(layer * 0.2f))
+                for ((feature, x0) in listOf("Outer wall" to 100f, "Sparse infill" to 110f, "Support" to 120f)) {
+                    w.write("; FEATURE: $feature\nG1 X%.2f Y100.00\n".format(x0))
+                    val moves = if (feature == "Support") supportMoves(layer) else 20
+                    for (s in 1..moves) w.write("G1 X%.2f Y%.2f E0.2\n".format(x0 + (s % 2) * 5f, 100f + s * 0.01f))
+                }
+            }
+            w.write(trailer)
+        }
+    }
+
+    private fun floatsOf(preview: GcodePreview): Long = preview.layers.sumOf { l -> l.parts.sumOf { it.vertices.size.toLong() } }
+
+    // Room for 3000 segments: a quarter of what the fixture keeps at reduced detail.
+    private val smallCap = 3000L * 54L
+
+    @Test
+    fun `header segment counts pick one stride for the whole print and the top layer is drawn`() {
+        val tmp = File.createTempFile("tall_header_test", ".gcode")
+        try {
+            writeTallFixture(
+                tmp,
+                header = "; total layer number: 300\n; slicepilot_preview_segments: 18000\n; slicepilot_preview_shell_segments: 12000\n",
+            )
+            val preview = GcodePreviewParser.parse(tmp, maxFloats = smallCap)
+            val drawn = preview.layers.map { it.sourceLayer }
+            // 12000 kept segments against 2700 usable ones: every 5th layer, then the top.
+            assertEquals((1..296 step 5).toList() + 300, drawn)
+            assertEquals(5, preview.layerStride)
+            assertEquals(300, preview.sourceLayerCount)
+            assertTrue(preview.topDrawn)
+            assertEquals(60.0f, preview.layers.last().z, 0.01f)
+            assertEquals(60.0f, preview.maxZ, 0.01f)
+            assertTrue("Must stay within the cap, got ${floatsOf(preview)}", floatsOf(preview) <= smallCap)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `a dense bottom half does not change the stride picked from the header`() {
+        val tmp = File.createTempFile("tall_uneven_test", ".gcode")
+        try {
+            // Supports in the bottom half only. The counts are right and every 5th layer fits,
+            // even though the bottom alone looks like it would run out of budget.
+            writeTallFixture(
+                tmp,
+                header = "; total layer number: 300\n; slicepilot_preview_segments: 18750\n; slicepilot_preview_shell_segments: 12750\n",
+                supportMoves = { layer -> if (layer <= 150) 45 else 0 },
+            )
+            val preview = GcodePreviewParser.parse(tmp, maxFloats = smallCap)
+            assertEquals((1..296 step 5).toList() + 300, preview.layers.map { it.sourceLayer })
+            assertTrue("Must stay within the cap, got ${floatsOf(preview)}", floatsOf(preview) <= smallCap)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `header segment counts that are too low still draw the top layer`() {
+        val tmp = File.createTempFile("tall_low_count_test", ".gcode")
+        try {
+            writeTallFixture(
+                tmp,
+                header = "; total layer number: 300\n; slicepilot_preview_segments: 2000\n; slicepilot_preview_shell_segments: 1500\n",
+            )
+            val preview = GcodePreviewParser.parse(tmp, maxFloats = smallCap)
+            assertEquals(300, preview.layers.last().sourceLayer)
+            assertTrue(preview.topDrawn)
+            assertTrue("Must stay within the cap, got ${floatsOf(preview)}", floatsOf(preview) <= smallCap)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `header segment counts keep every layer and every feature when the file fits`() {
+        val tmp = File.createTempFile("tall_header_fits_test", ".gcode")
+        try {
+            // Ends with a layer change that only primes the nozzle: it must not leave the
+            // slider one short of the top.
+            writeTallFixture(
+                tmp,
+                header = "; total layer number: 300\n; slicepilot_preview_segments: 18000\n; slicepilot_preview_shell_segments: 12000\n",
+                trailer = "; CHANGE_LAYER\nG1 E0.8\n",
+            )
+            val preview = GcodePreviewParser.parse(tmp)
+            assertEquals(300, preview.layers.size)
+            assertEquals(1, preview.layerStride)
+            assertEquals(300, preview.layers.last().sourceLayer)
+            assertTrue(preview.topDrawn)
+            assertTrue(preview.layers.all { l -> l.parts.any { it.part == GcodePart.INFILL } })
+            assertEquals(18000L * 54L, floatsOf(preview))
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `without segment counts layers are thinned while parsing and the top layer is still drawn`() {
+        val tmp = File.createTempFile("tall_layer_count_test", ".gcode")
+        try {
+            writeTallFixture(tmp, header = "; total layer number: 300\n")
+            val preview = GcodePreviewParser.parse(tmp, maxFloats = smallCap)
+            assertTrue("Expected layers to be thinned, got ${preview.layers.size}", preview.layers.size < 300)
+            assertTrue(preview.layerStride > 1)
+            assertEquals(300, preview.layers.last().sourceLayer)
+            assertEquals(60.0f, preview.maxZ, 0.01f)
+            assertTrue(preview.topDrawn)
+            assertTrue("Source layers must increase", preview.layers.zipWithNext().all { (a, b) -> a.sourceLayer < b.sourceLayer })
+            assertTrue("Must stay within the cap, got ${floatsOf(preview)}", floatsOf(preview) <= smallCap)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `without any header counts the preview still reaches the last stride of the print`() {
+        val tmp = File.createTempFile("tall_no_header_test", ".gcode")
+        try {
+            // Before layer thinning went past a stride of 4 this stopped part way up.
+            writeTallFixture(tmp)
+            val preview = GcodePreviewParser.parse(tmp, maxFloats = smallCap)
+            assertEquals(300, preview.sourceLayerCount)
+            val last = preview.layers.last().sourceLayer
+            assertTrue("Expected the top within one stride (${preview.layerStride}), got layer $last", last > 300 - preview.layerStride)
+            assertEquals(last == 300, preview.topDrawn)
+            assertTrue("Must stay within the cap, got ${floatsOf(preview)}", floatsOf(preview) <= smallCap)
+        } finally {
+            tmp.delete()
+        }
+    }
+
     @Test
     fun `preserves supports, support interfaces, and brim even at high LOD on huge files`() {
         val tmp = File.createTempFile("huge_supports_test", ".gcode")
