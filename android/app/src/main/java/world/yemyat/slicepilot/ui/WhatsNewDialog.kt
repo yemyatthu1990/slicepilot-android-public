@@ -27,12 +27,14 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -76,7 +78,9 @@ fun WhatsNewDialog(
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val versionPill =
-        if (presentation.previousVersionName != null) {
+        if (presentation.previousVersionName != null &&
+            presentation.previousVersionName != presentation.currentVersionName
+        ) {
             "v${presentation.previousVersionName} \u2192 v${presentation.currentVersionName}"
         } else {
             "v${presentation.currentVersionName}"
@@ -390,4 +394,6 @@ private fun WhatsNewIcon.toVector(): ImageVector =
         WhatsNewIcon.LAN_UPLOAD_PROGRESS -> Icons.Filled.Upload
         WhatsNewIcon.FILAMENT_PROFILE -> Icons.Filled.Tune
         WhatsNewIcon.PARAMETRIC_CUSTOMIZER -> Icons.Filled.AutoAwesome
+        WhatsNewIcon.MODEL_SOURCES -> Icons.Filled.TravelExplore
+        WhatsNewIcon.LANGUAGES -> Icons.Filled.Language
     }

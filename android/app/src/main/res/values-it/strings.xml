@@ -947,6 +947,14 @@
     <string name="sys_text_on_plate">Questa faccia è rivolta al piatto, quindi il modello poggerebbe sulle lettere in rilievo. Incidi invece, o ruota il modello.</string>
     <string name="sys_text_overhang">Il testo in rilievo su una faccia rivolta verso il basso viene stampato a sbalzo. Attiva i supporti o incidi invece.</string>
     <string name="sys_plate_n">Piatto %1$d</string>
+    <string name="sys_wn_v94_sources_title">Modelli da Cults3D e PrintPal</string>
+    <string name="sys_wn_v94_sources_body">Sfoglia e scarica modelli da Cults3D e PrintPal direttamente nell\'app. PrintPal non richiede un account, Cults3D ne chiede uno gratuito al download.</string>
+    <string name="sys_wn_v94_languages_title">SlicePilot nella tua lingua</string>
+    <string name="sys_wn_v94_languages_body">L\'app ora è disponibile in tedesco, francese, spagnolo, italiano e russo. Cambia lingua quando vuoi con l\'ingranaggio nella Home.</string>
+    <string name="sys_wn_v94_previews_title">Anteprime complete per stampe enormi</string>
+    <string name="sys_wn_v94_previews_body">Le anteprime G-code molto grandi ora arrivano fino in cima alla stampa invece di essere tagliate.</string>
+    <string name="sys_wn_v93_anycubic_title">Modalità LAN Anycubic corretta</string>
+    <string name="sys_wn_v93_anycubic_body">Kobra 3, S1 e X vengono di nuovo trovate sul tuo Wi-Fi, e fotocamera, temperature e stampa funzionano in modalità LAN. Sparito anche il falso avviso sul riscaldamento dell\'ugello.</string>
     <string name="sys_wn_v89_fixes_title">Correzioni avanzamento slicing e torre di spurgo</string>
     <string name="sys_wn_v89_fixes_body">L\'avanzamento si aggiorna in tempo reale durante lo slicing di grandi modelli multicolore invece di fermarsi al 5%, e dimensioni e posizionamento automatico della torre di spurgo nell\'area stampabile sono migliorati.</string>
     <string name="sys_wn_v88_orca25_title">Motore OrcaSlicer 2.5</string>

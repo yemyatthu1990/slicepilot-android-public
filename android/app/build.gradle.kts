@@ -103,7 +103,7 @@ android {
         applicationId = "world.yemyat.slicepilot"
         minSdk = 28
         targetSdk = 36
-        versionCode = 93
+        versionCode = 94
         versionName = "1.22.1-android"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

@@ -947,6 +947,14 @@
     <string name="sys_text_on_plate">Эта грань обращена к столу, и модель встанет на выпуклые буквы. Используйте гравировку или поверните модель.</string>
     <string name="sys_text_overhang">Выпуклый текст на грани, обращённой вниз, печатается с нависаниями. Включите поддержки или используйте гравировку.</string>
     <string name="sys_plate_n">Пластина %1$d</string>
+    <string name="sys_wn_v94_sources_title">Модели с Cults3D и PrintPal</string>
+    <string name="sys_wn_v94_sources_body">Ищите и скачивайте модели с Cults3D и PrintPal прямо в приложении. Для PrintPal аккаунт не нужен, а Cults3D при скачивании попросит бесплатный.</string>
+    <string name="sys_wn_v94_languages_title">SlicePilot на вашем языке</string>
+    <string name="sys_wn_v94_languages_body">Приложение теперь доступно на немецком, французском, испанском, итальянском и русском. Язык можно сменить в любой момент через шестерёнку на главном экране.</string>
+    <string name="sys_wn_v94_previews_title">Полный просмотр огромных моделей</string>
+    <string name="sys_wn_v94_previews_body">Предпросмотр очень больших файлов G-code теперь доходит до верха модели и не обрезается.</string>
+    <string name="sys_wn_v93_anycubic_title">Исправлен режим LAN для Anycubic</string>
+    <string name="sys_wn_v93_anycubic_body">Kobra 3, S1 и X снова находятся в вашей сети Wi-Fi, а камера, температуры и печать работают в режиме LAN. Ложное предупреждение о нагреве сопла тоже исчезло.</string>
     <string name="sys_wn_v89_fixes_title">Исправления прогресса слайсинга и черновой башни</string>
     <string name="sys_wn_v89_fixes_body">Прогресс теперь обновляется в реальном времени при слайсинге больших многоцветных моделей, а не замирает на 5 %. Улучшены размер черновой башни и её автоматическое размещение в области печати.</string>
     <string name="sys_wn_v88_orca25_title">Движок OrcaSlicer 2.5</string>

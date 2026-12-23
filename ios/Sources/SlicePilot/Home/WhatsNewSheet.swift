@@ -101,9 +101,10 @@ struct WhatsNewSheet: View {
     }
 
     private var subtitle: String {
-        if let previous = presentation.previousVersion {
-            return String(localized: "Updated from v\(previous) to v\(presentation.currentVersion)")
+        let current = WhatsNewCatalog.displayVersion(presentation.currentVersion)
+        if let previous = presentation.previousVersion.map(WhatsNewCatalog.displayVersion), previous != current {
+            return String(localized: "Updated from v\(previous) to v\(current)")
         }
-        return "SlicePilot v\(presentation.currentVersion)"
+        return "SlicePilot v\(current)"
     }
 }

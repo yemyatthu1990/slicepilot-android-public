@@ -11,7 +11,10 @@ struct SlicePilotApp: App {
         FirebaseTelemetry.configure()
         FirebaseTelemetry.logEvent("app_open", parameters: ["platform": "ios"])
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        whatsNew = version.isEmpty ? nil : WhatsNewStore().checkForLaunch(currentVersion: version)
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        whatsNew = version.isEmpty ? nil : WhatsNewStore().checkForLaunch(
+            currentVersion: WhatsNewCatalog.releaseID(version: version, build: build)
+        )
     }
 
     var body: some Scene {
@@ -279,7 +282,7 @@ struct RootView: View {
     private func dismissWhatsNew() {
         guard let shown = whatsNew else { return }
         WhatsNewStore().markSeen(shown.currentVersion)
-        FirebaseTelemetry.logEvent("whats_new_dismissed", parameters: ["version": shown.currentVersion, "platform": "ios"])
+        FirebaseTelemetry.logEvent("whats_new_dismissed", parameters: ["version": WhatsNewCatalog.displayVersion(shown.currentVersion), "platform": "ios"])
         whatsNew = nil
     }
 

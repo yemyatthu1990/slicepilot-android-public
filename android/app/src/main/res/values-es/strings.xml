@@ -947,6 +947,14 @@
     <string name="sys_text_on_plate">Esta cara apunta a la placa, así que el modelo se apoyaría sobre las letras en relieve. Graba en su lugar o gira el modelo.</string>
     <string name="sys_text_overhang">El texto en relieve en una cara orientada hacia abajo se imprime como voladizo. Activa los soportes o graba en su lugar.</string>
     <string name="sys_plate_n">Placa %1$d</string>
+    <string name="sys_wn_v94_sources_title">Modelos de Cults3D y PrintPal</string>
+    <string name="sys_wn_v94_sources_body">Explora y descarga modelos de Cults3D y PrintPal directamente en la app. PrintPal no necesita cuenta y Cults3D pide una gratuita al descargar.</string>
+    <string name="sys_wn_v94_languages_title">SlicePilot en tu idioma</string>
+    <string name="sys_wn_v94_languages_body">La app ya está en alemán, francés, español, italiano y ruso. Cambia de idioma cuando quieras con el engranaje de Inicio.</string>
+    <string name="sys_wn_v94_previews_title">Vistas previas completas de impresiones enormes</string>
+    <string name="sys_wn_v94_previews_body">Las vistas previas de G-code muy grandes llegan ahora hasta la parte superior de la impresión en lugar de cortarse.</string>
+    <string name="sys_wn_v93_anycubic_title">Modo LAN de Anycubic corregido</string>
+    <string name="sys_wn_v93_anycubic_body">Las Kobra 3, S1 y X vuelven a detectarse en tu Wi-Fi, y la cámara, las temperaturas y la impresión funcionan en modo LAN. También desaparece el falso aviso de calentamiento de la boquilla.</string>
     <string name="sys_wn_v89_fixes_title">Progreso de laminado y torre de purga corregidos</string>
     <string name="sys_wn_v89_fixes_body">El progreso se actualiza en directo al laminar modelos multicolor grandes en lugar de detenerse en el 5 %, y mejoran el tamaño y la colocación automática de la torre de purga dentro del área imprimible.</string>
     <string name="sys_wn_v88_orca25_title">Motor OrcaSlicer 2.5</string>

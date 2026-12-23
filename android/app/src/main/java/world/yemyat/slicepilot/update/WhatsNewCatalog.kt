@@ -25,6 +25,8 @@ enum class WhatsNewIcon {
     LAN_UPLOAD_PROGRESS,
     FILAMENT_PROFILE,
     PARAMETRIC_CUSTOMIZER,
+    MODEL_SOURCES,
+    LANGUAGES,
 }
 
 data class WhatsNewEntry(
@@ -62,6 +64,38 @@ object WhatsNewCatalog {
 
     val ENTRIES: List<WhatsNewEntry> =
         listOf(
+            WhatsNewEntry(
+                versionCode = 94,
+                versionLabel = "v1.22.1",
+                titleRes = R.string.sys_wn_v94_sources_title,
+                descriptionRes = R.string.sys_wn_v94_sources_body,
+                icon = WhatsNewIcon.MODEL_SOURCES,
+                badgeRes = R.string.sys_wn_badge_new,
+            ),
+            WhatsNewEntry(
+                versionCode = 94,
+                versionLabel = "v1.22.1",
+                titleRes = R.string.sys_wn_v94_languages_title,
+                descriptionRes = R.string.sys_wn_v94_languages_body,
+                icon = WhatsNewIcon.LANGUAGES,
+                badgeRes = R.string.sys_wn_badge_new,
+            ),
+            WhatsNewEntry(
+                versionCode = 94,
+                versionLabel = "v1.22.1",
+                titleRes = R.string.sys_wn_v94_previews_title,
+                descriptionRes = R.string.sys_wn_v94_previews_body,
+                icon = WhatsNewIcon.GCODE_PREVIEW,
+                badgeRes = R.string.sys_wn_badge_fixed,
+            ),
+            WhatsNewEntry(
+                versionCode = 93,
+                versionLabel = "v1.22.1",
+                titleRes = R.string.sys_wn_v93_anycubic_title,
+                descriptionRes = R.string.sys_wn_v93_anycubic_body,
+                icon = WhatsNewIcon.MULTI_PRINTER_LAN,
+                badgeRes = R.string.sys_wn_badge_fixed,
+            ),
             WhatsNewEntry(
                 versionCode = 89,
                 versionLabel = "v1.22.1",

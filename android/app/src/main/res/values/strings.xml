@@ -947,6 +947,14 @@
     <string name="sys_text_on_plate">This face points at the plate, so the model would stand on the raised letters. Engrave instead, or turn the model.</string>
     <string name="sys_text_overhang">Raised text on a face pointing down prints as overhangs. Turn on supports or engrave instead.</string>
     <string name="sys_plate_n">Plate %1$d</string>
+    <string name="sys_wn_v94_sources_title">Cults3D &amp; PrintPal Models</string>
+    <string name="sys_wn_v94_sources_body">Browse and download models from Cults3D and PrintPal right in the app. PrintPal needs no account, Cults3D asks for a free one when you download.</string>
+    <string name="sys_wn_v94_languages_title">SlicePilot in Your Language</string>
+    <string name="sys_wn_v94_languages_body">The app now speaks German, French, Spanish, Italian and Russian. Switch any time with the gear on Home.</string>
+    <string name="sys_wn_v94_previews_title">Full Previews for Huge Prints</string>
+    <string name="sys_wn_v94_previews_body">Very large G-code previews now reach the top of the print instead of being cut off.</string>
+    <string name="sys_wn_v93_anycubic_title">Anycubic LAN Mode Fixed</string>
+    <string name="sys_wn_v93_anycubic_body">Kobra 3, S1 and X printers are found on your Wi-Fi again, with camera, temperatures and printing working in LAN mode. The false nozzle heating warning is gone too.</string>
     <string name="sys_wn_v89_fixes_title">Slicing Progress &amp; Prime Tower Fixes</string>
     <string name="sys_wn_v89_fixes_body">Added live progress updates while slicing large multi-colour models instead of pausing at 5%, and improved prime tower sizing and automatic placement inside the printable area.</string>
     <string name="sys_wn_v88_orca25_title">OrcaSlicer 2.5 Engine</string>

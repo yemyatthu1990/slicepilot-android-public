@@ -947,6 +947,14 @@
     <string name="sys_text_on_plate">Diese Fläche zeigt zur Platte, das Modell würde auf den erhabenen Buchstaben stehen. Graviere stattdessen oder dreh das Modell.</string>
     <string name="sys_text_overhang">Erhabener Text auf einer nach unten zeigenden Fläche wird als Überhang gedruckt. Aktiviere Stützen oder graviere stattdessen.</string>
     <string name="sys_plate_n">Platte %1$d</string>
+    <string name="sys_wn_v94_sources_title">Modelle von Cults3D &amp; PrintPal</string>
+    <string name="sys_wn_v94_sources_body">Modelle von Cults3D und PrintPal direkt in der App durchsuchen und herunterladen. PrintPal braucht kein Konto, Cults3D fragt beim Download nach einem kostenlosen.</string>
+    <string name="sys_wn_v94_languages_title">SlicePilot in deiner Sprache</string>
+    <string name="sys_wn_v94_languages_body">Die App gibt es jetzt auch auf Deutsch, Französisch, Spanisch, Italienisch und Russisch. Umschalten geht jederzeit über das Zahnrad auf der Startseite.</string>
+    <string name="sys_wn_v94_previews_title">Volle Vorschau für riesige Drucke</string>
+    <string name="sys_wn_v94_previews_body">Sehr große G-Code-Vorschauen reichen jetzt bis zur Oberkante des Drucks, statt abgeschnitten zu werden.</string>
+    <string name="sys_wn_v93_anycubic_title">Anycubic-LAN-Modus behoben</string>
+    <string name="sys_wn_v93_anycubic_body">Kobra 3, S1 und X werden wieder im WLAN gefunden, und Kamera, Temperaturen und Drucken funktionieren im LAN-Modus. Auch die falsche Warnung zum Aufheizen der Düse ist weg.</string>
     <string name="sys_wn_v89_fixes_title">Slicing-Fortschritt &amp; Prime-Tower-Fixes</string>
     <string name="sys_wn_v89_fixes_body">Beim Slicen großer mehrfarbiger Modelle wird der Fortschritt jetzt live angezeigt, statt bei 5 % zu hängen. Außerdem passen Größe und automatische Platzierung des Prime Towers besser in den Druckbereich.</string>
     <string name="sys_wn_v88_orca25_title">OrcaSlicer-2.5-Engine</string>

@@ -94,11 +94,12 @@ DESKTOP-CLASS ON-DEVICE SLICING ENGINE
 SlicePilot is an independent app. SlicePilot is not affiliated with, endorsed by, or sponsored by MakerWorld, Bambu Lab, Printables, Prusa Research, Thingiverse, Nexprint, OpenCentauri, or Elegoo. All trademarks belong to their respective owners.
 
 ## What's new (1.22.1)
-• Anycubic Kobra 3 / S1 / X LAN mode fixed: discovery, camera, temperatures and printing, plus no false nozzle-heating warning
-• Live slicing progress for meshes and multi-colour models instead of pausing at 5%
-• Smarter prime tower: auto-shifts models, never overlaps them, and warns before slicing if it won't fit
-• Fixed oversized prime towers on Elegoo Centauri Carbon / Carbon 2 profiles
-• Scrollable filament chips
+• New model sources: Cults3D and PrintPal
+• SlicePilot now speaks German, French, Spanish, Italian and Russian
+• Anycubic Kobra 3 / S1 / X LAN mode fixed: discovery, camera, temperatures and printing
+• Very large G-code previews are no longer cut off at the top
+• Live slicing progress instead of pausing at 5%
+• Smarter prime tower that makes room for itself and never overlaps models
 
 ## What's new (1.22.0)
 • Slicing engine upgraded to OrcaSlicer 2.5.4

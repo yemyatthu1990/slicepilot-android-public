@@ -2,7 +2,9 @@ import Foundation
 
 /// Port of Android `update/WhatsNewCatalog.kt`. iOS keys entries by marketing version
 /// (`CFBundleShortVersionString`) instead of Android's integer `versionCode`, because the iOS
-/// build number is the CI run number and says nothing about features.
+/// build number is the CI run number and says nothing about features. A later TestFlight build of
+/// the same version adds its build number as a fourth part ("1.22.1.42"), so testers who already
+/// opened that version still see what the new build brought.
 public struct WhatsNewEntry: Equatable, Sendable {
     public let version: String
     public let title: String
@@ -29,6 +31,27 @@ public struct WhatsNewPresentation: Equatable, Sendable {
 public enum WhatsNewCatalog {
     /// Newest first.
     public static let entries: [WhatsNewEntry] = [
+        WhatsNewEntry(
+            version: "1.22.1.42",
+            title: String(localized: "Cults3D & PrintPal Models"),
+            description: String(localized: "Browse and download models from Cults3D and PrintPal right in the app. PrintPal needs no account, Cults3D asks for a free one when you download."),
+            symbol: "magnifyingglass",
+            badge: String(localized: "NEW")
+        ),
+        WhatsNewEntry(
+            version: "1.22.1.42",
+            title: String(localized: "SlicePilot in Your Language"),
+            description: String(localized: "The app now speaks German, French, Spanish, Italian and Russian. Switch any time with the gear on Home."),
+            symbol: "globe",
+            badge: String(localized: "NEW")
+        ),
+        WhatsNewEntry(
+            version: "1.22.1.41",
+            title: String(localized: "Anycubic LAN Mode Fixed"),
+            description: String(localized: "Kobra 3, S1 and X printers are found on your Wi-Fi again, with camera, temperatures and printing working in LAN mode. The false nozzle heating warning is gone too."),
+            symbol: "wifi",
+            badge: String(localized: "FIXED")
+        ),
         WhatsNewEntry(
             version: "1.22.1",
             title: String(localized: "Slicing Progress & Prime Tower Fixes"),
@@ -107,6 +130,18 @@ public enum WhatsNewCatalog {
             badge: String(localized: "IMPROVED")
         ),
     ]
+
+    /// The version the catalog is resolved against: "1.22.1" build "42" becomes "1.22.1.42".
+    public static func releaseID(version: String, build: String?) -> String {
+        guard let build, Int(build) != nil else { return version }
+        let parts = version.split(separator: ".").map(String.init)
+        return (parts + Array(repeating: "0", count: max(0, 3 - parts.count)) + [build]).joined(separator: ".")
+    }
+
+    /// A release id without its build part, as shown to people.
+    public static func displayVersion(_ releaseID: String) -> String {
+        releaseID.split(separator: ".").prefix(3).joined(separator: ".")
+    }
 
     /// Numeric dotted-version comparison ("1.10.0" > "1.9.2"); non-numeric parts count as 0.
     public static func compare(_ a: String, _ b: String) -> ComparisonResult {

@@ -947,6 +947,14 @@
     <string name="sys_text_on_plate">Cette face est tournée vers le plateau : le modèle reposerait sur les lettres en relief. Gravez plutôt, ou tournez le modèle.</string>
     <string name="sys_text_overhang">Un texte en relief sur une face tournée vers le bas s\'imprime en surplomb. Activez les supports ou gravez plutôt.</string>
     <string name="sys_plate_n">Plateau %1$d</string>
+    <string name="sys_wn_v94_sources_title">Modèles Cults3D et PrintPal</string>
+    <string name="sys_wn_v94_sources_body">Parcourez et téléchargez des modèles de Cults3D et PrintPal directement dans l\'app. PrintPal ne demande aucun compte, Cults3D en demande un gratuit au téléchargement.</string>
+    <string name="sys_wn_v94_languages_title">SlicePilot dans votre langue</string>
+    <string name="sys_wn_v94_languages_body">L\'app est maintenant disponible en allemand, français, espagnol, italien et russe. Changez de langue à tout moment avec l\'engrenage de l\'accueil.</string>
+    <string name="sys_wn_v94_previews_title">Aperçus complets des très grandes impressions</string>
+    <string name="sys_wn_v94_previews_body">Les très grands aperçus G-code vont maintenant jusqu\'en haut de l\'impression au lieu d\'être coupés.</string>
+    <string name="sys_wn_v93_anycubic_title">Mode LAN Anycubic corrigé</string>
+    <string name="sys_wn_v93_anycubic_body">Les Kobra 3, S1 et X sont de nouveau détectées sur votre Wi-Fi, et la caméra, les températures et l\'impression fonctionnent en mode LAN. La fausse alerte de chauffe de la buse a aussi disparu.</string>
     <string name="sys_wn_v89_fixes_title">Progression du tranchage et tour de purge corrigées</string>
     <string name="sys_wn_v89_fixes_body">La progression s\'affiche en direct lors du tranchage de grands modèles multicolores au lieu de rester bloquée à 5 %, et la taille ainsi que le placement automatique de la tour de purge dans la zone imprimable sont améliorés.</string>
     <string name="sys_wn_v88_orca25_title">Moteur OrcaSlicer 2.5</string>

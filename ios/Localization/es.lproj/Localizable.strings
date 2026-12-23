@@ -922,6 +922,12 @@
 "Slicer printer profile" = "Perfil de impresora slicer";
 "Slicer profile" = "Perfil de slicer";
 "Slicing" = "Laminando";
+"Cults3D & PrintPal Models" = "Modelos de Cults3D y PrintPal";
+"Browse and download models from Cults3D and PrintPal right in the app. PrintPal needs no account, Cults3D asks for a free one when you download." = "Explora y descarga modelos de Cults3D y PrintPal directamente en la app. PrintPal no necesita cuenta y Cults3D pide una gratuita al descargar.";
+"SlicePilot in Your Language" = "SlicePilot en tu idioma";
+"The app now speaks German, French, Spanish, Italian and Russian. Switch any time with the gear on Home." = "La app ya está en alemán, francés, español, italiano y ruso. Cambia de idioma cuando quieras con el engranaje de Inicio.";
+"Anycubic LAN Mode Fixed" = "Modo LAN de Anycubic corregido";
+"Kobra 3, S1 and X printers are found on your Wi-Fi again, with camera, temperatures and printing working in LAN mode. The false nozzle heating warning is gone too." = "Las Kobra 3, S1 y X vuelven a detectarse en tu Wi-Fi, y la cámara, las temperaturas y la impresión funcionan en modo LAN. También desaparece el falso aviso de calentamiento de la boquilla.";
 "Slicing Progress & Prime Tower Fixes" = "Progreso de laminado y torre de purga corregidos";
 "Slicing complete" = "Laminado completado";
 "Slicing engine missing" = "Falta el motor de laminado";
