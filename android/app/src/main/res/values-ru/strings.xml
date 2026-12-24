@@ -1039,6 +1039,9 @@
     <string name="ui_full_support">Вся поддержка</string>
     <string name="ui_supports_bed_not_model">Поддержки от стола, не от модели</string>
     <string name="ui_supports_overhangs_anywhere">Поддержка нависаний везде</string>
+    <string name="ui_reinforce_prime_tower">Усилить черновую башню</string>
+    <string name="ui_wall_in_model_material">Стенка из материала модели</string>
+    <string name="ui_reinforce_prime_tower_help">Внешняя стенка печатается одним материалом снизу доверху, и башня реже ломается. Полезно для материалов, которые не сцепляются друг с другом, например PLA и PETG. Расходует чуть больше филамента.</string>
     <string name="ui_pick_multicolour_to_edit_pairs">Выберите многоцветную модель или катушку поддержки, чтобы править пары</string>
     <string name="ui_computed_for_each_pair">Рассчитано для каждой пары цветов</string>
     <string name="ui_remove_preset_confirm">Удалить «%1$s» из сохранённых пресетов?</string>

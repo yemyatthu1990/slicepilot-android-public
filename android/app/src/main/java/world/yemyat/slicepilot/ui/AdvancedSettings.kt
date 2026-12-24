@@ -242,6 +242,18 @@ fun AdvancedSettingsSheet(
                                 current = if (config.supportInterfaceOnly) interfaceOnlyLabel else fullSupportLabel,
                                 onSelect = { vm.setSupportInterfaceOnly(it == interfaceOnlyLabel) },
                             )
+                            SwitchRow(
+                                icon = Icons.Filled.Build,
+                                title = stringResource(R.string.ui_reinforce_prime_tower),
+                                subtitle = stringResource(R.string.ui_wall_in_model_material),
+                                checked = config.towerWallInModelMaterial,
+                                onCheckedChange = { vm.setTowerWallInModelMaterial(it) },
+                            )
+                            Text(
+                                stringResource(R.string.ui_reinforce_prime_tower_help),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                     StepperRow(

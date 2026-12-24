@@ -777,6 +777,7 @@ class AppViewModel(
                 supportFilamentTrayId = if (prefs.contains("cfg_support_tray")) prefs.getInt("cfg_support_tray", 0) else null,
                 supportFilamentCanvasId = if (prefs.contains("cfg_support_canvas")) prefs.getInt("cfg_support_canvas", 0) else null,
                 supportInterfaceOnly = prefs.getBoolean("cfg_support_interface_only", true),
+                towerWallInModelMaterial = prefs.getBoolean("cfg_tower_wall_model_material", false),
                 layerHeight = if (prefs.contains("cfg_layer_height")) prefs.getFloat("cfg_layer_height", 0.2f) else null,
                 wallLoops = if (prefs.contains("cfg_wall_loops")) prefs.getInt("cfg_wall_loops", 2) else null,
                 topShellLayers = if (prefs.contains("cfg_top_shells")) prefs.getInt("cfg_top_shells", 4) else null,
@@ -4739,6 +4740,10 @@ class AppViewModel(
         updateConfig(_config.value.copy(supportInterfaceOnly = v))
     }
 
+    fun setTowerWallInModelMaterial(v: Boolean) {
+        updateConfig(_config.value.copy(towerWallInModelMaterial = v))
+    }
+
     /**
      * Multi-material support spool (CC2 / CC1 Canvas): print support interfaces (or full supports)
      * from [opt]'s filament tray; null prints supports "same as model".
@@ -5524,6 +5529,7 @@ class AppViewModel(
         e.putBoolean("cfg_ironing", newConfig.ironing)
         e.putBoolean("cfg_support_plate_only", newConfig.supportOnPlateOnly)
         e.putBoolean("cfg_support_interface_only", newConfig.supportInterfaceOnly)
+        e.putBoolean("cfg_tower_wall_model_material", newConfig.towerWallInModelMaterial)
         newConfig.supportThresholdAngle?.let { e.putInt("cfg_support_angle", it) } ?: e.remove("cfg_support_angle")
         newConfig.supportZDistance?.let { e.putFloat("cfg_support_z_distance", it) } ?: e.remove("cfg_support_z_distance")
         newConfig.wallSpeed?.let { e.putInt("cfg_wall_speed", it) } ?: e.remove("cfg_wall_speed")
@@ -5628,7 +5634,12 @@ class AppViewModel(
                         if (cfg.supportStyle == "snug") appendLine("support_style=snug")
                     }
                     if (dualSupport) {
-                        append(buildSupportFilamentOverrides(interfaceOnly = cfg.supportInterfaceOnly))
+                        append(
+                            buildSupportFilamentOverrides(
+                                interfaceOnly = cfg.supportInterfaceOnly,
+                                towerWallInModelMaterial = cfg.towerWallInModelMaterial,
+                            ),
+                        )
                     } else {
                         appendLine("support_filament=0")
                         appendLine("support_interface_filament=0")

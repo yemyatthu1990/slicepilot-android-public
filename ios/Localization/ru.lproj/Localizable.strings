@@ -466,6 +466,7 @@
 "Keep in My models" = "Сохранить в «Мои модели»";
 "Keep printing" = "Продолжить печать";
 "Keep slicing" = "Продолжить слайсинг";
+"Keeps the outer wall in one material from bottom to top, so the tower is less likely to split. Use it for materials that don't bond, like PLA and PETG. Uses a little more filament." = "Внешняя стенка печатается одним материалом снизу доверху, и башня реже ломается. Полезно для материалов, которые не сцепляются друг с другом, например PLA и PETG. Расходует чуть больше филамента.";
 "LAN" = "LAN";
 "LAN Access Code (8 chars)" = "Код доступа LAN (8 символов)";
 "LAN setup" = "Настройка LAN";
@@ -797,6 +798,7 @@
 "Refresh Bambu printers" = "Обновить принтеры Bambu";
 "Refresh Elegoo printers" = "Обновить принтеры Elegoo";
 "Registering print job…" = "Регистрация задания печати…";
+"Reinforce prime tower" = "Усилить черновую башню";
 "Remaining" = "Осталось";
 "Remember" = "Запомнить";
 "Remove" = "Убрать";
@@ -1115,6 +1117,7 @@
 "Waiting for printer video…" = "Ожидание видео с принтера…";
 "Wake the printer on your Wi-Fi, or sign in to the cloud — anything discovered shows up here, ready to connect." = "Включите принтер в Wi-Fi или войдите в облако — найденные принтеры появятся здесь.";
 "Wall %lld" = "Стенки %1$lld";
+"Wall in model material" = "Стенка из материала модели";
 "Wall loops" = "Стенки";
 "Wall speed" = "Скорость стенок";
 "We emailed a 6-digit verification code to %@." = "Мы отправили 6-значный код подтверждения на %@.";

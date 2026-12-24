@@ -1039,6 +1039,9 @@
     <string name="ui_full_support">Supporto completo</string>
     <string name="ui_supports_bed_not_model">Supporti dal piatto, non dal modello</string>
     <string name="ui_supports_overhangs_anywhere">Supporta sbalzi ovunque</string>
+    <string name="ui_reinforce_prime_tower">Rinforza torre di spurgo</string>
+    <string name="ui_wall_in_model_material">Parete in materiale del modello</string>
+    <string name="ui_reinforce_prime_tower_help">Mantiene la parete esterna in un solo materiale dal basso all\'alto, così la torre si spezza meno facilmente. Utile con materiali che non aderiscono tra loro, come PLA e PETG. Usa un po\' più di filamento.</string>
     <string name="ui_pick_multicolour_to_edit_pairs">Scegli un modello multicolore o una bobina di supporto per modificare le coppie</string>
     <string name="ui_computed_for_each_pair">Calcolato per ogni coppia di colori</string>
     <string name="ui_remove_preset_confirm">Rimuovere \"%1$s\" dai preset salvati?</string>

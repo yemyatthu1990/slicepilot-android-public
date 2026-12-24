@@ -42,6 +42,9 @@ public struct SliceConfig: Hashable, Sendable {
     public var supportFilamentCanvasId: Int?
     /// When true (default), use the support spool only on support interfaces to cut swaps & waste.
     public var supportInterfaceOnly: Bool = true
+    /// Print the prime tower's outer wall in the model filament on every layer. Off, the wall follows
+    /// whichever spool is loaded, and materials that don't bond (PLA + PETG) leave it weak at each swap.
+    public var towerWallInModelMaterial: Bool = false
     // Surfaces and strength (Advanced sheet); nil = the preset's value.
     public var layerHeight: Float?
     public var wallLoops: Int?
@@ -85,6 +88,7 @@ public struct SliceConfig: Hashable, Sendable {
         supportFilamentTrayId: Int? = nil,
         supportFilamentCanvasId: Int? = nil,
         supportInterfaceOnly: Bool = true,
+        towerWallInModelMaterial: Bool = false,
         layerHeight: Float? = nil,
         wallLoops: Int? = nil,
         topShellLayers: Int? = nil,
@@ -120,6 +124,7 @@ public struct SliceConfig: Hashable, Sendable {
         self.supportFilamentTrayId = supportFilamentTrayId
         self.supportFilamentCanvasId = supportFilamentCanvasId
         self.supportInterfaceOnly = supportInterfaceOnly
+        self.towerWallInModelMaterial = towerWallInModelMaterial
         self.layerHeight = layerHeight
         self.wallLoops = wallLoops
         self.topShellLayers = topShellLayers
@@ -268,7 +273,7 @@ func rewritingNozzleToken(in text: String, suffix: String) -> String {
 /// and then **removes** `support_material` and `support_interface` because
 /// the new slicer rejects those keys outright. In Swift that pattern needs no comment: the two
 /// removed keys were never fields on `SliceConfig`, so there is nothing stale to delete.
-public func buildSupportFilamentOverrides(interfaceOnly: Bool) -> String {
+public func buildSupportFilamentOverrides(interfaceOnly: Bool, towerWallInModelMaterial: Bool = false) -> String {
     var lines: [String]
     if interfaceOnly {
         lines = ["support_filament=0", "support_interface_filament=2"]
@@ -278,6 +283,8 @@ public func buildSupportFilamentOverrides(interfaceOnly: Bool) -> String {
     // Prime tower stabilises nozzle pressure after material swaps; `purge_in_prime_tower` stays
     // with the printer profile (0 on CC2, which flushes via M6211 into the waste chute).
     lines.append("enable_prime_tower=1")
+    // 1-based, and the model is always filament 1 here (support is 2); left out = engine picks.
+    if towerWallInModelMaterial { lines.append("wipe_tower_filament=1") }
     return lines.joined(separator: "\n") + "\n"
 }
 

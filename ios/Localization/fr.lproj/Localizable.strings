@@ -466,6 +466,7 @@
 "Keep in My models" = "Garder dans Mes modèles";
 "Keep printing" = "Continuer l'impression";
 "Keep slicing" = "Continuer le tranchage";
+"Keeps the outer wall in one material from bottom to top, so the tower is less likely to split. Use it for materials that don't bond, like PLA and PETG. Uses a little more filament." = "Garde la paroi extérieure dans un seul matériau de bas en haut, pour que la tour casse moins facilement. Utile avec des matériaux qui n'adhèrent pas entre eux, comme le PLA et le PETG. Utilise un peu plus de filament.";
 "LAN" = "LAN";
 "LAN Access Code (8 chars)" = "Code d'accès LAN (8 caractères)";
 "LAN setup" = "Configuration LAN";
@@ -797,6 +798,7 @@
 "Refresh Bambu printers" = "Actualiser les imprimantes Bambu";
 "Refresh Elegoo printers" = "Actualiser les imprimantes Elegoo";
 "Registering print job…" = "Enregistrement de la tâche d'impression…";
+"Reinforce prime tower" = "Renforcer la tour de purge";
 "Remaining" = "Restant";
 "Remember" = "Mémoriser";
 "Remove" = "Retirer";
@@ -1115,6 +1117,7 @@
 "Waiting for printer video…" = "En attente de la vidéo…";
 "Wake the printer on your Wi-Fi, or sign in to the cloud — anything discovered shows up here, ready to connect." = "Allumez l'imprimante sur le Wi-Fi ou connectez-vous au cloud — elle apparaîtra ici.";
 "Wall %lld" = "Parois %1$lld";
+"Wall in model material" = "Paroi en matériau du modèle";
 "Wall loops" = "Périmètres";
 "Wall speed" = "Vitesse des parois";
 "We emailed a 6-digit verification code to %@." = "Nous avons envoyé un code de vérification à 6 chiffres à %@.";

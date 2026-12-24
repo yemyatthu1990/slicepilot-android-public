@@ -73,4 +73,19 @@ class SupportMaterialConfigTest {
         assertTrue(full.contains("support_interface_filament=2"))
         assertTrue(full.contains("enable_prime_tower=1"))
     }
+
+    @Test
+    fun towerWallStaysInModelFilamentOnlyWhenAskedFor() {
+        // Off by default, and off must not write the key: the engine's own choice stays in charge.
+        assertFalse(buildSupportFilamentOverrides(interfaceOnly = true).contains("wipe_tower_filament"))
+        assertFalse(SliceConfig().towerWallInModelMaterial)
+
+        for (interfaceOnly in listOf(true, false)) {
+            val lines = buildSupportFilamentOverrides(interfaceOnly, towerWallInModelMaterial = true).lines()
+            // The model is filament 1 and the support spool filament 2 (values are 1-based).
+            assertTrue("wipe_tower_filament=1" in lines)
+            assertTrue("support_interface_filament=2" in lines)
+            assertTrue("enable_prime_tower=1" in lines)
+        }
+    }
 }

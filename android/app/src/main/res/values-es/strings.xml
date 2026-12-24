@@ -1039,6 +1039,9 @@
     <string name="ui_full_support">Soporte completo</string>
     <string name="ui_supports_bed_not_model">Soportes desde la cama, no el modelo</string>
     <string name="ui_supports_overhangs_anywhere">Soporta voladizos en cualquier parte</string>
+    <string name="ui_reinforce_prime_tower">Reforzar torre de purga</string>
+    <string name="ui_wall_in_model_material">Pared en material del modelo</string>
+    <string name="ui_reinforce_prime_tower_help">Mantiene la pared exterior en un solo material de abajo arriba, para que la torre no se parta tan fácilmente. Útil con materiales que no se adhieren entre sí, como PLA y PETG. Usa algo más de filamento.</string>
     <string name="ui_pick_multicolour_to_edit_pairs">Elige un modelo multicolor o una bobina de soporte para editar pares</string>
     <string name="ui_computed_for_each_pair">Calculado para cada par de colores</string>
     <string name="ui_remove_preset_confirm">¿Quitar \"%1$s\" de tus preajustes guardados?</string>

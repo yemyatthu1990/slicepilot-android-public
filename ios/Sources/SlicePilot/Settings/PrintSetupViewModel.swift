@@ -179,6 +179,7 @@ final class PrintSetupViewModel: ObservableObject {
         static let supportEnabled = "slicepilot.support_enabled"
         static let supportStyle = "slicepilot.support_style"
         static let supportOnPlateOnly = "slicepilot.support_plate_only"
+        static let towerWallInModelMaterial = "slicepilot.tower_wall_model_material"
         static let adhesion = "slicepilot.adhesion"
         static let seamPosition = "slicepilot.seam_position"
         static let ironing = "slicepilot.ironing"
@@ -236,6 +237,7 @@ final class PrintSetupViewModel: ObservableObject {
         if defaults.object(forKey: Prefs.supportOnPlateOnly) != nil {
             initial.supportOnPlateOnly = defaults.bool(forKey: Prefs.supportOnPlateOnly)
         }
+        initial.towerWallInModelMaterial = defaults.bool(forKey: Prefs.towerWallInModelMaterial)
         if let adhesion = defaults.string(forKey: Prefs.adhesion) {
             initial.adhesion = adhesion
         }
@@ -703,6 +705,7 @@ final class PrintSetupViewModel: ObservableObject {
         d.set(next.supportEnabled, forKey: Prefs.supportEnabled)
         d.set(next.supportStyle, forKey: Prefs.supportStyle)
         d.set(next.supportOnPlateOnly, forKey: Prefs.supportOnPlateOnly)
+        d.set(next.towerWallInModelMaterial, forKey: Prefs.towerWallInModelMaterial)
         d.set(next.adhesion, forKey: Prefs.adhesion)
         d.set(next.seamPosition, forKey: Prefs.seamPosition)
         d.set(next.ironing, forKey: Prefs.ironing)
@@ -865,6 +868,11 @@ final class PrintSetupViewModel: ObservableObject {
     /// `setSupportInterfaceOnly(_:)` - "Interface only" vs "Full support".
     func setSupportInterfaceOnly(_ value: Bool) {
         mutate { $0.supportInterfaceOnly = value }
+    }
+
+    /// `setTowerWallInModelMaterial(_:)` - one material for the prime tower's outer wall.
+    func setTowerWallInModelMaterial(_ value: Bool) {
+        mutate { $0.towerWallInModelMaterial = value }
     }
 
     /// `resetOverrides(vm)` (`AdvancedSettings.kt:393`) - back to "the preset decides everything".
@@ -1471,8 +1479,10 @@ final class PrintSetupViewModel: ObservableObject {
                 }
             }
             if dualSupport {
-                let sup = buildSupportFilamentOverrides(interfaceOnly: cfg.supportInterfaceOnly)
-                    .trimmingCharacters(in: .newlines)
+                let sup = buildSupportFilamentOverrides(
+                    interfaceOnly: cfg.supportInterfaceOnly,
+                    towerWallInModelMaterial: cfg.towerWallInModelMaterial
+                ).trimmingCharacters(in: .newlines)
                 if !sup.isEmpty { lines.append(sup) }
             } else {
                 lines.append("support_filament=0")

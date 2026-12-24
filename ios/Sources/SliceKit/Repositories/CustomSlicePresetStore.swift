@@ -17,6 +17,9 @@ public struct CustomSlicePreset: Codable, Hashable, Identifiable, Sendable {
     public let supportStyle: String
     public let supportOnPlateOnly: Bool
     public let supportInterfaceOnly: Bool
+    /// Optional because presets saved before this setting existed lack the key: a required field would
+    /// fail the whole list's decode, and `load()` would then drop every saved preset.
+    public let towerWallInModelMaterial: Bool?
     public let layerHeight: Float?
     public let wallLoops: Int?
     public let topShellLayers: Int?
@@ -46,6 +49,7 @@ public struct CustomSlicePreset: Codable, Hashable, Identifiable, Sendable {
         self.supportStyle = config.supportStyle
         self.supportOnPlateOnly = config.supportOnPlateOnly
         self.supportInterfaceOnly = config.supportInterfaceOnly
+        self.towerWallInModelMaterial = config.towerWallInModelMaterial
         self.layerHeight = config.layerHeight
         self.wallLoops = config.wallLoops
         self.topShellLayers = config.topShellLayers
@@ -68,6 +72,7 @@ public struct CustomSlicePreset: Codable, Hashable, Identifiable, Sendable {
         supportStyle == config.supportStyle &&
         supportOnPlateOnly == config.supportOnPlateOnly &&
         supportInterfaceOnly == config.supportInterfaceOnly &&
+        (towerWallInModelMaterial ?? false) == config.towerWallInModelMaterial &&
         layerHeight == config.layerHeight &&
         wallLoops == config.wallLoops &&
         topShellLayers == config.topShellLayers &&
@@ -91,6 +96,7 @@ public struct CustomSlicePreset: Codable, Hashable, Identifiable, Sendable {
         next.supportStyle = supportStyle
         next.supportOnPlateOnly = supportOnPlateOnly
         next.supportInterfaceOnly = supportInterfaceOnly
+        next.towerWallInModelMaterial = towerWallInModelMaterial ?? false
         next.layerHeight = layerHeight
         next.wallLoops = wallLoops
         next.topShellLayers = topShellLayers

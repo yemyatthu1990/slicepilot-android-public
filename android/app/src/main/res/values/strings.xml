@@ -1039,6 +1039,9 @@
     <string name="ui_full_support">Full support</string>
     <string name="ui_supports_bed_not_model">Supports the bed, not the model</string>
     <string name="ui_supports_overhangs_anywhere">Supports overhangs anywhere</string>
+    <string name="ui_reinforce_prime_tower">Reinforce prime tower</string>
+    <string name="ui_wall_in_model_material">Wall in model material</string>
+    <string name="ui_reinforce_prime_tower_help">Keeps the outer wall in one material from bottom to top, so the tower is less likely to split. Use it for materials that don\'t bond, like PLA and PETG. Uses a little more filament.</string>
     <string name="ui_pick_multicolour_to_edit_pairs">Pick a multi-colour model or a support spool to edit pairs</string>
     <string name="ui_computed_for_each_pair">Computed for each colour pair</string>
     <string name="ui_remove_preset_confirm">Remove \"%1$s\" from your saved presets?</string>

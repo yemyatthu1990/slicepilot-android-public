@@ -22,6 +22,7 @@ class CustomSlicePresetStoreTest {
                 supportStyle = "trees",
                 supportOnPlateOnly = true,
                 supportInterfaceOnly = false,
+                towerWallInModelMaterial = true,
                 supportThresholdAngle = 35,
                 supportZDistance = 0.24f,
                 layerHeight = 0.16f,
@@ -111,6 +112,17 @@ class CustomSlicePresetStoreTest {
 
         reloaded.delete(updated.id)
         assertTrue(reloaded.presets.value.isEmpty())
+    }
+
+    @Test
+    fun presetSavedBeforeTowerWallSettingLoadsWithItOff() {
+        val old = """[{"id":"p1","name":"Old","createdAt":1,"supportEnabled":true,"supportInterfaceOnly":true}]"""
+        val preset = CustomSlicePresetStore.decode(old).single()
+        assertFalse(preset.towerWallInModelMaterial)
+
+        val on = SliceConfig(supportEnabled = true, towerWallInModelMaterial = true)
+        assertFalse(preset.matches(on))
+        assertFalse(preset.applyTo(on).towerWallInModelMaterial)
     }
 
     @Test

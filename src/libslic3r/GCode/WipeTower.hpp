@@ -527,6 +527,7 @@ private:
     bool               m_tower_framework{false};
     bool               m_need_reverse_travel{false};
     bool               m_enable_tower_interface_features{false};
+    int                m_wipe_tower_filament{0}; // 1-based config value, 0 means auto
 	// G-code generator parameters.
     // BBS: remove useless config
     //float           m_cooling_tube_retraction   = 0.f;

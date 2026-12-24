@@ -230,6 +230,18 @@ struct AdvancedSettingsSheet: View {
                                     current: config.supportInterfaceOnly ? interfaceOnly : fullSupport,
                                     onSelect: { vm.setSupportInterfaceOnly($0 == interfaceOnly) }
                                 )
+                                SwitchRow(
+                                    icon: "wrench.and.screwdriver.fill",
+                                    title: String(localized: "Reinforce prime tower"),
+                                    subtitle: String(localized: "Wall in model material"),
+                                    checked: config.towerWallInModelMaterial,
+                                    onCheckedChange: { reinforced in
+                                        Task { @MainActor in vm.setTowerWallInModelMaterial(reinforced) }
+                                    }
+                                )
+                                Text("Keeps the outer wall in one material from bottom to top, so the tower is less likely to split. Use it for materials that don't bond, like PLA and PETG. Uses a little more filament.")
+                                    .styled(Typography.bodySmall)
+                                    .foregroundStyle(colors.onSurfaceVariant)
                             }
                         }
                         StepperRow(

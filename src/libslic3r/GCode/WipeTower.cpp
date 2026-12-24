@@ -2024,6 +2024,7 @@ WipeTower::WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origi
     m_hotend_heating_rate            = config.hotend_heating_rate.values;
     m_hotend_cooling_rate            = config.hotend_cooling_rate.values;
     m_flat_ironing = (m_flat_ironing && m_use_gap_wall);
+    m_wipe_tower_filament            = config.wipe_tower_filament.value;
     // Orca: default/initial-layer/travel acceleration are object-scope options here (PrintConfig
     // members in BBS), so Print pushes the resolved columns in via set_accelerations() instead of
     // the ctor reading them from config.
@@ -2083,9 +2084,10 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
     m_filpar.push_back(FilamentParameters());
 
     m_filpar[idx].material = config.filament_type.get_at(idx);
-    // Orca: wipe_tower_filament (issue #10971) forces a specific filament to print the tower wall by
-    // marking every other filament as "soluble"; 0 keeps the plain per-filament soluble flag.
-    m_filpar[idx].is_soluble = config.wipe_tower_filament == 0 ? config.filament_soluble.get_at(idx) : (idx != size_t(config.wipe_tower_filament - 1));
+    // SlicePilot: Orca marks every filament but wipe_tower_filament as "soluble" here to steer the wall
+    // (issue #10971), but generate_new() never reads that flag for the wall - it only turned the tower's
+    // sparse infill solid. get_wall_filament_for_all_layer() honours the option directly instead.
+    m_filpar[idx].is_soluble = config.filament_soluble.get_at(idx);
     // BBS
     m_filpar[idx].is_support = config.filament_is_support.get_at(idx);
     m_filpar[idx].nozzle_temperature = config.nozzle_temperature.get_at(idx);
@@ -4871,6 +4873,11 @@ void WipeTower::plan_tower_new()
 
 int WipeTower::get_wall_filament_for_all_layer()
 {
+    // SlicePilot: wipe_tower_filament names the wall filament outright, as it does in WipeTower2. The
+    // most-used rule below can settle on the support filament (full supports under a PETG model).
+    if (m_wipe_tower_filament > 0 && m_wipe_tower_filament <= int(m_filpar.size()))
+        return m_wipe_tower_filament - 1;
+
     std::map<int, int> category_counts;
     std::map<int, int> filament_counts;
     int current_tool = m_current_tool;

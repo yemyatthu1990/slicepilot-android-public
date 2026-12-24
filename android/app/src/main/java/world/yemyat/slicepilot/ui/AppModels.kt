@@ -19,6 +19,11 @@ data class SliceConfig(
     val supportFilamentCanvasId: Int? = null,
     /** When true (default), use the support spool only on support interfaces to cut swaps & waste. */
     val supportInterfaceOnly: Boolean = true,
+    /**
+     * Print the prime tower's outer wall in the model filament on every layer. Off, the wall follows
+     * whichever spool is loaded, and materials that don't bond (PLA + PETG) leave it weak at each swap.
+     */
+    val towerWallInModelMaterial: Boolean = false,
     val layerHeight: Float? = null,
     val wallLoops: Int? = null,
     val topShellLayers: Int? = null,
@@ -109,7 +114,10 @@ internal fun buildTemperatureOverrides(
     }
 }
 
-internal fun buildSupportFilamentOverrides(interfaceOnly: Boolean): String =
+internal fun buildSupportFilamentOverrides(
+    interfaceOnly: Boolean,
+    towerWallInModelMaterial: Boolean = false,
+): String =
     buildString {
         if (interfaceOnly) {
             appendLine("support_filament=0")
@@ -121,6 +129,8 @@ internal fun buildSupportFilamentOverrides(interfaceOnly: Boolean): String =
         // Prime tower stabilizes nozzle pressure after material swaps; let the printer profile
         // govern `purge_in_prime_tower` (0 on CC2, which flushes via M6211 into the waste chute).
         appendLine("enable_prime_tower=1")
+        // 1-based, and the model is always filament 1 here (support is 2); left out = engine picks.
+        if (towerWallInModelMaterial) appendLine("wipe_tower_filament=1")
     }
 
 /** The multiplier ladder the Advanced settings stepper walks (1.0 = computed volumes). */

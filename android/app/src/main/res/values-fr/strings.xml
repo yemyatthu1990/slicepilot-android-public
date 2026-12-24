@@ -1039,6 +1039,9 @@
     <string name="ui_full_support">Support complet</string>
     <string name="ui_supports_bed_not_model">Supports depuis le plateau, pas le modèle</string>
     <string name="ui_supports_overhangs_anywhere">Supporte les surplombs partout</string>
+    <string name="ui_reinforce_prime_tower">Renforcer la tour de purge</string>
+    <string name="ui_wall_in_model_material">Paroi en matériau du modèle</string>
+    <string name="ui_reinforce_prime_tower_help">Garde la paroi extérieure dans un seul matériau de bas en haut, pour que la tour casse moins facilement. Utile avec des matériaux qui n\'adhèrent pas entre eux, comme le PLA et le PETG. Utilise un peu plus de filament.</string>
     <string name="ui_pick_multicolour_to_edit_pairs">Choisissez un modèle multicolore ou une bobine de support pour modifier les paires</string>
     <string name="ui_computed_for_each_pair">Calculé pour chaque paire de couleurs</string>
     <string name="ui_remove_preset_confirm">Retirer « %1$s » de vos préréglages enregistrés ?</string>

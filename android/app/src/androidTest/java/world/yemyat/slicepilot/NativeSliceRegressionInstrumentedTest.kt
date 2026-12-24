@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import world.yemyat.slicepilot.ui.buildSupportFilamentOverrides
 import java.io.File
 
 /**
@@ -45,15 +46,75 @@ class NativeSliceRegressionInstrumentedTest {
         assertEquals(moves.toDouble(), counted.toDouble(), moves * 0.02)
     }
 
-    private fun slice(model: File, overrides: String): String {
+    /**
+     * "Reinforce prime tower" has to hold on both tower generators. Bambu and Qidi printers use WipeTower,
+     * which ignores `wipe_tower_filament` upstream: the setting only works through our patch there, so this
+     * fails if an engine update drops it. PETG with full PLA support is a case where it did nothing.
+     */
+    @Test
+    fun reinforcedPrimeTowerKeepsItsWallInTheModelFilament() {
+        val overrides =
+            "enable_support = 1\nsupport_type = normal(auto)\n" +
+                buildSupportFilamentOverrides(interfaceOnly = false, towerWallInModelMaterial = true)
+        val cases =
+            listOf(
+                Triple(PRINTER, listOf("Elegoo PLA @ECC2", "Elegoo PETG @ECC2"), PROCESS),
+                Triple("Bambu Lab X1 Carbon 0.4 nozzle", listOf("Bambu PETG HF @BBL X1C", "Bambu PLA Basic @BBL X1C"), "0.20mm Standard @BBL X1C"),
+            )
+        for ((printer, filaments, process) in cases) {
+            // A pillar with a wide slab on top, so both sides of the slab need support.
+            val model = writeBoxesStl("overhang.stl", ascii = false, floatArrayOf(-4f, -8f, 0f, 4f, 8f, 4.4f), floatArrayOf(-14f, -8f, 3.2f, 14f, 8f, 4.4f))
+            val (wall, used) = primeTowerTools(slice(model, overrides, printer, filaments, process))
+            assertEquals("$printer: both filaments should pass through the tower", setOf(0, 1), used)
+            assertEquals("$printer: tools printing the tower wall", setOf(0), wall)
+        }
+    }
+
+    /** Tools that print the prime tower's wall (its leftmost line on each layer), and all tools used in the tower. */
+    private fun primeTowerTools(gcode: String): Pair<Set<Int>, Set<Int>> {
+        val toolChange = Regex("""^T(\d{1,2})(?:\s|$)""")
+        val xWord = Regex(""" X(-?[\d.]+)""")
+        val extrudes = Regex(""" E\.?\d""")
+        var tool = 0
+        var layer = 0
+        var inTower = false
+        var x = 0f
+        val used = mutableSetOf<Int>()
+        val leftmost = mutableMapOf<Int, Pair<Float, Int>>()
+        for (line in gcode.lineSequence()) {
+            when {
+                line.startsWith(";TYPE:") || line.startsWith("; FEATURE:") -> inTower = line.endsWith("rime tower")
+                line.startsWith(";LAYER_CHANGE") || line.startsWith("; CHANGE_LAYER") -> layer++
+                line.startsWith("T") -> toolChange.find(line)?.let { tool = it.groupValues[1].toInt() }
+                line.startsWith("G1 ") || line.startsWith("G2 ") || line.startsWith("G3 ") -> {
+                    val to = xWord.find(line)?.groupValues?.get(1)?.toFloat() ?: x
+                    if (inTower && extrudes.containsMatchIn(line) && (" X" in line || " Y" in line)) {
+                        used += tool
+                        val left = minOf(x, to)
+                        if (left < (leftmost[layer]?.first ?: Float.MAX_VALUE)) leftmost[layer] = left to tool
+                    }
+                    x = to
+                }
+            }
+        }
+        return leftmost.values.map { it.second }.toSet() to used
+    }
+
+    private fun slice(
+        model: File,
+        overrides: String,
+        printer: String = PRINTER,
+        filaments: List<String> = listOf(FILAMENT),
+        process: String = PROCESS,
+    ): String {
         val out = File(context.cacheDir, model.nameWithoutExtension + ".gcode")
         try {
             val ok =
                 NativeLib.nativeSliceWithOverrides(
                     model.absolutePath,
-                    PRINTER,
-                    arrayOf(FILAMENT),
-                    PROCESS,
+                    printer,
+                    filaments.toTypedArray(),
+                    process,
                     overrides,
                     false,
                     out.absolutePath,
@@ -72,14 +133,23 @@ class NativeSliceRegressionInstrumentedTest {
         }
     }
 
-    private fun writeCubeStl(name: String, ascii: Boolean): File {
-        val v = listOf(
-            floatArrayOf(0f, 0f, 0f), floatArrayOf(20f, 0f, 0f), floatArrayOf(20f, 20f, 0f), floatArrayOf(0f, 20f, 0f),
-            floatArrayOf(0f, 0f, 20f), floatArrayOf(20f, 0f, 20f), floatArrayOf(20f, 20f, 20f), floatArrayOf(0f, 20f, 20f),
-        )
-        val t = listOf(0 to 2 to 1, 0 to 3 to 2, 4 to 5 to 6, 4 to 6 to 7, 0 to 1 to 5, 0 to 5 to 4,
-            1 to 2 to 6, 1 to 6 to 5, 2 to 3 to 7, 2 to 7 to 6, 3 to 0 to 4, 3 to 4 to 7)
-            .map { (ab, c) -> intArrayOf(ab.first, ab.second, c) }
+    private fun writeCubeStl(name: String, ascii: Boolean): File = writeBoxesStl(name, ascii, floatArrayOf(0f, 0f, 0f, 20f, 20f, 20f))
+
+    /** Each box is x0, y0, z0, x1, y1, z1. */
+    private fun writeBoxesStl(name: String, ascii: Boolean, vararg boxes: FloatArray): File {
+        val v = boxes.flatMap { box ->
+            val (x0, y0, z0) = box
+            val (x1, y1, z1) = box.drop(3)
+            listOf(
+                floatArrayOf(x0, y0, z0), floatArrayOf(x1, y0, z0), floatArrayOf(x1, y1, z0), floatArrayOf(x0, y1, z0),
+                floatArrayOf(x0, y0, z1), floatArrayOf(x1, y0, z1), floatArrayOf(x1, y1, z1), floatArrayOf(x0, y1, z1),
+            )
+        }
+        val t = boxes.indices.flatMap { box ->
+            listOf(0 to 2 to 1, 0 to 3 to 2, 4 to 5 to 6, 4 to 6 to 7, 0 to 1 to 5, 0 to 5 to 4,
+                1 to 2 to 6, 1 to 6 to 5, 2 to 3 to 7, 2 to 7 to 6, 3 to 0 to 4, 3 to 4 to 7)
+                .map { (ab, c) -> intArrayOf(ab.first + 8 * box, ab.second + 8 * box, c + 8 * box) }
+        }
         val file = File(context.cacheDir, name)
         if (ascii) {
             file.writeText(buildString {

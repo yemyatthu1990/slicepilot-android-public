@@ -21,6 +21,7 @@ data class CustomSlicePreset(
     val supportStyle: String = "grid",
     val supportOnPlateOnly: Boolean = false,
     val supportInterfaceOnly: Boolean = true,
+    val towerWallInModelMaterial: Boolean = false,
     val supportThresholdAngle: Int? = null,
     val supportZDistance: Float? = null,
     val layerHeight: Float? = null,
@@ -46,6 +47,7 @@ data class CustomSlicePreset(
             supportStyle = supportStyle,
             supportOnPlateOnly = supportOnPlateOnly,
             supportInterfaceOnly = supportInterfaceOnly,
+            towerWallInModelMaterial = towerWallInModelMaterial,
             supportThresholdAngle = supportThresholdAngle,
             supportZDistance = supportZDistance,
             layerHeight = layerHeight,
@@ -71,6 +73,7 @@ data class CustomSlicePreset(
             config.supportStyle == supportStyle &&
             config.supportOnPlateOnly == supportOnPlateOnly &&
             config.supportInterfaceOnly == supportInterfaceOnly &&
+            config.towerWallInModelMaterial == towerWallInModelMaterial &&
             config.supportThresholdAngle == supportThresholdAngle &&
             config.supportZDistance == supportZDistance &&
             config.layerHeight == layerHeight &&
@@ -104,6 +107,7 @@ data class CustomSlicePreset(
                 supportStyle = config.supportStyle,
                 supportOnPlateOnly = config.supportOnPlateOnly,
                 supportInterfaceOnly = config.supportInterfaceOnly,
+                towerWallInModelMaterial = config.towerWallInModelMaterial,
                 supportThresholdAngle = config.supportThresholdAngle,
                 supportZDistance = config.supportZDistance,
                 layerHeight = config.layerHeight,
@@ -180,6 +184,7 @@ class CustomSlicePresetStore(
                         .put("supportStyle", p.supportStyle)
                         .put("supportOnPlateOnly", p.supportOnPlateOnly)
                         .put("supportInterfaceOnly", p.supportInterfaceOnly)
+                        .put("towerWallInModelMaterial", p.towerWallInModelMaterial)
                         .put("adhesion", p.adhesion)
                         .put("seamPosition", p.seamPosition)
                         .put("ironing", p.ironing)
@@ -221,6 +226,7 @@ class CustomSlicePresetStore(
                             supportStyle = o.optString("supportStyle", "grid").ifBlank { "grid" },
                             supportOnPlateOnly = o.optBoolean("supportOnPlateOnly", false),
                             supportInterfaceOnly = o.optBoolean("supportInterfaceOnly", true),
+                            towerWallInModelMaterial = o.optBoolean("towerWallInModelMaterial", false),
                             supportThresholdAngle = o.optIntOrNull("supportThresholdAngle"),
                             supportZDistance = o.optFloatOrNull("supportZDistance"),
                             layerHeight = o.optFloatOrNull("layerHeight"),

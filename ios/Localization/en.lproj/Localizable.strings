@@ -466,6 +466,7 @@
 "Keep in My models" = "Keep in My models";
 "Keep printing" = "Keep printing";
 "Keep slicing" = "Keep slicing";
+"Keeps the outer wall in one material from bottom to top, so the tower is less likely to split. Use it for materials that don't bond, like PLA and PETG. Uses a little more filament." = "Keeps the outer wall in one material from bottom to top, so the tower is less likely to split. Use it for materials that don't bond, like PLA and PETG. Uses a little more filament.";
 "LAN" = "LAN";
 "LAN Access Code (8 chars)" = "LAN Access Code (8 chars)";
 "LAN setup" = "LAN setup";
@@ -797,6 +798,7 @@
 "Refresh Bambu printers" = "Refresh Bambu printers";
 "Refresh Elegoo printers" = "Refresh Elegoo printers";
 "Registering print job…" = "Registering print job…";
+"Reinforce prime tower" = "Reinforce prime tower";
 "Remaining" = "Remaining";
 "Remember" = "Remember";
 "Remove" = "Remove";
@@ -1115,6 +1117,7 @@
 "Waiting for printer video…" = "Waiting for printer video…";
 "Wake the printer on your Wi-Fi, or sign in to the cloud — anything discovered shows up here, ready to connect." = "Wake the printer on your Wi-Fi, or sign in to the cloud — anything discovered shows up here, ready to connect.";
 "Wall %lld" = "Wall %lld";
+"Wall in model material" = "Wall in model material";
 "Wall loops" = "Wall loops";
 "Wall speed" = "Wall speed";
 "We emailed a 6-digit verification code to %@." = "We emailed a 6-digit verification code to %@.";
