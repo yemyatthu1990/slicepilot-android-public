@@ -776,6 +776,7 @@ class AppViewModel(
                 supportFilamentColor = prefs.getString("cfg_support_color", null),
                 supportFilamentTrayId = if (prefs.contains("cfg_support_tray")) prefs.getInt("cfg_support_tray", 0) else null,
                 supportFilamentCanvasId = if (prefs.contains("cfg_support_canvas")) prefs.getInt("cfg_support_canvas", 0) else null,
+                supportFilamentType = prefs.getString("cfg_support_type", null),
                 supportInterfaceOnly = prefs.getBoolean("cfg_support_interface_only", true),
                 towerWallInModelMaterial = prefs.getBoolean("cfg_tower_wall_model_material", false),
                 layerHeight = if (prefs.contains("cfg_layer_height")) prefs.getFloat("cfg_layer_height", 0.2f) else null,
@@ -3157,7 +3158,13 @@ class AppViewModel(
             PrintSimStep(AppStrings.get(R.string.vm_step_starting), 1f, 800L),
         )
 
-    private fun currentPrintSlots(): List<world.yemyat.slicepilot.cloud.PrintSlot> {
+    /**
+     * The spool each tool of the G-code draws from. [filaments] is how many the file was sliced with
+     * (null = unknown): a one-filament file has no tool 1, whatever support spool is saved by now.
+     */
+    private fun currentPrintSlots(
+        filaments: Int? = _gcodeStats.value?.filamentCount,
+    ): List<world.yemyat.slicepilot.cloud.PrintSlot> {
         if (isMultiColourActive()) {
             val assignments = activeMultiColourAssignments()
             if (assignments.size > 1) {
@@ -3177,7 +3184,7 @@ class AppViewModel(
                     .PrintSlot(t = 0, canvasId = canvas, trayId = tray),
             )
         // Multi-material support spool: tool 1 draws from the support spool's Canvas tray.
-        if (cfg.supportEnabled && cfg.supportFilamentPreset != null && supportMaterialAvailable()) {
+        if (filaments != 1 && cfg.supportEnabled && cfg.supportFilamentPreset != null && supportMaterialAvailable()) {
             return slots +
                 world.yemyat.slicepilot.cloud.PrintSlot(
                     t = 1,
@@ -4766,6 +4773,7 @@ class AppViewModel(
                     supportFilamentColor = null,
                     supportFilamentTrayId = null,
                     supportFilamentCanvasId = null,
+                    supportFilamentType = null,
                 )
             } else {
                 cfg.copy(
@@ -4775,10 +4783,19 @@ class AppViewModel(
                     supportFilamentColor = opt.colorHex,
                     supportFilamentTrayId = opt.trayId,
                     supportFilamentCanvasId = opt.canvasId,
+                    supportFilamentType = opt.spoolType,
                 )
             },
         )
     }
+
+    /** The spool supports really print with on the current printer; null = "same as model". */
+    fun activeSupportMaterial(): MaterialOption? =
+        if (_config.value.supportFilamentPreset != null && supportMaterialAvailable()) {
+            resolveSupportMaterial(_config.value, printSetupMaterials())
+        } else {
+            null
+        }
 
     /** True when the current printer can print supports from a separate filament:
      *  CC2 (single nozzle + Canvas), genuine multi-extruder profiles, or CC1 reporting Canvas trays. */
@@ -4917,9 +4934,9 @@ class AppViewModel(
         val cfg = _config.value
         val multi = if (isMultiColourActive()) activeMultiColourAssignments() else emptyList()
         val multiColourActive = multi.size > 1
-        val dualSupport = !multiColourActive && cfg.supportEnabled && cfg.supportFilamentPreset != null && supportMaterialAvailable()
-        if (!multiColourActive && !dualSupport) return null
-        val colours = swapColours(cfg, multi, multiColourActive, dualSupport) ?: return null
+        val support = if (multiColourActive) null else activeSupportMaterial()
+        if (!multiColourActive && support == null) return null
+        val colours = swapColours(cfg, multi, multiColourActive, support) ?: return null
         val basePrinter = cfg.printer ?: return null
         val printer = dualizeProfile(basePrinter, selectedPrinter?.model ?: "") ?: basePrinter
         val filament = cfg.filament ?: multi.firstOrNull()?.preset ?: return null
@@ -4927,7 +4944,7 @@ class AppViewModel(
             if (multiColourActive) {
                 multi.map { it.preset.ifBlank { filament } }
             } else {
-                listOf(filament, cfg.supportFilamentPreset ?: filament)
+                listOf(filament, support?.profile ?: filament)
             }
         return FlushSwapSet(printer = printer, presets = presets, colours = colours)
     }
@@ -5064,14 +5081,14 @@ class AppViewModel(
         cfg: SliceConfig,
         multiAssignments: List<ResolvedFilamentAssignment>,
         multiColourActive: Boolean,
-        dualSupport: Boolean,
+        support: MaterialOption?,
     ): List<String>? {
         fun hex(c: String) = if (c.startsWith("#")) c else "#$c"
         return when {
             multiColourActive -> multiAssignments.map { MultiColourMapping.normalizeHex(it.spoolColorHex) ?: "#26A69A" }
-            dualSupport -> {
+            support != null -> {
                 val modelC = cfg.filamentColor?.let(::hex)
-                val supportC = cfg.supportFilamentColor?.let(::hex)
+                val supportC = support.colorHex?.let(::hex)
                 if (modelC == null && supportC == null) null else listOf(modelC ?: "#26A69A", supportC ?: "#B0BEC5")
             }
             else -> null
@@ -5511,6 +5528,7 @@ class AppViewModel(
             .putString("cfg_support_filament", newConfig.supportFilament)
             .putString("cfg_support_preset", newConfig.supportFilamentPreset)
             .putString("cfg_support_color", newConfig.supportFilamentColor)
+            .putString("cfg_support_type", newConfig.supportFilamentType)
             .apply()
         val e = prefs.edit()
         newConfig.layerHeight?.let { e.putFloat("cfg_layer_height", it) } ?: e.remove("cfg_layer_height")
@@ -5569,7 +5587,8 @@ class AppViewModel(
         slicedForProfile = cfg.printer
         val multiAssignments = if (isMultiColourActive()) activeMultiColourAssignments() else emptyList()
         val multiColourActive = multiAssignments.size > 1
-        val dualSupport = !multiColourActive && cfg.supportEnabled && cfg.supportFilamentPreset != null && supportMaterialAvailable()
+        val support = if (multiColourActive) null else activeSupportMaterial()
+        val dualSupport = support != null
         val basePrinter = cfg.printer ?: return
         val printer =
             if (multiColourActive || dualSupport) {
@@ -5584,7 +5603,7 @@ class AppViewModel(
         val filamentArray: Array<String> =
             when {
                 multiColourActive -> multiAssignments.map { it.preset.ifBlank { filament } }.toTypedArray()
-                dualSupport -> arrayOf(filament, cfg.supportFilamentPreset ?: filament)
+                support != null -> arrayOf(filament, support.profile)
                 else -> arrayOf(filament)
             }
         val out = File(cacheDir, suggestedGcodeName).absolutePath
@@ -5662,7 +5681,7 @@ class AppViewModel(
                     run {
                         fun hex(c: String) = if (c.startsWith("#")) c else "#$c"
                         val modelC = cfg.filamentColor?.let(::hex)
-                        val supportC = if (dualSupport) cfg.supportFilamentColor?.let(::hex) else null
+                        val supportC = support?.colorHex?.let(::hex)
                         when {
                             dualSupport && (modelC != null || supportC != null) -> {
                                 val m = modelC ?: "#26A69A"
@@ -5697,7 +5716,7 @@ class AppViewModel(
                 cfg.travelSpeed?.let { appendLine("travel_speed=$it") }
                 append(buildTemperatureOverrides(cfg.nozzleTemp, cfg.bedTemp, filamentArray.size))
                 append(buildFlushOverrides(cfg.flushMultiplier, swapsFilament = multiColourActive || dualSupport))
-                swapColours(cfg, multiAssignments, multiColourActive, dualSupport)?.let {
+                swapColours(cfg, multiAssignments, multiColourActive, support)?.let {
                     append(buildFlushMatrixOverride(it, cfg.flushPairs))
                 }
                 if (bedType != null) appendLine("curr_bed_type=$bedType")
@@ -5715,7 +5734,8 @@ class AppViewModel(
                             machineProfile = printer,
                         )
                     val hasAfc = lanPrintMonitorMoonraker.hasAfc || reportedPrinterTrays().isNotEmpty()
-                    val slots = if (hasAfc || multiColourActive || dualSupport) currentPrintSlots() else emptyList()
+                    val slots =
+                        if (hasAfc || multiColourActive || dualSupport) currentPrintSlots(filamentArray.size) else emptyList()
                     append(
                         world.yemyat.slicepilot.cloud.CosmosGcodeOverrides.buildIniOverrides(
                             isCosmos = isCosmos,
@@ -5739,7 +5759,7 @@ class AppViewModel(
                 filament = filament,
                 process = process,
                 overrides = overrides,
-                supportFilament = if (dualSupport) cfg.supportFilamentPreset.orEmpty() else "",
+                supportFilament = support?.profile.orEmpty(),
                 filaments = filamentArray,
                 multiColour = multiColourActive,
                 outPath = out,

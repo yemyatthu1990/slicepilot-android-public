@@ -17,6 +17,8 @@ data class SliceConfig(
     val supportFilamentColor: String? = null,
     val supportFilamentTrayId: Int? = null,
     val supportFilamentCanvasId: Int? = null,
+    /** What the printer said that spool was when it was picked ("PETG"); null for a plain preset. */
+    val supportFilamentType: String? = null,
     /** When true (default), use the support spool only on support interfaces to cut swaps & waste. */
     val supportInterfaceOnly: Boolean = true,
     /**
@@ -111,6 +113,27 @@ internal fun buildTemperatureOverrides(
             appendLine("eng_plate_temp=$vec")
             appendLine("eng_plate_temp_initial_layer=$vec")
         }
+    }
+}
+
+/**
+ * The saved support spool as the current printer offers it in [options], or null when supports print
+ * "same as model". The list, the slice and the flush editor all ask here, so none of them can use a
+ * spool the others don't show. The saved pick itself stays, and counts again once its printer is back.
+ *
+ * A tray is matched by position like [MaterialOption.key], so another nozzle or Filament profile keeps
+ * it, but only while it holds the same material: tray 2 of the next printer may be anything.
+ */
+internal fun resolveSupportMaterial(
+    config: SliceConfig,
+    options: List<MaterialOption>,
+): MaterialOption? {
+    if (!config.supportEnabled) return null
+    val preset = config.supportFilamentPreset ?: return null
+    return options.firstOrNull {
+        it.trayId == config.supportFilamentTrayId &&
+            it.canvasId == config.supportFilamentCanvasId &&
+            (it.profile == preset || (it.spoolType != null && it.spoolType == config.supportFilamentType))
     }
 }
 

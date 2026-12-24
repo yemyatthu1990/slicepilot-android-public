@@ -128,6 +128,10 @@ class GcodeStats(
     val filamentColor: String?,
     val nozzleDiameter: Float?,
 ) {
+    /** Filaments the file was sliced with (`filament_type = PLA;PETG` is two); null when it doesn't say. */
+    val filamentCount: Int?
+        get() = filamentType?.split(';')?.size
+
     val estimatedTimeLabel: String?
         get() {
             val s = estimatedSeconds ?: return null

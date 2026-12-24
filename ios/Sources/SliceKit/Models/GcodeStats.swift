@@ -40,6 +40,11 @@ public struct GcodeStats: Hashable, Sendable {
         self.fileSizeBytes = fileSizeBytes
     }
 
+    /// Filaments the file was sliced with (`filament_type = PLA;PETG` is two); nil when it doesn't say.
+    public var filamentCount: Int? {
+        filamentType?.split(separator: ";", omittingEmptySubsequences: false).count
+    }
+
     public var estimatedTimeLabel: String? {
         guard let s = estimatedSeconds, s > 0 else { return nil }
         let h = s / 3600

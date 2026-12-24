@@ -40,6 +40,8 @@ public struct SliceConfig: Hashable, Sendable {
     public var supportFilamentColor: String?
     public var supportFilamentTrayId: Int?
     public var supportFilamentCanvasId: Int?
+    /// What the printer said that spool was when it was picked ("PETG"); nil for a plain preset.
+    public var supportFilamentType: String?
     /// When true (default), use the support spool only on support interfaces to cut swaps & waste.
     public var supportInterfaceOnly: Bool = true
     /// Print the prime tower's outer wall in the model filament on every layer. Off, the wall follows
@@ -87,6 +89,7 @@ public struct SliceConfig: Hashable, Sendable {
         supportFilamentColor: String? = nil,
         supportFilamentTrayId: Int? = nil,
         supportFilamentCanvasId: Int? = nil,
+        supportFilamentType: String? = nil,
         supportInterfaceOnly: Bool = true,
         towerWallInModelMaterial: Bool = false,
         layerHeight: Float? = nil,
@@ -123,6 +126,7 @@ public struct SliceConfig: Hashable, Sendable {
         self.supportFilamentColor = supportFilamentColor
         self.supportFilamentTrayId = supportFilamentTrayId
         self.supportFilamentCanvasId = supportFilamentCanvasId
+        self.supportFilamentType = supportFilamentType
         self.supportInterfaceOnly = supportInterfaceOnly
         self.towerWallInModelMaterial = towerWallInModelMaterial
         self.layerHeight = layerHeight
@@ -265,6 +269,22 @@ func rewritingNozzleToken(in text: String, suffix: String) -> String {
     guard text[suffixRange].hasPrefix(" nozzle") else { return text }
     let tail = text.index(end, offsetBy: " nozzle".count)
     return text[..<range.lowerBound] + "\(diameter)\(suffix) nozzle" + text[tail...]
+}
+
+/// The saved support spool as the current printer offers it in `options`, or nil when supports print
+/// "same as model". The list, the slice and the flush editor all ask here, so none of them can use a
+/// spool the others don't show. The saved pick itself stays, and counts again once its printer is back.
+///
+/// A tray is matched by position like `MaterialOption.key`, so another nozzle or Filament profile keeps
+/// it, but only while it holds the same material: tray 2 of the next printer may be anything.
+/// `AppModels.kt resolveSupportMaterial`.
+public func resolveSupportMaterial(_ config: SliceConfig, options: [MaterialOption]) -> MaterialOption? {
+    guard config.supportEnabled, let preset = config.supportFilamentPreset, !preset.isEmpty else { return nil }
+    return options.first {
+        $0.trayId == config.supportFilamentTrayId
+            && $0.canvasId == config.supportFilamentCanvasId
+            && ($0.profile == preset || ($0.spoolType != nil && $0.spoolType == config.supportFilamentType))
+    }
 }
 
 /// The native override lines that point support printing at a support spool. `AppViewModel.kt:108`.

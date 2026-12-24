@@ -66,6 +66,8 @@ struct AdvancedSettingsSheet: View {
         let showFlush = vm.supportMaterialAvailable() || flushModified
         // What the next slice swaps between; nil for a one-filament slice (no pairs to edit).
         let swapSet = vm.flushSwapSet()
+        // The spool supports print with; nil (Same as model) when this printer doesn't have the saved one.
+        let supportMaterial = vm.activeSupportMaterial
         let flushSummary: String = {
             var parts: [String] = []
             if let m = config.flushMultiplier { parts.append(String(localized: "Flush \(flushMultiplierLabel(m))")) }
@@ -89,7 +91,7 @@ struct AdvancedSettingsSheet: View {
         let supportSummary: String = {
             guard config.supportEnabled else { return String(localized: "Off") }
             var parts = [String(localized: "On"), supportStyleLabel(config.supportStyle)]
-            if config.supportFilamentPreset != nil && vm.supportMaterialAvailable() {
+            if supportMaterial != nil {
                 parts.append(config.supportInterfaceOnly ? String(localized: "interface spool") : String(localized: "full spool"))
             }
             if config.supportOnPlateOnly { parts.append(String(localized: "plate only")) }
@@ -211,17 +213,13 @@ struct AdvancedSettingsSheet: View {
                                     swatch: filamentColor(opt?.colorHex)
                                 )
                             }
-                            let selected: MaterialOption? = options.first(where: {
-                                $0?.profile == config.supportFilamentPreset
-                                    && $0?.trayId == config.supportFilamentTrayId
-                            }) ?? nil
                             DropdownRow(
                                 label: String(localized: "Support material"),
                                 options: menuOptions,
-                                selected: selected,
+                                selected: supportMaterial,
                                 onSelect: { vm.setSupportMaterial($0) }
                             )
-                            if config.supportFilamentPreset != nil {
+                            if supportMaterial != nil {
                                 let interfaceOnly = String(localized: "Interface only")
                                 let fullSupport = String(localized: "Full support")
                                 OptionRow(

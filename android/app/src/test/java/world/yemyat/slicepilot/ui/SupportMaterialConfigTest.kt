@@ -2,6 +2,7 @@ package world.yemyat.slicepilot.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -87,5 +88,56 @@ class SupportMaterialConfigTest {
             assertTrue("support_interface_filament=2" in lines)
             assertTrue("enable_prime_tower=1" in lines)
         }
+    }
+
+    private val plaTray1 = MaterialOption("PLA", "Elegoo PLA @ECC2", "#E53935", trayId = 0, canvasId = 0, spoolType = "PLA")
+    private val petgTray2 = MaterialOption("PETG", "Elegoo PETG @ECC2", "#F5F5F5", trayId = 1, canvasId = 0, spoolType = "PETG")
+    private val plainPetg = MaterialOption("PETG", "Elegoo PETG @ECC2", null)
+
+    private fun picked(option: MaterialOption) =
+        SliceConfig(
+            supportEnabled = true,
+            supportFilamentPreset = option.profile,
+            supportFilamentColor = option.colorHex,
+            supportFilamentTrayId = option.trayId,
+            supportFilamentCanvasId = option.canvasId,
+            supportFilamentType = option.spoolType,
+        )
+
+    @Test
+    fun savedSupportSpoolOnlyCountsWhileThePrinterOffersIt() {
+        val saved = picked(petgTray2)
+        assertEquals(petgTray2, resolveSupportMaterial(saved, listOf(plaTray1, petgTray2)))
+
+        // Printer left: the list is plain presets, and the same preset is not that spool.
+        assertNull(resolveSupportMaterial(saved, listOf(plainPetg)))
+        // Another printer: its tray 2 holds something else, or the PETG sits in another Canvas.
+        val plaTray2 = petgTray2.copy(label = "PLA", profile = "Elegoo PLA @ECC2", spoolType = "PLA")
+        assertNull(resolveSupportMaterial(saved, listOf(plaTray1, plaTray2)))
+        assertNull(resolveSupportMaterial(saved, listOf(petgTray2.copy(canvasId = 1))))
+        // Trays not loaded yet.
+        assertNull(resolveSupportMaterial(saved, emptyList()))
+
+        assertNull(resolveSupportMaterial(saved.copy(supportEnabled = false), listOf(petgTray2)))
+        assertNull(resolveSupportMaterial(SliceConfig(supportEnabled = true), listOf(plaTray1, petgTray2)))
+    }
+
+    @Test
+    fun savedSupportSpoolKeepsItsTrayWhenThePresetChanges() {
+        // A new nozzle, or another Filament profile for that tray: same spool, today's preset and colour.
+        val reprofiled = petgTray2.copy(profile = "Elegoo Rapid PETG @ECC2", colorHex = "#1E88E5")
+        assertEquals(reprofiled, resolveSupportMaterial(picked(petgTray2), listOf(plaTray1, reprofiled)))
+
+        // Saved by a version that did not store the type: the preset still has to match.
+        val untyped = picked(petgTray2).copy(supportFilamentType = null)
+        assertEquals(petgTray2, resolveSupportMaterial(untyped, listOf(plaTray1, petgTray2)))
+        assertNull(resolveSupportMaterial(untyped, listOf(plaTray1, reprofiled)))
+    }
+
+    @Test
+    fun plainSupportPresetDoesNotTurnIntoATray() {
+        val saved = picked(plainPetg)
+        assertEquals(plainPetg, resolveSupportMaterial(saved, listOf(MaterialOption("PLA", "Elegoo PLA @ECC2", null), plainPetg)))
+        assertNull(resolveSupportMaterial(saved, listOf(plaTray1, petgTray2)))
     }
 }

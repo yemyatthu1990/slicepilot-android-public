@@ -289,7 +289,7 @@ struct PrintSetupView: View {
                         totalLayers: max(1, stats.layerCount ?? 1),
                         estimatedSeconds: stats.estimatedSeconds,
                         bedLeveling: sliceFlow.bedLeveling,
-                        slots: vm.activePrintSlots()
+                        slots: vm.activePrintSlots(filamentCount: stats.filamentCount)
                     )
                     vm.recordNextPlateForActivePrint()
                     showSliceFlow = false
@@ -400,6 +400,7 @@ struct PrintSetupView: View {
             "\(vm.config.flushMultiplier ?? -1)",
             "\(vm.config.flushPairs.hashValue)",
             "\(vm.activeMultiColourAssignments().count)",
+            vm.activeSupportMaterial?.key ?? "",
         ].joined(separator: "|")
 
         return VStack(alignment: .leading, spacing: Space.xs) {

@@ -70,6 +70,22 @@ class GcodePreviewParserTest {
     }
 
     @Test
+    fun `counts the filaments a file was sliced with`() {
+        fun count(line: String): Int? {
+            val tmp = File.createTempFile("filament_count_test", ".gcode")
+            return try {
+                tmp.writeText("G1 X1 Y1\n$line\n")
+                GcodePreviewParser.parseStats(tmp).filamentCount
+            } finally {
+                tmp.delete()
+            }
+        }
+        assertEquals(1, count("; filament_type = PLA"))
+        assertEquals(2, count("; filament_type = PLA;PETG"))
+        assertEquals(null, count("; layer_height = 0.2"))
+    }
+
+    @Test
     fun `parses colon LAYER markers, G2 G3 arcs, and G91 relative Z`() {
         val tmp = File.createTempFile("arcs_and_rel_test", ".gcode")
         try {

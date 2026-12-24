@@ -71,6 +71,9 @@ fun AdvancedSettingsSheet(
     onDismiss: () -> Unit,
 ) {
     val config by vm.config.collectAsStateWithLifecycle()
+    val printer by vm.selectedPrinterState.collectAsStateWithLifecycle()
+    val filaments by vm.filaments.collectAsStateWithLifecycle()
+    val spoolProfiles by vm.spoolProfileOverrides.collectAsStateWithLifecycle()
     val quality by vm.setupQuality.collectAsStateWithLifecycle()
     val customPresets by vm.customPresets.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -93,8 +96,11 @@ fun AdvancedSettingsSheet(
     // Only printers that can swap spools (CC2, CC1 + Canvas, multi-extruder) ever purge.
     val swapCapable = vm.supportMaterialAvailable()
     val flushModified = config.flushMultiplier != null || config.flushPairs.isNotEmpty()
+    val materials = remember(printer, filaments, config.printer, spoolProfiles) { vm.printSetupMaterials() }
+    // The spool supports print with; null (Same as model) when this printer doesn't have the saved one.
+    val supportMaterial = remember(config, materials) { vm.activeSupportMaterial() }
     // What the next slice swaps between; null for a one-filament slice (nothing to edit pairs for).
-    val swapSet = remember(config) { vm.flushSwapSet() }
+    val swapSet = remember(config, materials) { vm.flushSwapSet() }
     var showFlushMatrix by remember { mutableStateOf(false) }
 
     val supportSummary =
@@ -102,7 +108,7 @@ fun AdvancedSettingsSheet(
             buildList {
                 add(AppStrings.get(R.string.ui_on))
                 add(labelOf(config.supportStyle))
-                if (config.supportFilamentPreset != null && vm.supportMaterialAvailable()) {
+                if (supportMaterial != null) {
                     add(AppStrings.get(if (config.supportInterfaceOnly) R.string.ui_interface_spool else R.string.ui_full_spool))
                 }
                 if (config.supportOnPlateOnly) add(AppStrings.get(R.string.ui_plate_only))
@@ -220,20 +226,14 @@ fun AdvancedSettingsSheet(
                     // M6211; defaulting to "Interface only" swaps only on the few overhang contact
                     // layers instead of every support layer.
                     if (vm.supportMaterialAvailable()) {
-                        val spoolProfiles by vm.spoolProfileOverrides.collectAsStateWithLifecycle()
-                        val materials = remember(config.printer, spoolProfiles) { vm.printSetupMaterials() }
                         val options = listOf<MaterialOption?>(null) + materials
                         DropdownRow(
                             label = stringResource(R.string.support_material),
                             options = options.map { MenuOption(materialLabel(it), it, filamentColor(it?.colorHex)) },
-                            selected =
-                                options.firstOrNull {
-                                    it?.profile == config.supportFilamentPreset &&
-                                        it?.trayId == config.supportFilamentTrayId
-                                },
+                            selected = supportMaterial,
                             onSelect = { vm.setSupportMaterial(it) },
                         )
-                        if (config.supportFilamentPreset != null) {
+                        if (supportMaterial != null) {
                             val interfaceOnlyLabel = stringResource(R.string.ui_interface_only)
                             val fullSupportLabel = stringResource(R.string.ui_full_support)
                             OptionRow(

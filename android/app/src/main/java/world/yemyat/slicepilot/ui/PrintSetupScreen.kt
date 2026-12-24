@@ -744,6 +744,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
             poses,
             config,
             printer,
+            materials,
             setupProcess,
             quality,
             multiColourEnabled,

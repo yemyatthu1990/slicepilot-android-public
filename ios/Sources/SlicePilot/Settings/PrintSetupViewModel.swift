@@ -637,6 +637,13 @@ final class PrintSetupViewModel: ObservableObject {
         return (isCarbon1 || isMoonraker) && printSetupMaterials.contains { $0.trayId != nil }
     }
 
+    /// `activeSupportMaterial()` - the spool supports really print with on the current printer;
+    /// nil = "same as model".
+    var activeSupportMaterial: MaterialOption? {
+        guard config.supportFilamentPreset != nil, supportMaterialAvailable() else { return nil }
+        return resolveSupportMaterial(config, options: printSetupMaterials)
+    }
+
     /// `isMultiColourActive()` - the model is multi-colour, the switch is on, and the printer can do it.
     func isMultiColourActive() -> Bool {
         modelFilamentInfo?.isMultiColour == true && multiColourEnabled && amsCapablePrinter()
@@ -834,14 +841,13 @@ final class PrintSetupViewModel: ObservableObject {
         if multiAssignments.count > 1 {
             return multiAssignments.map { MultiColourMapping.normalizeHex($0.spoolColorHex) ?? "#26A69A" }
         }
-        let dualSupport = cfg.supportEnabled && (cfg.supportFilamentPreset?.isEmpty == false)
-        guard dualSupport else { return nil }
+        guard let support = activeSupportMaterial else { return nil }
         func normHex(_ raw: String?) -> String? {
             guard let raw, !raw.isEmpty else { return nil }
             return raw.hasPrefix("#") ? raw : "#\(raw)"
         }
         let modelC = normHex(cfg.filamentColor)
-        let supportC = normHex(cfg.supportFilamentColor)
+        let supportC = normHex(support.colorHex)
         if modelC == nil && supportC == nil { return nil }
         return [modelC ?? "#26A69A", supportC ?? "#B0BEC5"]
     }
@@ -855,12 +861,14 @@ final class PrintSetupViewModel: ObservableObject {
                 $0.supportFilamentColor = option.colorHex
                 $0.supportFilamentTrayId = option.trayId
                 $0.supportFilamentCanvasId = option.canvasId
+                $0.supportFilamentType = option.spoolType
             } else {
                 $0.supportFilament = nil
                 $0.supportFilamentPreset = nil
                 $0.supportFilamentColor = nil
                 $0.supportFilamentTrayId = nil
                 $0.supportFilamentCanvasId = nil
+                $0.supportFilamentType = nil
             }
         }
     }
@@ -1441,15 +1449,13 @@ final class PrintSetupViewModel: ObservableObject {
     /// one preset per model colour for a multi-colour print, model + support for dual-material
     /// support, otherwise just the model filament.
     func sliceFilamentPlan(primary: String) -> (names: [String], multiColour: Bool) {
-        let cfg = config
         let multi = activeMultiColourAssignments()
         let multiColourActive = multi.count > 1
         if multiColourActive {
             return (multi.map { $0.preset.isEmpty ? primary : $0.preset }, true)
         }
-        let dualSupport = cfg.supportEnabled && (cfg.supportFilamentPreset?.isEmpty == false)
-        if dualSupport, let support = cfg.supportFilamentPreset {
-            return ([primary, support], false)
+        if let support = activeSupportMaterial {
+            return ([primary, support.profile], false)
         }
         return ([primary], false)
     }
@@ -1458,7 +1464,8 @@ final class PrintSetupViewModel: ObservableObject {
         let cfg = config
         let multiAssignments = activeMultiColourAssignments()
         let multiColourActive = multiAssignments.count > 1
-        let dualSupport = cfg.supportEnabled && (cfg.supportFilamentPreset?.isEmpty == false) && !multiColourActive
+        let support = multiColourActive ? nil : activeSupportMaterial
+        let dualSupport = support != nil
 
         var lines: [String] = []
 
@@ -1514,7 +1521,7 @@ final class PrintSetupViewModel: ObservableObject {
                 return raw.hasPrefix("#") ? raw : "#\(raw)"
             }
             let modelC = normHex(cfg.filamentColor)
-            let supportC = dualSupport ? normHex(cfg.supportFilamentColor) : nil
+            let supportC = normHex(support?.colorHex)
             if dualSupport && (modelC != nil || supportC != nil) {
                 let m = modelC ?? "#26A69A"
                 let s = supportC ?? "#B0BEC5"
@@ -1573,8 +1580,8 @@ final class PrintSetupViewModel: ObservableObject {
                 machineProfile: printerName
             )
             let hasAfc = !reportedPrinterTrays().isEmpty
-            let slots = (hasAfc || multiColourActive || dualSupport) ? activePrintSlots() : []
             let filamentCount = multiColourActive ? multiAssignments.count : (dualSupport ? 2 : 1)
+            let slots = (hasAfc || multiColourActive || dualSupport) ? activePrintSlots(filamentCount: filamentCount) : []
             let cosmosIni = CosmosGcodeOverrides.buildIniOverrides(
                 isCosmos: isCosmos,
                 hasAfc: hasAfc,
@@ -1608,8 +1615,10 @@ final class PrintSetupViewModel: ObservableObject {
     }
 
     /// Physical AMS/Canvas slot mapping (`slot_map`) to hand to the printer when starting a print.
-    /// Mirrors Android `AppViewModel.kt:2317 currentPrintSlots()`.
-    func activePrintSlots() -> [PrintSlot] {
+    /// Mirrors Android `AppViewModel.kt:2317 currentPrintSlots()`. `filamentCount` is how many the file
+    /// was sliced with (nil = unknown): a one-filament file has no tool 1, whatever support spool is
+    /// saved by now.
+    func activePrintSlots(filamentCount: Int?) -> [PrintSlot] {
         let multi = activeMultiColourAssignments()
         if multi.count > 1 {
             return MultiColourMapping.toPrintSlots(multi)
@@ -1622,7 +1631,8 @@ final class PrintSetupViewModel: ObservableObject {
         var slots: [PrintSlot] = [
             PrintSlot(t: 0, canvasId: canvas, trayId: trayId),
         ]
-        if config.supportEnabled,
+        if filamentCount != 1,
+           config.supportEnabled,
            config.supportFilamentPreset?.isEmpty == false,
            supportMaterialAvailable() {
             slots.append(PrintSlot(
