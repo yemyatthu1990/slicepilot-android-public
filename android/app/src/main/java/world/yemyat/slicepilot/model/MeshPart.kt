@@ -3,6 +3,7 @@ package world.yemyat.slicepilot.model
 import world.yemyat.slicepilot.AppStrings
 import world.yemyat.slicepilot.R
 import world.yemyat.slicepilot.preview.ModelTransform
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -32,6 +33,11 @@ data class MeshPart(
     val maxX: Float,
     val maxY: Float,
     val maxZ: Float,
+    /**
+     * For a copy made on the plate (see [PartCopies]): the index of the file's own part it
+     * repeats. Null for a part the file holds.
+     */
+    val copyOf: Int? = null,
 ) {
     val halfX get() = max(0f, (maxX - minX) / 2f)
     val halfY get() = max(0f, (maxY - minY) / 2f)
@@ -54,15 +60,28 @@ data class MeshPart(
     /** Full world-space dimensions `(widthX, depthY, heightZ)` of the part in [pose] (mm). */
     fun dimensionsMm(pose: ModelTransform): FloatArray = pose.dimensionsMm(halfX, halfY, halfZ)
 
-    /** This part's row for NativeLib.nativeSetPartPoses: the pose plus whether it is printed. */
+    /** How far (mm, both axes added up) the part sticks out over a [plateW]×[plateH] plate in [pose]. */
+    fun overhangMm(
+        pose: ModelTransform,
+        plateW: Float,
+        plateH: Float,
+    ): Float {
+        val ext = footprint(pose)
+        return max(0f, abs(pose.offsetX) + ext[0] - plateW / 2f) + max(0f, abs(pose.offsetY) + ext[1] - plateH / 2f)
+    }
+
+    /**
+     * This part's row for NativeLib.nativeSetPartPoses: the pose, whether it is printed, and the
+     * file part it is a copy of (-1 for a part the file holds).
+     */
     fun poseRow(
         pose: ModelTransform,
         print: Boolean,
-    ): FloatArray = pose.toArray() + (if (print) 1f else 0f)
+    ): FloatArray = pose.toArray() + floatArrayOf(if (print) 1f else 0f, (copyOf ?: -1).toFloat())
 
     companion object {
-        /** Floats per part in a pose row (the 11 ModelTransform values plus the print flag). */
-        const val POSE_ROW_FLOATS = ModelTransform.ARRAY_SIZE + 1
+        /** Floats per part in a pose row (the 11 ModelTransform values, the print flag, the copy source). */
+        const val POSE_ROW_FLOATS = ModelTransform.ARRAY_SIZE + 2
 
         /**
          * Floats per part in the native parser's row table: the four range values (vertex
@@ -181,7 +200,8 @@ object PartPlacement {
     /**
      * Pack [parts] into rows across the plate, widest first, and return one pose per part
      * in the original part order, or null when even the tightest packing is bigger than
-     * the plate.
+     * the plate. A row ends at [rowWidth]: the whole plate, unless the caller wants a narrower
+     * block ([PartCopies.blockPoses]).
      */
     fun packedPoses(
         parts: List<MeshPart>,
@@ -189,6 +209,7 @@ object PartPlacement {
         plateH: Float,
         margin: Float = PACK_MARGIN_MM,
         currentPoses: List<ModelTransform>? = null,
+        rowWidth: Float = plateW,
     ): List<ModelTransform>? {
         if (parts.isEmpty()) return emptyList()
         val dims =
@@ -210,7 +231,7 @@ object PartPlacement {
         var rowW = 0f
         var rowMaxD = 0f
         for ((slot, partIndex) in order.withIndex()) {
-            if (rowParts.isNotEmpty() && rowW + cellW[slot] > plateW) {
+            if (rowParts.isNotEmpty() && rowW + cellW[slot] > rowWidth) {
                 rows.add(PackRow(rowParts, rowLeft, rowW, rowMaxD))
                 rowParts = ArrayList()
                 rowLeft = ArrayList()
@@ -261,12 +282,13 @@ object PartPlacement {
         plateH: Float,
         margin: Float = PACK_MARGIN_MM,
         currentPoses: List<ModelTransform>? = null,
+        rowWidth: Float = plateW,
     ): List<ModelTransform>? {
         val active = includedIndices.filter { it in parts.indices }.sorted()
         if (active.isEmpty()) return null
         val subParts = active.map { parts[it] }
         val subCurrent = currentPoses?.let { cp -> active.map { cp.getOrElse(it) { ModelTransform() } } }
-        val packed = packedPoses(subParts, plateW, plateH, margin, subCurrent) ?: return null
+        val packed = packedPoses(subParts, plateW, plateH, margin, subCurrent, rowWidth) ?: return null
         val out = MutableList(parts.size) { i -> currentPoses?.getOrElse(i) { ModelTransform() } ?: ModelTransform() }
         active.forEachIndexed { slot, origIdx -> out[origIdx] = packed[slot] }
         return out
@@ -276,7 +298,8 @@ object PartPlacement {
      * Place a multi-plate `.3mf` plate's [includedIndices] centered on `[plateW] × [plateH]`.
      * Preserves the authored relative layout of parts on that plate (shifting their combined
      * center onto `(0, 0)`), and falls back to shelf-packing just those parts if the authored
-     * layout overflows the target printer's plate.
+     * layout overflows the target printer's plate. The file says nothing about where a copy
+     * goes, so copies are fitted in around that layout afterwards.
      */
     fun centerPartsOnPlate(
         parts: List<MeshPart>,
@@ -286,7 +309,11 @@ object PartPlacement {
         currentPoses: List<ModelTransform>? = null,
     ): List<ModelTransform> {
         val out = MutableList(parts.size) { i -> currentPoses?.getOrElse(i) { ModelTransform() } ?: ModelTransform() }
-        val active = includedIndices.filter { it in parts.indices }
+        val (active, copies) = includedIndices.filter { it in parts.indices }.partition { parts[it].copyOf == null }
+        if (copies.isNotEmpty()) {
+            val own = if (active.isEmpty()) out else centerPartsOnPlate(parts, active.toSet(), plateW, plateH, out)
+            return PartCopies.placeCopies(parts, own, includedIndices, plateW, plateH)
+        }
         if (active.isEmpty()) return out
 
         var minX = Float.MAX_VALUE

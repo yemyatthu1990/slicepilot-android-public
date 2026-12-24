@@ -6,6 +6,7 @@ import android.opengl.EGLExt
 import android.opengl.GLES30
 import android.util.Log
 import world.yemyat.slicepilot.model.MeshData
+import world.yemyat.slicepilot.model.PartPlacement
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.max
@@ -21,6 +22,9 @@ object ThumbnailRenderer {
         bedHalfX: Float = 128f,
         bedHalfY: Float = 128f,
         transform: ModelTransform = ModelTransform(),
+        /** One pose per part of a file laid out piece by piece; [transform] places the mesh otherwise. */
+        partPoses: List<ModelTransform>? = null,
+        partsSkipped: Set<Int> = emptySet(),
         modelColorHex: String? = null,
     ): Bitmap? {
         val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -74,14 +78,42 @@ object ThumbnailRenderer {
             scene.plateColor = PreviewGeometry.DEFAULT_PLATE_COLOR
             scene.transform = transform.worldMatrix(pivotX, pivotY, pivotZ, bedHalfX, bedHalfY, 0f, halfX, halfY, halfZ)
 
-            val ext = transform.extents(halfX, halfY, halfZ)
             val cam = OrbitCamera()
-            cam.frame(
-                bedHalfX,
-                bedHalfY,
-                max(0f, ext[2]),
-                max(max(bedHalfX, bedHalfY), max(ext[0], ext[1]) * sqrt(2f)),
-            )
+            val poses = partPoses?.takeIf { mesh.parts.size > 1 && it.size == mesh.parts.size }
+            if (poses != null) {
+                scene.partDraws =
+                    mesh.parts.mapIndexedNotNull { i, part ->
+                        if (i in partsSkipped) return@mapIndexedNotNull null
+                        ModelPartDraw(
+                            indexOffset = part.indexOffset,
+                            indexCount = part.indexCount,
+                            matrix =
+                                poses[i].worldMatrix(
+                                    part.centerX,
+                                    part.centerY,
+                                    (part.minZ + part.maxZ) / 2f,
+                                    bedHalfX,
+                                    bedHalfY,
+                                    0f,
+                                    part.halfX,
+                                    part.halfY,
+                                    part.halfZ,
+                                ),
+                            color = null,
+                            outlineMatrix = null,
+                        )
+                    }
+                val (centerZ, fitRadius) = PartPlacement.visiblePlateFraming(mesh, poses, partsSkipped, bedHalfX, bedHalfY)
+                cam.frame(bedHalfX, bedHalfY, centerZ, fitRadius)
+            } else {
+                val ext = transform.extents(halfX, halfY, halfZ)
+                cam.frame(
+                    bedHalfX,
+                    bedHalfY,
+                    max(0f, ext[2]),
+                    max(max(bedHalfX, bedHalfY), max(ext[0], ext[1]) * sqrt(2f)),
+                )
+            }
             scene.camera = CameraState.from(cam)
 
             val renderer = PreviewRenderer(scene)

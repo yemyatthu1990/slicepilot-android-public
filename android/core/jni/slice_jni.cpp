@@ -7,6 +7,7 @@
 #include <mutex>
 #include <typeinfo>
 #include <set>
+#include <stdexcept>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -134,10 +135,12 @@ struct PartPose {
     float scaleY = 1.0f;
     float scaleZ = 1.0f;
     bool print = true;
+    // The file's piece this one repeats ("print two of these"), or -1 for a piece of the file.
+    int copy_of = -1;
 };
 
 // Floats per pose row, matching NativeLib.nativeSetPartPoses.
-constexpr int kPartPoseRowSize = 12;
+constexpr int kPartPoseRowSize = 13;
 // Posed pieces, in the order the parser reported them. A pose only ever exists for a piece
 // the parser named, so the list is either complete or absent - see nativeSetPartPoses.
 constexpr size_t kMaxPartPoses = 512;
@@ -146,7 +149,8 @@ std::vector<PartPose> g_part_poses;
 // for the prime tower only when nobody placed it by hand.
 bool g_allow_model_shift = false;
 
-constexpr size_t kMaxTextModifiers = 64;
+// As many as there can be pieces: a copy of a piece carries its own copy of the text on it.
+constexpr size_t kMaxTextModifiers = kMaxPartPoses;
 std::vector<slicepilot::TextModifierSpec> g_text_modifiers;
 
 std::unique_ptr<AppConfig>     g_app_config;
@@ -337,6 +341,32 @@ void attach_text_volumes_for_object(ModelObject *obj,
         obj->invalidate_bounding_box();
         LOGI("Attached %d text volume(s) to object #%d (%s)", attached, object_index, obj->name.c_str());
     }
+}
+
+// Give every copy the user made on the plate an object of its own, behind the ones the file
+// holds, so from here on a copy is a piece like any other. The clone shares its source's mesh,
+// and Print slices objects that are posed alike once and reuses the layers.
+// Throws when the rows do not describe this model: the poses would be ignored then, and the
+// print would quietly hold one piece where the plate on screen shows several.
+void add_copies(Model &model, const std::vector<PartPose> &poses) {
+    const size_t own = static_cast<size_t>(
+        std::count_if(poses.begin(), poses.end(), [](const PartPose &p) { return p.copy_of < 0; }));
+    if (own == poses.size()) return;
+    bool matches = own == model.objects.size();
+    for (size_t i = 0; i < poses.size() && matches; ++i)
+        matches = i < own ? poses[i].copy_of < 0 : poses[i].copy_of >= 0 && poses[i].copy_of < static_cast<int>(own);
+    if (!matches) {
+        LOGE("Copies do not match the model: %zu rows, %zu of them the file's, %zu objects",
+             poses.size(), own, model.objects.size());
+        throw std::runtime_error("The parts in this file can't be copied. Remove the copies and slice again.");
+    }
+    std::vector<int> on_plate(own, 1);
+    for (size_t i = own; i < poses.size(); ++i) {
+        const ModelObject *source = model.objects[poses[i].copy_of];
+        ModelObject *copy = model.add_object(*source);
+        copy->name = source->name + " (" + std::to_string(++on_plate[poses[i].copy_of]) + ")";
+    }
+    LOGI("Added %zu copies to %zu pieces", poses.size() - own, own);
 }
 
 // Place every object with the pose the app gave that piece: scale, turn and mirror its own
@@ -1478,6 +1508,7 @@ void run_slice(std::string model_path, DynamicPrintConfig config, std::string ov
             std::lock_guard<std::mutex> lock(g_state.mutex);
             text_modifiers = g_text_modifiers;
         }
+        add_copies(model, g_part_poses);
         const size_t n_objects_before_poses = model.objects.size();
         apply_model_transform(model, bedCenter, text_modifiers);
         {
@@ -2148,10 +2179,11 @@ Java_world_yemyat_slicepilot_NativeLib_nativeSetModelTransform(JNIEnv *, jclass,
          g_model_transform.scaleX, g_model_transform.scaleY, g_model_transform.scaleZ);
 }
 
-// Per-piece placement for a file the parser split into pieces: [rowCount * 12] floats, one
-// row per piece in the order the parser reported them -
-//   [rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, scaleX, scaleY, scaleZ, print]
-// (degrees, 0/1 flags, mm relative to the bed centre, scale factors, 0/1 for "print this piece").
+// Per-piece placement for a file the parser split into pieces: [rowCount * 13] floats, one
+// row per piece in the order the parser reported them, then one per copy made on the plate -
+//   [rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, scaleX, scaleY, scaleZ, print, copyOf]
+// (degrees, 0/1 flags, mm relative to the bed centre, scale factors, 0/1 for "print this piece",
+// the row of the file's piece a copy repeats or -1).
 // A row count that does not match the model, or a null array, clears the poses and the whole
 // file is placed by nativeSetModelTransform as before.
 JNIEXPORT void JNICALL
@@ -2178,6 +2210,7 @@ Java_world_yemyat_slicepilot_NativeLib_nativeSetPartPoses(JNIEnv *env, jclass, j
                 p.scaleY = static_cast<float>(sanitize_scale_factor(row[9]));
                 p.scaleZ = static_cast<float>(sanitize_scale_factor(row[10]));
                 p.print = row[11] != 0.f;
+                p.copy_of = static_cast<int>(row[12]);
                 parsed.push_back(p);
             }
             env->ReleaseFloatArrayElements(poses, const_cast<jfloat *>(v), JNI_ABORT);

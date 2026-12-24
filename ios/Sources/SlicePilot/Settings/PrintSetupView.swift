@@ -240,9 +240,9 @@ struct PrintSetupView: View {
                     poses: vm.partPoses,
                     selectedIndex: min(max(vm.selectedPart, 0), parts.count - 1),
                     skipped: vm.partsSkipped,
-                    onTogglePrint: { idx in vm.setPartPrinted(idx, vm.partsSkipped.contains(idx)) },
-                    onSelectAll: { vm.setAllPartsPrinted(true) },
-                    onSelectNone: { vm.setAllPartsPrinted(false) },
+                    onTogglePrint: { idx in vm.setPartPrinted(idx, vm.partsSkipped.contains(idx), plateW: volume.width, plateH: volume.depth) },
+                    onSelectAll: { vm.setAllPartsPrinted(true, plateW: volume.width, plateH: volume.depth) },
+                    onSelectNone: { vm.setAllPartsPrinted(false, plateW: volume.width, plateH: volume.depth) },
                     onArrange: { vm.arrangeParts(plateW: volume.width, plateH: volume.depth) },
                     onPosePart: { idx in
                         vm.selectPart(idx)
@@ -390,7 +390,7 @@ struct PrintSetupView: View {
         let fitKey = [
             vm.mesh.map { "\($0.minX),\($0.minY),\($0.minZ),\($0.maxX),\($0.maxY),\($0.maxZ)" } ?? "",
             "\(vm.modelTransform.rotX),\(vm.modelTransform.rotY),\(vm.modelTransform.rotZ),\(vm.modelTransform.scaleX),\(vm.modelTransform.scaleY),\(vm.modelTransform.scaleZ),\(vm.modelTransform.offsetX),\(vm.modelTransform.offsetY)",
-            "\(vm.partPoses?.count ?? 0)",
+            "\(vm.partPoses.hashValue),\(vm.partsSkipped.hashValue)",
             vm.config.printer ?? "",
             vm.setupProcess ?? "",
             vm.setupQuality,
@@ -600,32 +600,15 @@ struct PrintSetupView: View {
 
                     // Quick 3D transform strip (Android v1.12.1 parity)
                     quickTransformStrip(parts: parts)
+                    copiesRow(parts: parts, volume: volume)
                 }
 
-                if let meshData, !fits {
+                if meshData != nil, !fits {
                     WarningBanner(
                         title: String(localized: "Model is larger than the build volume"),
                         detail: String(localized: "Model \(Int(box.width))×\(Int(box.depth))×\(Int(box.height)) mm · Max \(Int(volume.width))×\(Int(volume.depth))×\(Int(volume.height)) mm"),
                         actionLabel: String(localized: "Fit to plate"),
-                        onAction: {
-                            let halfX = (meshData.maxX - meshData.minX) / 2
-                            let halfY = (meshData.maxY - meshData.minY) / 2
-                            let halfZ = (meshData.maxZ - meshData.minZ) / 2
-                            if parts.count > 1, let poses = vm.partPoses, poses.indices.contains(vm.selectedPart) {
-                                let part = parts[vm.selectedPart]
-                                let fitted = poses[vm.selectedPart].fittedToPlate(
-                                    halfX: part.halfX, halfY: part.halfY, halfZ: part.halfZ,
-                                    plateW: volume.width, plateD: volume.depth, plateH: volume.height
-                                )
-                                vm.setPartPose(vm.selectedPart, fitted)
-                            } else {
-                                let fitted = vm.modelTransform.fittedToPlate(
-                                    halfX: halfX, halfY: halfY, halfZ: halfZ,
-                                    plateW: volume.width, plateD: volume.depth, plateH: volume.height
-                                )
-                                vm.setModelTransform(fitted)
-                            }
-                        }
+                        onAction: { vm.fitModelToPlate(volume) }
                     )
                 }
 
@@ -650,7 +633,7 @@ struct PrintSetupView: View {
                         selectedIndex: min(max(vm.selectedPart, 0), partNames.count - 1),
                         skipped: vm.partsSkipped,
                         onSelect: { vm.selectPart($0) },
-                        onTogglePrint: { idx in vm.setPartPrinted(idx, vm.partsSkipped.contains(idx)) },
+                        onTogglePrint: { idx in vm.setPartPrinted(idx, vm.partsSkipped.contains(idx), plateW: volume.width, plateH: volume.depth) },
                         onArrange: { vm.arrangeParts(plateW: volume.width, plateH: volume.depth) },
                         onPose: { fullscreen = true },
                         onManage: { showPartsSheet = true }
@@ -886,6 +869,26 @@ struct PrintSetupView: View {
         }
     }
 
+    @ViewBuilder
+    private func copiesRow(parts: [MeshPart], volume: PrintVolume) -> some View {
+        if !parts.isEmpty {
+            let copied = min(max(vm.selectedPart, 0), parts.count - 1)
+            let copies = PartCopies.family(of: copied, in: parts)
+            CopiesRow(
+                count: copies.count,
+                partName: parts.filter { $0.copyOf == nil }.count > 1
+                    ? parts[PartCopies.source(of: copied, in: parts)].name
+                    : nil,
+                canAdd: !vm.partsSkipped.contains(copied),
+                onAdd: { vm.duplicatePart(copied, plateW: volume.width, plateH: volume.depth) },
+                onRemove: {
+                    let copy = parts[copied].copyOf != nil ? copied : copies.last ?? copied
+                    vm.removeCopy(copy, plateW: volume.width, plateH: volume.depth)
+                }
+            )
+        }
+    }
+
     private func supportsSubtitle(_ config: SliceConfig) -> String {
         guard config.supportEnabled else { return String(localized: "Off · enable for overhangs") }
         let style = supportStyleLabel(config.supportStyle)
@@ -1027,6 +1030,89 @@ private struct InlinePlatePickerStrip: View {
     }
 }
 
+// MARK: - Copies (`PrintSetupScreen.kt CopiesRow`)
+
+/// "Print two of these", right under the plate: how many of the selected part stand on it, with + for
+/// one more and - to take one away. When the plate is full the row says so itself, where the finger
+/// already is.
+private struct CopiesRow: View {
+    let count: Int
+    /// Which part is counted, for a file that holds several; nil when there is just the one.
+    let partName: String?
+    let canAdd: Bool
+    /// False when the plate has no room for one more.
+    let onAdd: () -> Bool
+    let onRemove: () -> Void
+
+    @State private var plateFull = false
+    @Environment(\.appColorScheme) private var colors
+
+    var body: some View {
+        let title = String(localized: "Copies")
+        let shape = RoundedRectangle(cornerRadius: Radius.sm, style: .circular)
+        HStack(spacing: 0) {
+            Image(systemName: "plus.square.on.square")
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.trailing, 6)
+                .accessibilityHidden(true)
+            Text(verbatim: plateFull
+                ? String(localized: "No room for another copy")
+                : partName.map { "\(title) · \($0)" } ?? title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(plateFull ? colors.error : colors.onSurface)
+                .lineLimit(plateFull ? 3 : 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            stepButton("minus", label: String(localized: "Remove a copy"), enabled: count > 1) {
+                plateFull = false
+                onRemove()
+            }
+            Text(verbatim: "\(count)")
+                .font(.system(size: 14, weight: .bold).monospacedDigit())
+                .frame(minWidth: 24)
+            stepButton("plus", label: String(localized: "Add a copy"), enabled: canAdd) {
+                plateFull = !onAdd()
+            }
+        }
+        .foregroundStyle(colors.onSurface)
+        .padding(.leading, 12)
+        .padding(.trailing, 2)
+        .background(colors.surfaceVariant.opacity(0.55), in: shape)
+        .overlay(shape.strokeBorder(Color.LanternGold.opacity(0.22), lineWidth: 1))
+        .task(id: plateFull) {
+            guard plateFull else { return }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !Task.isCancelled { plateFull = false }
+        }
+    }
+
+    private func stepButton(_ icon: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .bold))
+                .frame(width: 44, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+        .accessibilityLabel(Text(verbatim: label))
+    }
+}
+
+/// Scrolls a row of part chips to the selected one: a new copy is selected and joins at the far end.
+private struct SelectedChipVisible: ViewModifier {
+    let selected: Int
+    let count: Int
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { row in
+            content.onChange(of: [selected, count], initial: true) {
+                withAnimation { row.scrollTo(selected) }
+            }
+        }
+    }
+}
+
 // MARK: - Inline multi-part strip (`PrintSetupScreen.kt:604`)
 
 private struct InlinePartsStrip: View {
@@ -1105,6 +1191,7 @@ private struct InlinePartsStrip: View {
                                     .foregroundStyle(isPrinted ? colors.onSurface : colors.onSurfaceVariant)
                                     .strikethrough(!isPrinted)
                                     .lineLimit(1)
+                                    .truncationMode(.middle)
                                     .frame(maxWidth: 140, alignment: .leading)
                                 ColourDots(hexes: index < partColours.count ? partColours[index] : [])
                             }
@@ -1127,6 +1214,7 @@ private struct InlinePartsStrip: View {
                     }
                 }
             }
+            .modifier(SelectedChipVisible(selected: selectedIndex, count: names.count))
 
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -1134,6 +1222,7 @@ private struct InlinePartsStrip: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(colors.onSurface)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                     HStack(spacing: 6) {
                         Text(selectedPrinted ? "Included on plate" : "Skipped")
                             .font(.system(size: 11))
@@ -1274,6 +1363,7 @@ private struct PartsSheet: View {
                                             .foregroundStyle(printed ? colors.onSurface : colors.onSurfaceVariant)
                                             .strikethrough(!printed)
                                             .lineLimit(1)
+                                            .truncationMode(.middle)
                                         Text(verbatim: "\(format1(half[0] * 2)) × \(format1(half[1] * 2)) × \(format1(half[2] * 2)) mm")
                                             .font(.system(size: 11))
                                             .foregroundStyle(colors.onSurfaceVariant)
@@ -1752,8 +1842,15 @@ private struct PrintSetupPoseSheet: View {
                                 vm.clearTextStamps()
                                 return
                             }
-                            if partPose != nil, parts.indices.contains(vm.selectedPart) {
-                                apply(parts[vm.selectedPart].poseAt(plateW: volume.width, plateH: volume.depth), parts: parts, isPart: true)
+                            if partPose != nil, let poses = vm.partPoses {
+                                apply(
+                                    PartCopies.resetPose(
+                                        parts, poses, index: vm.selectedPart,
+                                        printed: Set(parts.indices).subtracting(vm.partsSkipped),
+                                        plateW: volume.width, plateH: volume.depth
+                                    ),
+                                    parts: parts, isPart: true
+                                )
                             } else {
                                 vm.resetModelTransform()
                             }
@@ -1810,7 +1907,7 @@ private struct PrintSetupPoseSheet: View {
     private func partSwitcher(parts: [MeshPart]) -> some View {
         let activeIdx = min(max(vm.selectedPart, 0), parts.count - 1)
         let activePrinted = !vm.partsSkipped.contains(activeIdx)
-        return HStack(spacing: 8) {
+        return HStack(spacing: 4) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
@@ -1824,6 +1921,7 @@ private struct PrintSetupPoseSheet: View {
                                 )
                                 .strikethrough(!isPrinted)
                                 .lineLimit(1)
+                                .truncationMode(.middle)
                                 .frame(maxWidth: 120)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
@@ -1836,7 +1934,36 @@ private struct PrintSetupPoseSheet: View {
                     }
                 }
             }
-            Button { vm.setPartPrinted(activeIdx, !activePrinted) } label: {
+            .modifier(SelectedChipVisible(selected: activeIdx, count: parts.count))
+            Button {
+                errorMessage = vm.duplicatePart(activeIdx, plateW: volume.width, plateH: volume.depth)
+                    ? nil
+                    : String(localized: "No room for another copy")
+            } label: {
+                Image(systemName: "plus.square.on.square")
+                    .font(.system(size: 16))
+                    .foregroundStyle(.white.opacity(activePrinted ? 1 : 0.35))
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+            .disabled(!activePrinted)
+            .accessibilityLabel(Text("Add a copy"))
+
+            if parts[activeIdx].copyOf != nil {
+                Button {
+                    errorMessage = nil
+                    vm.removeCopy(activeIdx, plateW: volume.width, plateH: volume.depth)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Remove a copy"))
+            }
+
+            Button { vm.setPartPrinted(activeIdx, !activePrinted, plateW: volume.width, plateH: volume.depth) } label: {
                 Image(systemName: activePrinted ? "eye" : "eye.slash")
                     .font(.system(size: 16))
                     .foregroundStyle(activePrinted ? .white : Color(argb: 0xFFFFB49E))
@@ -1989,6 +2116,12 @@ private struct PrintSetupPoseSheet: View {
 
                 Button {
                     guard let mesh = vm.mesh else { return }
+                    if vm.copiesLaidOutByApp {
+                        // One copy cannot have the plate to itself: they all fill it together.
+                        errorMessage = nil
+                        vm.fitModelToPlate(volume)
+                        return
+                    }
                     let fitted: ModelTransform
                     if isPart, parts.indices.contains(vm.selectedPart) {
                         let p = parts[vm.selectedPart]
@@ -2141,23 +2274,26 @@ private struct PrintSetupPoseSheet: View {
     private func apply(_ next: ModelTransform, parts: [MeshPart], isPart: Bool) {
         errorMessage = nil
         guard let mesh = vm.mesh else { return }
-        if isPart, let all = vm.partPoses {
-            let label = parts.indices.contains(vm.selectedPart) ? parts[vm.selectedPart].name : String(localized: "Part \(vm.selectedPart + 1)")
-            var updated = all
-            updated[vm.selectedPart] = next
-            let included = parts.indices.map { !vm.partsSkipped.contains($0) }
-            guard PartPlacement.fits(
-                mesh,
-                poses: updated,
-                included: included,
-                plateW: volume.width,
-                plateH: volume.depth,
-                plateZ: volume.height
-            ) else {
-                errorMessage = String(localized: "\(label) doesn't fit on the build plate in that pose")
+        if isPart, let now = vm.partPoses, now.indices.contains(vm.selectedPart), parts.indices.contains(vm.selectedPart) {
+            let part = parts[vm.selectedPart]
+            let was = now[vm.selectedPart]
+            var pose = next
+            if next.offsetX == was.offsetX, next.offsetY == was.offsetY, !vm.copiesLaidOutByApp {
+                // Resized or turned next to the edge: slide inward instead of hanging over it.
+                pose = next.clampedOffsetToPlate(
+                    halfX: part.halfX, halfY: part.halfY, halfZ: part.halfZ,
+                    plateW: volume.width, plateD: volume.depth
+                )
+            }
+            guard let layout = vm.layoutWithPose(vm.selectedPart, pose, plateW: volume.width, plateH: volume.depth),
+                  plateHolds(layout, insteadOf: now, parts: parts),
+                  part.overhangMm(layout[vm.selectedPart], plateW: volume.width, plateH: volume.depth)
+                      <= part.overhangMm(was, plateW: volume.width, plateH: volume.depth) + 0.05
+            else {
+                errorMessage = String(localized: "\(part.name) doesn't fit on the build plate in that pose")
                 return
             }
-            vm.setPartPose(vm.selectedPart, next)
+            vm.setPartPose(vm.selectedPart, pose, plateW: volume.width, plateH: volume.depth)
         } else {
             let halfX = (mesh.maxX - mesh.minX) / 2
             let halfY = (mesh.maxY - mesh.minY) / 2
@@ -2180,6 +2316,19 @@ private struct PrintSetupPoseSheet: View {
             }
             vm.setModelTransform(next)
         }
+    }
+
+    /// The build volume holds the pieces in `next`, or they are no bigger than in `now`: a layout that is
+    /// too big already (a smaller printer was picked since) can then be made smaller step by step.
+    private func plateHolds(_ next: [ModelTransform], insteadOf now: [ModelTransform], parts: [MeshPart]) -> Bool {
+        let included = parts.indices.map { !vm.partsSkipped.contains($0) }
+        let size = PartPlacement.unionFootprint(parts, next, included: included)
+        let was = PartPlacement.unionFootprint(parts, now, included: included)
+        let height = PartPlacement.printedHeightMm(parts, next, skipped: vm.partsSkipped)
+        let heightWas = PartPlacement.printedHeightMm(parts, now, skipped: vm.partsSkipped)
+        return size.width <= max(volume.width, was.width) + 0.05
+            && size.depth <= max(volume.depth, was.depth) + 0.05
+            && height <= max(volume.height, heightWas) + 0.05
     }
 }
 

@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -128,6 +129,8 @@ struct PartPose {
     float scaleY = 1.0f;
     float scaleZ = 1.0f;
     bool print = true;
+    // The file's piece this one repeats ("print two of these"), or -1 for a piece of the file.
+    int copy_of = -1;
 };
 
 constexpr int kPartPoseRowSize = 9;  // [rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, print]
@@ -138,8 +141,9 @@ std::vector<PartPose> g_part_poses;
 bool g_allow_model_shift = false;
 
 // Text stamps attached to the model on the next slice (`g_text_modifiers` in slice_jni.cpp),
-// guarded by g_state.mutex.
-constexpr size_t kMaxTextModifiers = 64;
+// guarded by g_state.mutex. As many as there can be pieces: a copy of a piece carries its own copy of
+// the text on it.
+constexpr size_t kMaxTextModifiers = kMaxPartPoses;
 std::vector<TextModifierSpec> g_text_modifiers;
 
 // Model mesh the preview wraps text stamps onto (raw positions xyz + triangle indices, the same
@@ -411,6 +415,32 @@ void attach_text_volumes_for_object(ModelObject *obj,
         obj->invalidate_bounding_box();
         SLICE_LOGI("Attached %d text volume(s) to object #%d (%s)", attached, object_index, obj->name.c_str());
     }
+}
+
+// Give every copy the user made on the plate an object of its own, behind the ones the file holds, so
+// from here on a copy is a piece like any other (`add_copies` in slice_jni.cpp). The clone shares its
+// source's mesh, and Print slices objects that are posed alike once and reuses the layers.
+// Throws when the rows do not describe this model: the poses would be ignored then, and the print would
+// quietly hold one piece where the plate on screen shows several.
+void add_copies(Model &model, const std::vector<PartPose> &poses) {
+    const size_t own = static_cast<size_t>(
+        std::count_if(poses.begin(), poses.end(), [](const PartPose &p) { return p.copy_of < 0; }));
+    if (own == poses.size()) return;
+    bool matches = own == model.objects.size();
+    for (size_t i = 0; i < poses.size() && matches; ++i)
+        matches = i < own ? poses[i].copy_of < 0 : poses[i].copy_of >= 0 && poses[i].copy_of < static_cast<int>(own);
+    if (!matches) {
+        SLICE_LOGE("Copies do not match the model: %zu rows, %zu of them the file's, %zu objects",
+                   poses.size(), own, model.objects.size());
+        throw std::runtime_error("The parts in this file can't be copied. Remove the copies and slice again.");
+    }
+    std::vector<int> on_plate(own, 1);
+    for (size_t i = own; i < poses.size(); ++i) {
+        const ModelObject *source = model.objects[poses[i].copy_of];
+        ModelObject *copy = model.add_object(*source);
+        copy->name = source->name + " (" + std::to_string(++on_plate[poses[i].copy_of]) + ")";
+    }
+    SLICE_LOGI("Added %zu copies to %zu pieces", poses.size() - own, own);
 }
 
 void apply_part_poses(Model &model, const Vec3d &bedCenter, const std::vector<PartPose> &poses,
@@ -1261,10 +1291,13 @@ void run_slice_worker(std::string model_path, DynamicPrintConfig config, std::st
 
         Vec3d bedCenter = bed_center_from_config(config);
         std::vector<TextModifierSpec> text_modifiers;
+        std::vector<PartPose> part_poses;
         {
             std::lock_guard<std::mutex> lock(g_state.mutex);
             text_modifiers = g_text_modifiers;
+            part_poses = g_part_poses;
         }
+        add_copies(model, part_poses);
         const size_t n_objects_before_poses = model.objects.size();
         apply_model_transform(model, bedCenter, text_modifiers);
         {
@@ -1952,7 +1985,8 @@ void setPartPoses(const float *poses, int rowCount) {
 }
 
 void setPartPosesWithScale(const float *poses, int rowCount) {
-    constexpr int kScaledRowSize = 12;
+    // [rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, scaleX, scaleY, scaleZ, print, copyOf]
+    constexpr int kScaledRowSize = 13;
     std::vector<PartPose> parsed;
     if (poses != nullptr && rowCount > 0 && static_cast<size_t>(rowCount) <= kMaxPartPoses) {
         parsed.reserve(static_cast<size_t>(rowCount));
@@ -1971,6 +2005,7 @@ void setPartPosesWithScale(const float *poses, int rowCount) {
             p.scaleY = clamp_scale_factor(row[9]);
             p.scaleZ = clamp_scale_factor(row[10]);
             p.print = row[11] != 0.f;
+            p.copy_of = static_cast<int>(row[12]);
             parsed.push_back(p);
         }
     }

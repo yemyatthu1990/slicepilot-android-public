@@ -851,6 +851,10 @@
     <string name="ps_pose_doesnt_fit">In questa posizione non entra sul piatto</string>
     <string name="ps_model_doesnt_fit_size">Il modello non entra sul piatto a questa misura</string>
     <string name="ps_couldnt_fit_model">Impossibile adattare il modello al piatto</string>
+    <string name="ps_copies">Copie</string>
+    <string name="ps_add_copy">Aggiungi una copia</string>
+    <string name="ps_remove_copy">Rimuovi una copia</string>
+    <string name="ps_no_room_for_copy">Non c\'è spazio per un\'altra copia</string>
     <string name="ps_mirror_axis">Specchia %1$s</string>
     <string name="ps_move_up">Sposta in alto</string>
     <string name="ps_move_down">Sposta in basso</string>

@@ -46,6 +46,7 @@
 "Account temporarily locked after too many attempts. Wait a few minutes and try again." = "Account temporarily locked after too many attempts. Wait a few minutes and try again.";
 "Add" = "Add";
 "Add Elegoo printer" = "Add Elegoo printer";
+"Add a copy" = "Add a copy";
 "Add another" = "Add another";
 "Add printer" = "Add printer";
 "Add printer (PIN / QR)" = "Add printer (PIN / QR)";
@@ -227,6 +228,7 @@
 "Continue with Google" = "Continue with Google";
 "Controls" = "Controls";
 "Copied" = "Copied";
+"Copies" = "Copies";
 "Copy" = "Copy";
 "Could not create Bambu Cloud project (HTTP %lld)" = "Could not create Bambu Cloud project (HTTP %lld)";
 "Could not download the OpenSCAD source directly. You can customize it in MakerWorld's web editor instead." = "Could not download the OpenSCAD source directly. You can customize it in MakerWorld's web editor instead.";
@@ -618,6 +620,7 @@
 "No printers found yet in your Elegoo account." = "No printers found yet in your Elegoo account.";
 "No results found" = "No results found";
 "No results." = "No results.";
+"No room for another copy" = "No room for another copy";
 "None" = "None";
 "Not now" = "Not now";
 "Not set" = "Not set";
@@ -804,6 +807,7 @@
 "Remove" = "Remove";
 "Remove %@" = "Remove %@";
 "Remove \"%@\" from your saved presets?" = "Remove \"%@\" from your saved presets?";
+"Remove a copy" = "Remove a copy";
 "Remove from My models" = "Remove from My models";
 "Remove from My models?" = "Remove from My models?";
 "Remove from history" = "Remove from history";

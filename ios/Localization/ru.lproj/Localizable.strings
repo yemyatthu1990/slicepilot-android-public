@@ -46,6 +46,7 @@
 "Account temporarily locked after too many attempts. Wait a few minutes and try again." = "Аккаунт временно заблокирован после слишком многих попыток. Подождите несколько минут и повторите.";
 "Add" = "Добавить";
 "Add Elegoo printer" = "Добавить принтер Elegoo";
+"Add a copy" = "Добавить копию";
 "Add another" = "Добавить ещё";
 "Add printer" = "Добавить принтер";
 "Add printer (PIN / QR)" = "Добавить принтер (PIN / QR)";
@@ -227,6 +228,7 @@
 "Continue with Google" = "Продолжить с Google";
 "Controls" = "Управление";
 "Copied" = "Скопировано";
+"Copies" = "Копии";
 "Copy" = "Копировать";
 "Could not create Bambu Cloud project (HTTP %lld)" = "Не удалось создать проект в Bambu Cloud (HTTP %lld)";
 "Could not download the OpenSCAD source directly. You can customize it in MakerWorld's web editor instead." = "Не удалось скачать исходник OpenSCAD напрямую. Настройте модель в веб-редакторе MakerWorld.";
@@ -618,6 +620,7 @@
 "No printers found yet in your Elegoo account." = "В аккаунте Elegoo принтеры пока не найдены.";
 "No results found" = "Ничего не найдено";
 "No results." = "Ничего не найдено.";
+"No room for another copy" = "Нет места для ещё одной копии";
 "None" = "Нет";
 "Not now" = "Не сейчас";
 "Not set" = "Не задано";
@@ -804,6 +807,7 @@
 "Remove" = "Убрать";
 "Remove %@" = "Удалить %@";
 "Remove \"%@\" from your saved presets?" = "Удалить «%1$@» из сохранённых пресетов?";
+"Remove a copy" = "Убрать копию";
 "Remove from My models" = "Удалить из «Мои модели»";
 "Remove from My models?" = "Удалить из «Мои модели»?";
 "Remove from history" = "Удалить из истории";

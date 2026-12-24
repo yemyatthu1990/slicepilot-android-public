@@ -711,22 +711,29 @@ class ModelPreviewView(
      * plate answers "which one is Part 3?" on a file of eight identical clips.
      * Passing null (or a model with a single piece) draws the mesh whole with
      * [setModelTransform], as before.
+     *
+     * [mesh] swaps in the same model with another part list, together with its poses: adding a
+     * copy of a part must not reload the model or throw away the user's camera
+     * (see [showsGeometryOf]).
      */
     fun setPartPoses(
         poses: List<ModelTransform>?,
         skipped: Set<Int> = emptySet(),
         selected: Int = -1,
+        mesh: MeshData? = null,
     ) {
-        val hadPoses = partPoses != null
+        val newParts = mesh != null && mesh !== baseMesh && showsGeometryOf(mesh)
+        if (newParts) baseMesh = mesh
+        val hadPoses = partPoses != null || newParts
         val skippedChanged = partsSkipped != skipped
         partPoses = poses
         partsSkipped = skipped
         selectedPart = selected
         rebuildPartDraws()
-        val mesh = baseMesh
-        if (mesh != null && poses != null && scene.plate != null && (!camera.userZoomed || !hadPoses || skippedChanged)) {
+        val shown = baseMesh
+        if (shown != null && poses != null && scene.plate != null && (!camera.userZoomed || !hadPoses || skippedChanged)) {
             val (centerZ, fitRadius) =
-                PartPlacement.visiblePlateFraming(mesh, poses, skipped, plateHalfX, plateHalfY)
+                PartPlacement.visiblePlateFraming(shown, poses, skipped, plateHalfX, plateHalfY)
             val prevTheta = camera.theta
             val prevPhi = camera.phi
             camera.frame(plateCenterX, plateCenterY, centerZ, fitRadius)
@@ -739,6 +746,9 @@ class ModelPreviewView(
     }
 
     fun partPoses(): List<ModelTransform>? = partPoses
+
+    /** True when [mesh] is the model on screen, give or take copies of its parts. */
+    fun showsGeometryOf(mesh: MeshData): Boolean = !destroyed && mesh.sharesGeometryWith(baseMesh)
 
     fun setModelTransform(t: FloatArray) {
         transform = ModelTransform.fromArray(t)
@@ -824,38 +834,16 @@ class ModelPreviewView(
         if (poses != null) {
             scene.modelGroups = null
             if (useMultiColor && palette != null && ext != null) {
-                val ordered = IntArray(mesh.indices.size)
+                val ordered = mesh.indices.copyOf()
                 val draws = ArrayList<ModelPartDraw>(mesh.parts.size * 2)
-                val counts = IntArray(k)
-                val starts = IntArray(k + 1)
-                val cursor = IntArray(k)
+                // Copies draw the same triangles as their source, so each range is sorted once.
+                val startsByRange = HashMap<Int, IntArray>()
                 mesh.parts.forEachIndexed { index, part ->
-                    val off = part.indexOffset
-                    val cnt = part.indexCount
-                    if (index in partsSkipped || cnt <= 0) {
-                        if (cnt > 0) System.arraycopy(mesh.indices, off, ordered, off, cnt)
-                        return@forEachIndexed
-                    }
-                    counts.fill(0)
-                    val triStart = off / 3
-                    val triCount = cnt / 3
-                    for (t in triStart until triStart + triCount) {
-                        val f = (ext[t] - 1).coerceIn(0, k - 1)
-                        counts[f]++
-                    }
-                    starts[0] = off
-                    for (i in 0 until k) {
-                        starts[i + 1] = starts[i] + counts[i] * 3
-                        cursor[i] = starts[i]
-                    }
-                    for (t in triStart until triStart + triCount) {
-                        val f = (ext[t] - 1).coerceIn(0, k - 1)
-                        val o = cursor[f]
-                        ordered[o] = mesh.indices[t * 3]
-                        ordered[o + 1] = mesh.indices[t * 3 + 1]
-                        ordered[o + 2] = mesh.indices[t * 3 + 2]
-                        cursor[f] = o + 3
-                    }
+                    if (index in partsSkipped || part.indexCount <= 0) return@forEachIndexed
+                    val starts =
+                        startsByRange.getOrPut(part.indexOffset) {
+                            sortByFilament(mesh.indices, ext, part.indexOffset, part.indexCount, k, ordered)
+                        }
                     val pose = poses[index]
                     val matrix =
                         pose.worldMatrix(
@@ -878,11 +866,12 @@ class ModelPreviewView(
                             null
                         }
                     for (f in 0 until k) {
-                        if (counts[f] <= 0) continue
+                        val count = starts[f + 1] - starts[f]
+                        if (count <= 0) continue
                         draws.add(
                             ModelPartDraw(
                                 indexOffset = starts[f],
-                                indexCount = counts[f] * 3,
+                                indexCount = count,
                                 matrix = matrix,
                                 color = palette[f],
                                 outlineMatrix = outline,
@@ -967,6 +956,32 @@ class ModelPreviewView(
         }
         rebuildTextOverlays()
         requestRender()
+    }
+
+    /**
+     * Writes the triangles of one part's index range to [out] grouped by filament and returns
+     * where each of the [filaments] groups starts, closed by the end of the range.
+     */
+    private fun sortByFilament(
+        indices: IntArray,
+        triExtruders: IntArray,
+        offset: Int,
+        count: Int,
+        filaments: Int,
+        out: IntArray,
+    ): IntArray {
+        val triangles = offset / 3 until (offset + count) / 3
+        val starts = IntArray(filaments + 1)
+        for (t in triangles) starts[(triExtruders[t] - 1).coerceIn(0, filaments - 1) + 1] += 3
+        starts[0] = offset
+        for (f in 0 until filaments) starts[f + 1] += starts[f]
+        val cursor = starts.copyOf(filaments)
+        for (t in triangles) {
+            val f = (triExtruders[t] - 1).coerceIn(0, filaments - 1)
+            indices.copyInto(out, cursor[f], t * 3, t * 3 + 3)
+            cursor[f] += 3
+        }
+        return starts
     }
 
     /**

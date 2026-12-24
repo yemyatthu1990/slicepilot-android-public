@@ -796,12 +796,17 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
     private var idxBuffer: MTLBuffer?
     private var indexCount: Int = 0
     private var toolIdxBuffer: MTLBuffer?
+    /// Per part of the file; a copy draws the batches of the part it repeats.
     private var partToolDraws: [[ToolDrawBatch]] = []
     private var platePosBuffer: MTLBuffer?
     private var plateNormBuffer: MTLBuffer?
     private var gridBuffer: MTLBuffer?
     private var gridVertCount: Int = 0
     private var cachedMeshId: Int = 0
+    private var cachedPartCount: Int = 0
+    private var cachedSkipped: Set<Int> = []
+    /// The user set the zoom themselves, so a change of what is on the plate leaves the camera alone.
+    private var userZoomed = false
     private var cachedVolume: PrintVolume?
     private var needsInitialFrame: Bool = true
     private weak var mtkView: MTKView?
@@ -858,6 +863,7 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
         lastPanPoint = pt
         if g.numberOfTouches >= 2 {
             camera.pan(deltaX: dx, deltaY: dy)
+            userZoomed = true
         } else {
             camera.orbit(deltaX: dx, deltaY: dy)
         }
@@ -868,6 +874,7 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
         guard let view = mtkView else { return }
         if g.state == .changed {
             camera.zoom(scale: Float(g.scale))
+            userZoomed = true
             g.scale = 1
             view.setNeedsDisplay()
         }
@@ -981,16 +988,22 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
             rebuildMeshBuffers(mesh: mesh)
             cachedMeshId = meshHash
             frameCurrentMesh()
+        } else if !userZoomed, mesh.parts.count != cachedPartCount || skipped != cachedSkipped {
+            // A copy more or less, a part left off or brought back: the same model from the same
+            // side, with everything that prints in view.
+            frameCurrentMesh(keepAngle: true)
         }
+        cachedPartCount = mesh.parts.count
+        cachedSkipped = skipped
         if !autoRotate {
             view.setNeedsDisplay()
         }
     }
 
-    private func frameCurrentMesh(aspect: Float? = nil) {
+    private func frameCurrentMesh(aspect: Float? = nil, keepAngle: Bool = false) {
         guard let mesh else { return }
         let plateCenter = SIMD3<Float>(volume.width * 0.5, volume.depth * 0.5, (mesh.maxZ - mesh.minZ) * 0.5)
-        let modelR = max(mesh.maxRadius, 18)
+        let modelR = max(mesh.maxRadius, PartPlacement.reachMm(mesh, poses: poses, skipped: skipped), 18)
         let resolvedAspect: Float = {
             if let aspect, aspect > 0.1 { return aspect }
             if let v = mtkView, v.drawableSize.width > 1, v.drawableSize.height > 1 {
@@ -998,11 +1011,17 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
             }
             return 1.0
         }()
+        let (azimuth, elevation) = (camera.azimuth, camera.elevation)
         camera.frame(
             center: plateCenter,
             radius: max(modelR * 1.05, min(volume.width, volume.depth) * 0.22),
             aspect: resolvedAspect
         )
+        if keepAngle {
+            camera.azimuth = azimuth
+            camera.elevation = elevation
+        }
+        userZoomed = false
         needsInitialFrame = (mtkView?.drawableSize.width ?? 0) <= 1
     }
 
@@ -1047,7 +1066,7 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
             // triExtruders are 1-based 3MF extruder ids (0/1 both mean the first filament).
             let distinct = Set(triExt.map { max($0 - 1, 0) })
             if distinct.count > 1 || (distinct.first ?? 0) > 0 {
-                let parts = mesh.partsForRendering
+                let parts = mesh.partsForRendering.filter { $0.copyOf == nil }
                 var packed: [UInt32] = []
                 packed.reserveCapacity(u32Indices.count)
                 var drawsPerPart: [[ToolDrawBatch]] = []
@@ -1192,11 +1211,12 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
                     plateCenter: plateCenter
                 )
                 let isHighlighted = targetRevealFraction == nil && parts.count > 1 && idx == selectedPart
+                let toolIdx = part.copyOf ?? idx
                 if !isSkipped,
                    let tBuf = toolIdxBuffer,
                    !extruderPalette.isEmpty,
-                   idx < partToolDraws.count,
-                   !partToolDraws[idx].isEmpty
+                   toolIdx < partToolDraws.count,
+                   !partToolDraws[toolIdx].isEmpty
                 {
                     // A selected multi-colour piece keeps its filament colours (a gold fill would
                     // hide what the user is checking); it is stencil-marked and outlined below.
@@ -1210,7 +1230,7 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
                         )
                     }
                     defer { enc.setDepthStencilState(depthState) }
-                    for batch in partToolDraws[idx] {
+                    for batch in partToolDraws[toolIdx] {
                         // Android `rebuildPartDraws`: `(ext - 1).coerceIn(0, k - 1)`.
                         let rgb = extruderPalette[min(batch.filament, extruderPalette.count - 1)]
                         var u = MeshUniforms(
@@ -2032,6 +2052,8 @@ private struct SoftwareModelViewport: View {
         .background(ViewportColors.backgroundColor(darkBackground: darkBackground))
         .onAppear { frameMesh() }
         .onChange(of: mesh.positions.count) { _, _ in frameMesh() }
+        .onChange(of: mesh.parts.count) { _, _ in frameMesh() }
+        .onChange(of: skipped) { _, _ in frameMesh() }
         .gesture(
             DragGesture()
                 .onChanged { val in
@@ -2055,7 +2077,8 @@ private struct SoftwareModelViewport: View {
 
     private func frameMesh() {
         let plateCenter = SIMD3<Float>(volume.width * 0.5, volume.depth * 0.5, (mesh.maxZ - mesh.minZ) * 0.5)
-        camera.frame(center: plateCenter, radius: max(mesh.maxRadius * 1.15, min(volume.width, volume.depth) * 0.22))
+        let modelR = max(mesh.maxRadius, PartPlacement.reachMm(mesh, poses: poses, skipped: skipped))
+        camera.frame(center: plateCenter, radius: max(modelR * 1.15, min(volume.width, volume.depth) * 0.22))
     }
 }
 

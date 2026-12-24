@@ -66,6 +66,14 @@ class MeshData(
                 )
             }
 
+    /** This mesh with another part list, on the same vertex and index buffers. */
+    fun withParts(parts: List<MeshPart>): MeshData =
+        MeshData(positions, normals, indices, minX, minY, minZ, maxX, maxY, maxZ, parts, triExtruders)
+
+    /** True when [other] draws from the same buffers, i.e. differs in its part list at most. */
+    fun sharesGeometryWith(other: MeshData?): Boolean =
+        other != null && positions === other.positions && indices === other.indices
+
     /**
      * The 0-based filament indices (tool T<n>) each entry of [partsForRendering] is printed
      * with, ascending - so the UI can show what colour a piece or a plate gets. Null for a

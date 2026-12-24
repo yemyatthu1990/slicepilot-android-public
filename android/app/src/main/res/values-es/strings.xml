@@ -851,6 +851,10 @@
     <string name="ps_pose_doesnt_fit">Esa posición no cabe en la placa</string>
     <string name="ps_model_doesnt_fit_size">El modelo no cabe en la placa con ese tamaño</string>
     <string name="ps_couldnt_fit_model">No se pudo ajustar el modelo a la placa</string>
+    <string name="ps_copies">Copias</string>
+    <string name="ps_add_copy">Añadir una copia</string>
+    <string name="ps_remove_copy">Quitar una copia</string>
+    <string name="ps_no_room_for_copy">No queda sitio para otra copia</string>
     <string name="ps_mirror_axis">Reflejar %1$s</string>
     <string name="ps_move_up">Mover arriba</string>
     <string name="ps_move_down">Mover abajo</string>

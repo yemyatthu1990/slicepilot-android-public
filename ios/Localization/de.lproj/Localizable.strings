@@ -46,6 +46,7 @@
 "Account temporarily locked after too many attempts. Wait a few minutes and try again." = "Konto nach zu vielen Versuchen vorübergehend gesperrt. Warte ein paar Minuten und versuche es erneut.";
 "Add" = "Hinzufügen";
 "Add Elegoo printer" = "Elegoo-Drucker hinzufügen";
+"Add a copy" = "Kopie hinzufügen";
 "Add another" = "Weiteres hinzufügen";
 "Add printer" = "Drucker hinzufügen";
 "Add printer (PIN / QR)" = "Drucker hinzufügen (PIN / QR)";
@@ -227,6 +228,7 @@
 "Continue with Google" = "Weiter mit Google";
 "Controls" = "Steuerung";
 "Copied" = "Kopiert";
+"Copies" = "Kopien";
 "Copy" = "Kopieren";
 "Could not create Bambu Cloud project (HTTP %lld)" = "Bambu-Cloud-Projekt konnte nicht erstellt werden (HTTP %lld)";
 "Could not download the OpenSCAD source directly. You can customize it in MakerWorld's web editor instead." = "Die OpenSCAD-Quelle konnte nicht direkt geladen werden. Du kannst das Modell stattdessen im Web-Editor von MakerWorld anpassen.";
@@ -618,6 +620,7 @@
 "No printers found yet in your Elegoo account." = "Noch keine Drucker in deinem Elegoo-Konto gefunden.";
 "No results found" = "Keine Ergebnisse gefunden";
 "No results." = "Keine Ergebnisse.";
+"No room for another copy" = "Kein Platz für eine weitere Kopie";
 "None" = "Keine";
 "Not now" = "Nicht jetzt";
 "Not set" = "Nicht festgelegt";
@@ -804,6 +807,7 @@
 "Remove" = "Entfernen";
 "Remove %@" = "%@ entfernen";
 "Remove \"%@\" from your saved presets?" = "„%1$@“ aus deinen gespeicherten Vorlagen entfernen?";
+"Remove a copy" = "Kopie entfernen";
 "Remove from My models" = "Aus Meine Modelle entfernen";
 "Remove from My models?" = "Aus Meine Modelle entfernen?";
 "Remove from history" = "Aus Verlauf entfernen";

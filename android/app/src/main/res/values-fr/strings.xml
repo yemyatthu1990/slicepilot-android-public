@@ -851,6 +851,10 @@
     <string name="ps_pose_doesnt_fit">Cette position ne tient pas sur le plateau</string>
     <string name="ps_model_doesnt_fit_size">Le modèle ne tient pas sur le plateau à cette taille</string>
     <string name="ps_couldnt_fit_model">Impossible d\'adapter le modèle au plateau</string>
+    <string name="ps_copies">Copies</string>
+    <string name="ps_add_copy">Ajouter une copie</string>
+    <string name="ps_remove_copy">Retirer une copie</string>
+    <string name="ps_no_room_for_copy">Pas de place pour une autre copie</string>
     <string name="ps_mirror_axis">Miroir %1$s</string>
     <string name="ps_move_up">Déplacer vers le haut</string>
     <string name="ps_move_down">Déplacer vers le bas</string>

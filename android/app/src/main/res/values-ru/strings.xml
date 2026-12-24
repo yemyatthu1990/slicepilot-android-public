@@ -851,6 +851,10 @@
     <string name="ps_pose_doesnt_fit">В таком положении модель не помещается на стол</string>
     <string name="ps_model_doesnt_fit_size">Модель такого размера не помещается на стол</string>
     <string name="ps_couldnt_fit_model">Не удалось вписать модель в стол</string>
+    <string name="ps_copies">Копии</string>
+    <string name="ps_add_copy">Добавить копию</string>
+    <string name="ps_remove_copy">Убрать копию</string>
+    <string name="ps_no_room_for_copy">Нет места для ещё одной копии</string>
     <string name="ps_mirror_axis">Отразить %1$s</string>
     <string name="ps_move_up">Сдвинуть вверх</string>
     <string name="ps_move_down">Сдвинуть вниз</string>

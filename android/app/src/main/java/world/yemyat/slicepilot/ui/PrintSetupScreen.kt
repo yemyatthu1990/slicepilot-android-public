@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AspectRatio
@@ -35,7 +36,9 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Fullscreen
@@ -49,6 +52,7 @@ import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.PrintDisabled
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Rotate90DegreesCw
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
@@ -79,12 +83,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
+import world.yemyat.slicepilot.model.PartCopies
 import world.yemyat.slicepilot.model.PartPlacement
 import world.yemyat.slicepilot.model.TextFitAdvice
 import world.yemyat.slicepilot.preview.ScreenDirection
@@ -180,12 +186,15 @@ fun PrintSetupScreen(vm: AppViewModel) {
     // because the warnings in the Text panel are easy to miss once the panel is closed.
     val blockingTextWarnings =
         remember(textStamps, textFits, poses, modelTransform) {
-            textStamps.flatMap { stamp ->
-                TextFitAdvice
-                    .warnings(stamp, textFits[stamp.id], vm.textStampWorldNormalZ(stamp))
-                    .filter { it.blocking }
-                    .map { "\"${stamp.text}\": ${it.message}" }
-            }
+            textStamps
+                .flatMap { stamp ->
+                    TextFitAdvice
+                        .warnings(stamp, textFits[stamp.id], vm.textStampWorldNormalZ(stamp))
+                        .filter { it.blocking }
+                        .map { "\"${stamp.text}\": ${it.message}" }
+                }
+                // Every copy of a part carries the same text with the same problem.
+                .distinct()
         }
     var textFitGateOpen by remember { mutableStateOf(false) }
     // What the plate has to hold, in mm. A laid-out multi-part file is measured as the pieces
@@ -260,6 +269,13 @@ fun PrintSetupScreen(vm: AppViewModel) {
     LaunchedEffect(mesh) {
         mesh?.let {
             try {
+                if (previewController.showsGeometryOf(it)) {
+                    // The model on screen with a copy more or less: nothing to load, and the
+                    // camera stays where the user turned it.
+                    previewController.setPartPoses(vm.partPoses.value, vm.partsSkipped.value, vm.selectedPart.value, mesh = it)
+                    previewController.setModelTransform(vm.modelTransform.value.toPreviewTransform().toArray())
+                    return@LaunchedEffect
+                }
                 previewController.setModelWithPlate(
                     it,
                     materialColor,
@@ -268,13 +284,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
                     volume.second / 2f,
                     volume.third,
                 )
-                // Multi-plate 3MFs center the active plate's parts onto the bed and skip other
-                // plates; single-plate multi-part files lay all pieces out up front.
-                if (vm.modelPlates.value.size > 1) {
-                    vm.selectModelPlate(vm.selectedPlateIndex.value ?: 0, volume.first, volume.second)
-                } else if (it.parts.size > 1) {
-                    vm.arrangeParts(volume.first, volume.second)
-                }
+                vm.layOutParts(volume.first, volume.second)
                 previewController.setPartPoses(vm.partPoses.value, vm.partsSkipped.value, vm.selectedPart.value)
                 val initialMulti = vm.activeMultiColourAssignments()
                 if (initialMulti.size > 1) {
@@ -479,6 +489,21 @@ fun PrintSetupScreen(vm: AppViewModel) {
                         showTextProBadge = !proState.isPro,
                         onSelectTool = { fullscreenTool = it },
                     )
+                    val copied = selectedPart.coerceIn(0, parts.lastIndex)
+                    val copies = PartCopies.family(parts, copied)
+                    CopiesRow(
+                        count = copies.size,
+                        partName =
+                            parts[PartCopies.sourceOf(parts, copied)]
+                                .name
+                                .takeIf { parts.count { part -> part.copyOf == null } > 1 },
+                        canAdd = copied !in skipped,
+                        onAdd = { vm.duplicatePart(copied, volume.first, volume.second) },
+                        onRemove = {
+                            val copy = if (parts[copied].copyOf != null) copied else copies.last()
+                            vm.removeCopy(copy, volume.first, volume.second)
+                        },
+                    )
                 }
                 if (mesh != null && validBox && !fits) {
                     WarningBanner(
@@ -516,7 +541,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
                         selectedIndex = selectedPart.coerceIn(0, partNames.lastIndex),
                         skipped = skipped,
                         onSelect = { vm.selectPart(it) },
-                        onTogglePrint = { idx -> vm.setPartPrinted(idx, idx in skipped) },
+                        onTogglePrint = { idx -> vm.setPartPrinted(idx, idx in skipped, volume.first, volume.second) },
                         onArrange = { vm.arrangeParts(volume.first, volume.second) },
                         onPose = { fullscreenTool = FullscreenTool.MOVE },
                         onManage = { showPartsSheet = true },
@@ -949,9 +974,9 @@ fun PrintSetupScreen(vm: AppViewModel) {
             poses = poses,
             selectedIndex = selectedPart.coerceIn(0, parts.lastIndex),
             skipped = skipped,
-            onTogglePrint = { idx -> vm.setPartPrinted(idx, idx in skipped) },
-            onSelectAll = { vm.setAllPartsPrinted(true) },
-            onSelectNone = { vm.setAllPartsPrinted(false) },
+            onTogglePrint = { idx -> vm.setPartPrinted(idx, idx in skipped, volume.first, volume.second) },
+            onSelectAll = { vm.setAllPartsPrinted(true, volume.first, volume.second) },
+            onSelectNone = { vm.setAllPartsPrinted(false, volume.first, volume.second) },
             onArrange = { vm.arrangeParts(volume.first, volume.second) },
             onPosePart = { idx ->
                 vm.selectPart(idx)
@@ -1275,6 +1300,85 @@ private fun InlinePlatePickerStrip(
     }
 }
 
+/**
+ * "Print two of these", right under the plate: how many of the selected part stand on it, with
+ * + for one more and - to take one away. When the plate is full the row says so itself, where
+ * the finger already is.
+ */
+@Composable
+private fun CopiesRow(
+    count: Int,
+    /** Which part is counted, for a file that holds several; null when there is just the one. */
+    partName: String?,
+    canAdd: Boolean,
+    /** False when the plate has no room for one more. */
+    onAdd: () -> Boolean,
+    onRemove: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var plateFull by remember { mutableStateOf(false) }
+    LaunchedEffect(plateFull) {
+        if (plateFull) {
+            delay(3000)
+            plateFull = false
+        }
+    }
+    val title = stringResource(R.string.ps_copies)
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = scheme.surfaceVariant.copy(alpha = 0.55f),
+        contentColor = scheme.onSurface,
+        border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.22f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                when {
+                    plateFull -> stringResource(R.string.ps_no_room_for_copy)
+                    partName != null -> "$title \u00b7 $partName"
+                    else -> title
+                },
+                fontSize = 11.5.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (plateFull) scheme.error else scheme.onSurface,
+                maxLines = if (plateFull) 3 else 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = {
+                    plateFull = false
+                    onRemove()
+                },
+                enabled = count > 1,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(Icons.Filled.Remove, stringResource(R.string.ps_remove_copy), Modifier.size(18.dp))
+            }
+            Text(
+                count.toString(),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(min = 24.dp),
+            )
+            IconButton(
+                onClick = { plateFull = !onAdd() },
+                enabled = canAdd,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(Icons.Filled.Add, stringResource(R.string.ps_add_copy), Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
 @Composable
 private fun InlinePartsStrip(
     names: List<String>,
@@ -1297,31 +1401,42 @@ private fun InlinePartsStrip(
     Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
         HorizontalDivider(color = LanternGold.copy(alpha = 0.18f))
 
-        Row(
+        // Where the words do not fit next to each other (Russian on a narrow phone, large text) the
+        // buttons get a line of their own.
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            BrandSectionLabel(stringResource(R.string.parts))
-            Text(
-                stringResource(R.string.ps_count_of_total, printingCount, names.size),
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(
-                onClick = onArrange,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            Row(
+                modifier = Modifier.align(Alignment.CenterVertically),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(Icons.Filled.AutoAwesomeMosaic, null, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.arrange), fontSize = 12.sp)
+                BrandSectionLabel(stringResource(R.string.parts))
+                Text(
+                    stringResource(R.string.ps_count_of_total, printingCount, names.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
             }
-            TextButton(
-                onClick = onManage,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(stringResource(R.string.manage), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                TextButton(
+                    onClick = onArrange,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Icon(Icons.Filled.AutoAwesomeMosaic, null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.arrange), fontSize = 12.sp)
+                }
+                TextButton(
+                    onClick = onManage,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Text(stringResource(R.string.manage), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 
@@ -1385,7 +1500,7 @@ private fun InlinePartsStrip(
                         color = if (isPrinted) scheme.onSurface else scheme.onSurfaceVariant,
                         textDecoration = if (isPrinted) TextDecoration.None else TextDecoration.LineThrough,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        overflow = TextOverflow.MiddleEllipsis,
                         modifier = Modifier.widthIn(max = 140.dp),
                     )
                     ColourDots(partColours.getOrElse(index) { emptyList() })
@@ -1410,7 +1525,7 @@ private fun InlinePartsStrip(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    overflow = TextOverflow.MiddleEllipsis,
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1580,7 +1695,7 @@ private fun PartsSheet(
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                overflow = TextOverflow.MiddleEllipsis,
                                 color = if (printed) scheme.onSurface else scheme.onSurfaceVariant,
                                 textDecoration = if (printed) TextDecoration.None else TextDecoration.LineThrough,
                             )
@@ -2033,6 +2148,17 @@ private fun PrintSetupFullscreen(
         }
     }
 
+    /**
+     * True when [updated] pushes the selected piece over the edge of the plate, or further over
+     * it. [PartPlacement.fits] measures the pieces together, which two small ones pass anywhere.
+     */
+    fun leavesPlate(updated: List<Pose>): Boolean {
+        val part = parts.getOrNull(selected) ?: return false
+        val before = allPoses?.getOrNull(selected) ?: return false
+        val over = part.overhangMm(updated[selected], volume.first, volume.second)
+        return over > part.overhangMm(before, volume.first, volume.second) + 0.05f
+    }
+
     /** Pose the selected piece, or say why the plate could not hold it. */
     fun applyToPart(next: Pose?) {
         val m = mesh ?: return
@@ -2042,13 +2168,16 @@ private fun PrintSetupFullscreen(
             error = context.getString(R.string.ps_part_cant_pose, label)
             return
         }
-        val updated = all.mapIndexed { i, current -> if (i == selected) next else current }
+        val updated = vm.layoutWithPose(selected, next, volume.first, volume.second)
         val included = List(parts.size) { it !in skipped }
-        if (!PartPlacement.fits(m, updated, included, volume.first, volume.second, volume.third)) {
+        if (updated == null ||
+            !PartPlacement.fits(m, updated, included, volume.first, volume.second, volume.third) ||
+            leavesPlate(updated)
+        ) {
             error = context.getString(R.string.ps_part_doesnt_fit_pose, label)
             return
         }
-        vm.setPartPose(selected, next)
+        vm.setPartPose(selected, next, volume.first, volume.second)
     }
 
     /** Resize the selected piece: clamps offset inward and allows shrinking oversized parts. */
@@ -2063,20 +2192,26 @@ private fun PrintSetupFullscreen(
             return
         }
         val resolved =
-            current.resolveResize(
-                candidate = candidate,
-                halfX = part.halfX,
-                halfY = part.halfY,
-                halfZ = part.halfZ,
-                plateW = volume.first,
-                plateH = volume.second,
-                plateZ = volume.third,
-            )
-        if (resolved == null) {
+            if (vm.copiesLaidOutByApp) {
+                // Copies the app laid out make room for each other; the layout decides whether the
+                // size still fits.
+                candidate
+            } else {
+                current.resolveResize(
+                    candidate = candidate,
+                    halfX = part.halfX,
+                    halfY = part.halfY,
+                    halfZ = part.halfZ,
+                    plateW = volume.first,
+                    plateH = volume.second,
+                    plateZ = volume.third,
+                )
+            }
+        val updated = resolved?.let { vm.layoutWithPose(selected, it, volume.first, volume.second) }
+        if (resolved == null || updated == null) {
             error = context.getString(R.string.ps_part_doesnt_fit_size, label)
             return
         }
-        val updated = all.mapIndexed { i, existing -> if (i == selected) resolved else existing }
         val included = List(parts.size) { it !in skipped }
         val fitsPlate = PartPlacement.fits(m, updated, included, volume.first, volume.second, volume.third)
         if (!fitsPlate) {
@@ -2093,7 +2228,7 @@ private fun PrintSetupFullscreen(
                 return
             }
         }
-        vm.setPartPose(selected, resolved)
+        vm.setPartPose(selected, resolved, volume.first, volume.second)
     }
 
     /** Ask the renderer for a whole-model pose and publish the one it accepted. */
@@ -2177,7 +2312,10 @@ private fun PrintSetupFullscreen(
 
     fun applyFitToPlate() {
         val current = partPose
-        if (current != null) {
+        if (vm.copiesLaidOutByApp) {
+            // One copy cannot have the plate to itself: they all fill it together.
+            vm.fitModelToPlate(volume.first, volume.second, volume.third)
+        } else if (current != null) {
             val part = parts.getOrNull(selected) ?: return
             val fitted =
                 current.fitToPlate(
@@ -2322,7 +2460,7 @@ private fun PrintSetupFullscreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         LazyRow(
                             state = partListState,
@@ -2360,14 +2498,43 @@ private fun PrintSetupFullscreen(
                                         fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
                                         textDecoration = if (isPrinted) TextDecoration.None else TextDecoration.LineThrough,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        overflow = TextOverflow.MiddleEllipsis,
                                         modifier = Modifier.widthIn(max = 120.dp),
                                     )
                                 }
                             }
                         }
                         IconButton(
-                            onClick = { vm.setPartPrinted(activeIdx, !activePrinted) },
+                            onClick = {
+                                if (!vm.duplicatePart(activeIdx, volume.first, volume.second)) {
+                                    error = context.getString(R.string.ps_no_room_for_copy)
+                                }
+                            },
+                            enabled = activePrinted,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.ContentCopy,
+                                contentDescription = stringResource(R.string.ps_add_copy),
+                                tint = Color.White.copy(alpha = if (activePrinted) 1f else 0.35f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        if (parts[activeIdx].copyOf != null) {
+                            IconButton(
+                                onClick = { vm.removeCopy(activeIdx, volume.first, volume.second) },
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.DeleteOutline,
+                                    contentDescription = stringResource(R.string.ps_remove_copy),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { vm.setPartPrinted(activeIdx, !activePrinted, volume.first, volume.second) },
                             modifier = Modifier.size(36.dp),
                         ) {
                             Icon(
@@ -2442,10 +2609,11 @@ private fun PrintSetupFullscreen(
                                 vm.clearTextStamps()
                                 return@IconButton
                             }
-                            val current = partPose
-                            if (current != null) {
+                            val all = allPoses
+                            if (partPose != null && all != null) {
                                 // Back to where the file authored this piece, not to the plate centre.
-                                applyToPart(parts.getOrNull(selected)?.poseAt(volume.first, volume.second))
+                                val printed = parts.indices.toSet() - skipped
+                                applyToPart(PartCopies.resetPose(parts, all, selected, printed, volume.first, volume.second))
                             } else {
                                 controller.resetModelTransform()
                                 vm.resetModelTransform()

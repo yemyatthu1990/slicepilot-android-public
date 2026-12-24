@@ -269,6 +269,21 @@ public struct ModelTransform: Hashable, Sendable {
         return next
     }
 
+    /// This pose slid inward until its box stands on the plate, centred on an axis it is too big for.
+    /// `ModelTransform.kt clampedOffsetToPlate`.
+    public func clampedOffsetToPlate(
+        halfX: Float, halfY: Float, halfZ: Float,
+        plateW: Float, plateD: Float
+    ) -> ModelTransform {
+        let ext = extents(halfX, halfY, halfZ)
+        let roomX = max(0, plateW / 2 - ext[0])
+        let roomY = max(0, plateD / 2 - ext[1])
+        var next = self
+        next.offsetX = min(max(offsetX, -roomX), roomX)
+        next.offsetY = min(max(offsetY, -roomY), roomY)
+        return next
+    }
+
     /// Half-extents the plate has to hold for this pose, given the authored half sizes.
     /// `ModelTransform.kt:140`.
     public func extents(_ halfX: Float, _ halfY: Float, _ halfZ: Float) -> [Float] {

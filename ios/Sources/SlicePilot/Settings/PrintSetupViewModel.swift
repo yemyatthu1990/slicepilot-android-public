@@ -945,9 +945,12 @@ final class PrintSetupViewModel: ObservableObject {
     func arrangeParts(plateW: Float, plateH: Float) {
         guard let mesh, mesh.parts.count >= 2 else { return }
         let existing = partPoses.flatMap { $0.count == mesh.parts.count ? $0 : nil }
-        let active = Set(mesh.parts.indices.filter { !partsSkipped.contains($0) })
+        let active = printedParts(mesh)
         partsUserPlaced = false
-        if !active.isEmpty && active.count < mesh.parts.count {
+        if let existing, mesh.parts.contains(where: { $0.copyOf != nil }) {
+            partPoses = PartCopies.blockPoses(mesh.parts, existing, included: active, plateW: plateW, plateH: plateH)
+                ?? PartPlacement.centerPartsOnPlate(mesh.parts, includedIndices: active, plateW: plateW, plateH: plateH, currentPoses: existing)
+        } else if !active.isEmpty && active.count < mesh.parts.count {
             partPoses = PartPlacement.packedSubsetPoses(mesh.parts, includedIndices: active, plateW: plateW, plateH: plateH, currentPoses: existing)
                 ?? PartPlacement.centerPartsOnPlate(mesh.parts, includedIndices: active, plateW: plateW, plateH: plateH, currentPoses: existing)
         } else {
@@ -1048,16 +1051,153 @@ final class PrintSetupViewModel: ObservableObject {
         }
     }
 
-    /// `setPartPose(_:_:)` - pose one piece.
-    func setPartPose(_ index: Int, _ pose: ModelTransform) {
-        guard var poses = partPoses ?? mesh.map({ Self.defaultPoses(for: $0, plateW: 256, plateH: 256) }),
-              poses.indices.contains(index)
+    /// `fitModelToPlate(plateW, plateH, plateZ)` - scale and centre the model, or all printed pieces of a
+    /// plate laid out piece by piece, so it fits the build volume.
+    func fitModelToPlate(_ volume: PrintVolume) {
+        guard let mesh else { return }
+        if let poses = partPoses, mesh.parts.count > 1, poses.count == mesh.parts.count {
+            if let fitted = PartPlacement.fitAllToPlate(
+                mesh, poses: poses, skipped: partsSkipped,
+                plateW: volume.width, plateH: volume.depth, plateZ: volume.height
+            ) {
+                partPoses = fitted
+            }
+            return
+        }
+        setModelTransform(modelTransform.fittedToPlate(
+            halfX: (mesh.maxX - mesh.minX) / 2, halfY: (mesh.maxY - mesh.minY) / 2, halfZ: (mesh.maxZ - mesh.minZ) / 2,
+            plateW: volume.width, plateD: volume.depth, plateH: volume.height
+        ))
+    }
+
+    /// The pieces this print puts on the plate, by index.
+    private func printedParts(_ mesh: MeshData) -> Set<Int> {
+        Set(mesh.parts.indices.filter { !partsSkipped.contains($0) })
+    }
+
+    /// `layoutWithPose` - the plate with piece `index` in `pose`, for the pose sheet to check before
+    /// `setPartPose` makes it so. Nil for an unknown piece, or when copies the app laid out would no
+    /// longer fit next to each other (see `PartCopies.posing`).
+    func layoutWithPose(_ index: Int, _ pose: ModelTransform, plateW: Float, plateH: Float) -> [ModelTransform]? {
+        guard let mesh, let poses = partPoses, poses.count == mesh.parts.count, poses.indices.contains(index)
+        else { return nil }
+        return PartCopies.posing(
+            mesh.parts, poses, index: index, as: pose,
+            printed: printedParts(mesh), handPlaced: partsUserPlaced, plateW: plateW, plateH: plateH
+        )
+    }
+
+    /// True while the plate holds nothing but one part and its copies, where the app put them.
+    var copiesLaidOutByApp: Bool {
+        guard let mesh, !partsUserPlaced else { return false }
+        return PartCopies.isOneFamily(mesh.parts, printed: printedParts(mesh))
+    }
+
+    /// `setPartPose` - pose one piece.
+    func setPartPose(_ index: Int, _ pose: ModelTransform, plateW: Float, plateH: Float) {
+        guard let was = partPoses.flatMap({ $0.indices.contains(index) ? $0[index] : nil }),
+              let next = layoutWithPose(index, pose, plateW: plateW, plateH: plateH)
         else { return }
-        if poses[index].offsetX != pose.offsetX || poses[index].offsetY != pose.offsetY {
+        if was.offsetX != pose.offsetX || was.offsetY != pose.offsetY {
             partsUserPlaced = true
         }
-        poses[index] = pose
-        partPoses = poses
+        partPoses = next
+    }
+
+    /// `duplicatePart` - put one more copy of piece `index` on the plate, turned, sized and lettered like
+    /// it, and select it. A plain model becomes a plate of pieces this way. False, and nothing changes,
+    /// when the plate has no room for it.
+    func duplicatePart(_ index: Int, plateW: Float, plateH: Float) -> Bool {
+        guard let mesh else { return false }
+        let parts = mesh.partsForRendering
+        guard parts.indices.contains(index), !partsSkipped.contains(index), parts.count < PartCopies.maxParts
+        else { return false }
+        let wasOnePiece = parts.count < 2
+        let poses: [ModelTransform]
+        if wasOnePiece {
+            poses = [modelTransform]
+        } else if let current = partPoses, current.count == parts.count {
+            poses = current
+        } else {
+            return false
+        }
+        let handPlaced = !allowModelShift
+        // `meshGeneration` stays as it is: the triangles, and with them the text surface, are the same.
+        let next = PartCopies.adding(copyOf: index, to: mesh)
+        let copy = next.parts.count - 1
+        guard let layout = PartCopies.placingNew(
+            next.parts, poses, like: index,
+            printed: printedParts(next), handPlaced: handPlaced, plateW: plateW, plateH: plateH
+        ) else { return false }
+
+        self.mesh = next
+        partPoses = layout
+        // Packed again for lack of a free spot: the layout is the app's from here on.
+        partsUserPlaced = handPlaced && Array(layout.dropLast()) == poses
+        selectPart(copy)
+        let source = PartCopies.source(of: copy, in: next.parts)
+        modelPlates = modelPlates.enumerated().map { i, plate in
+            let joins = selectedPlateIndex.map { $0 == i } ?? plate.partIndices.contains(source)
+            return joins ? ThreeMFPlate(id: plate.id, name: plate.name, partIndices: plate.partIndices.union([copy])) : plate
+        }
+        if wasOnePiece { moveTextStamps(to: 0) }
+        copyTextStamps(from: index, to: copy)
+        FirebaseTelemetry.logEvent(
+            "part_duplicated",
+            parameters: [
+                "copies": String(PartCopies.family(of: copy, in: next.parts).count),
+                "parts": String(next.parts.count),
+            ]
+        )
+        return true
+    }
+
+    /// `removeCopy` - take copy `index` off the plate again. The file's own pieces stay in the list (they
+    /// can be skipped), and a plain model without copies goes back to being one piece.
+    func removeCopy(_ index: Int, plateW: Float, plateH: Float) {
+        guard let mesh, mesh.parts.indices.contains(index), mesh.parts[index].copyOf != nil,
+              var left = partPoses, left.count == mesh.parts.count
+        else { return }
+        let family = PartCopies.family(of: index, in: mesh.parts)
+        let next = PartCopies.removing(copyAt: index, from: mesh)
+        left.remove(at: index)
+        for stamp in textStamps where stamp.partIndex == index { removeTextStamp(stamp.id) }
+
+        if next.parts.count < 2 {
+            var pose = left[0]
+            if !partsUserPlaced {
+                pose.offsetX = 0
+                pose.offsetY = 0
+            }
+            self.mesh = next
+            clearPartPoses()
+            modelTransform = pose
+            moveTextStamps(to: -1)
+            return
+        }
+        // The one before it in line, so "-" after "-" walks back through the copies.
+        let selected = selectedPart == index ? family[(family.firstIndex(of: index) ?? 1) - 1] : selectedPart
+        partsSkipped = Set(partsSkipped.compactMap { PartCopies.index($0, afterRemoving: index) })
+        self.mesh = next
+        let printed = printedParts(next)
+        if !partsUserPlaced, PartCopies.isOneFamily(next.parts, printed: printed),
+           let block = PartCopies.blockPoses(next.parts, left, included: printed, plateW: plateW, plateH: plateH) {
+            left = block
+        }
+        partPoses = left
+        selectPart(PartCopies.index(selected, afterRemoving: index) ?? 0)
+        modelPlates = modelPlates.map { plate in
+            ThreeMFPlate(
+                id: plate.id,
+                name: plate.name,
+                partIndices: Set(plate.partIndices.compactMap { PartCopies.index($0, afterRemoving: index) })
+            )
+        }
+        textStamps = textStamps.map { stamp in
+            var moved = stamp
+            moved.partIndex = PartCopies.index(stamp.partIndex, afterRemoving: index) ?? 0
+            return moved
+        }
     }
 
     /// `selectPart(_:)` (AppViewModel.kt:458)
@@ -1068,18 +1208,31 @@ final class PrintSetupViewModel: ObservableObject {
         }
     }
 
-    /// `setPartPrinted(_:_:)` (AppViewModel.kt:437)
-    func setPartPrinted(_ index: Int, _ printed: Bool) {
+    /// `setPartPrinted` - print this piece, or leave it off the plate.
+    func setPartPrinted(_ index: Int, _ printed: Bool, plateW: Float, plateH: Float) {
         guard let mesh, mesh.parts.indices.contains(index) else { return }
-        var next = partsSkipped
-        if printed { next.remove(index) } else { next.insert(index) }
-        partsSkipped = next
+        guard printed else {
+            partsSkipped.insert(index)
+            return
+        }
+        guard partsSkipped.remove(index) != nil, let poses = partPoses, poses.count == mesh.parts.count else { return }
+        if let layout = PartCopies.bringingBack(
+            mesh.parts, poses, index: index, printed: printedParts(mesh), plateW: plateW, plateH: plateH
+        ) {
+            partPoses = layout
+        } else {
+            arrangeParts(plateW: plateW, plateH: plateH)
+        }
     }
 
-    /// `setAllPartsPrinted(_:)` (AppViewModel.kt:452)
-    func setAllPartsPrinted(_ printed: Bool) {
+    /// `setAllPartsPrinted` - print every piece, or leave every one off.
+    func setAllPartsPrinted(_ printed: Bool, plateW: Float, plateH: Float) {
         guard let mesh, !mesh.parts.isEmpty else { return }
-        partsSkipped = printed ? [] : Set(mesh.parts.indices)
+        if printed {
+            for index in partsSkipped.sorted() { setPartPrinted(index, true, plateW: plateW, plateH: plateH) }
+        } else {
+            partsSkipped = Set(mesh.parts.indices)
+        }
     }
 
     /// `clearPartPoses()` (AppViewModel.kt:463)
@@ -1194,11 +1347,13 @@ final class PrintSetupViewModel: ObservableObject {
     /// the model would stand on, text mostly off its face): asked about before slicing, because the
     /// warnings in the Text panel are easy to miss once the panel is closed. `PrintSetupScreen.kt:156`.
     func blockingTextWarnings() -> [String] {
-        textStamps.flatMap { stamp in
+        // Every copy of a part carries the same text with the same problem: say it once.
+        var seen: Set<String> = []
+        return textStamps.flatMap { stamp in
             TextFitAdvice.warnings(stamp: stamp, fit: textFits[stamp.id], worldNormalZ: textStampWorldNormalZ(stamp))
                 .filter(\.blocking)
                 .map { "\"\(stamp.text)\": \($0.message)" }
-        }
+        }.filter { seen.insert($0).inserted }
     }
 
     /// Posed overlay draws for the stamps on `mesh` (`ModelPreviewView.setTextOverlays`): the
@@ -1290,6 +1445,37 @@ final class PrintSetupViewModel: ObservableObject {
             } else {
                 self.textFits.removeValue(forKey: stamp.id)
             }
+        }
+    }
+
+    /// Re-anchor every stamp when the model turns into a plate of pieces or back. The two frames can be a
+    /// hair apart (the preview mesh is simplified, a piece keeps its authored box), so the text is wrapped
+    /// onto the surface again.
+    private func moveTextStamps(to partIndex: Int) {
+        textStamps = textStamps.map { stamp in
+            var moved = stamp
+            moved.partIndex = partIndex
+            return moved
+        }
+        textStamps.forEach { rebuildTextStampMesh($0, debounceMs: 0) }
+    }
+
+    /// Give piece `to` the text piece `from` carries. Each stamp can then be edited on its own.
+    private func copyTextStamps(from: Int, to: Int) {
+        for stamp in textStamps where stamp.partIndex == from {
+            var copy = stamp
+            copy.id = nextTextStampId
+            copy.partIndex = to
+            nextTextStampId += 1
+            textStamps.append(copy)
+            // Shown at once with the text as it is; the rebuild picks up an edit still under way.
+            if let built = textMeshes[stamp.id] {
+                textMeshRevisionCounter += 1
+                textMeshRevisions[copy.id] = textMeshRevisionCounter
+                textMeshes[copy.id] = built
+                textFits[copy.id] = textFits[stamp.id]
+            }
+            rebuildTextStampMesh(copy, debounceMs: 0)
         }
     }
 

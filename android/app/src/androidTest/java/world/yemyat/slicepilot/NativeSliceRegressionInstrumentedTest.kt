@@ -3,11 +3,14 @@ package world.yemyat.slicepilot
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import world.yemyat.slicepilot.model.MeshPart
+import world.yemyat.slicepilot.preview.ModelTransform
 import world.yemyat.slicepilot.ui.buildSupportFilamentOverrides
 import java.io.File
 
@@ -23,6 +26,9 @@ class NativeSliceRegressionInstrumentedTest {
     fun loadEngine() {
         assertTrue(NativeLib.init(context))
     }
+
+    @After
+    fun forgetPoses() = NativeLib.nativeSetPartPoses(null, 0)
 
     /** Crashlytics 7bdbf7ce: WipeTower2::prime read tools[-1] when the tower primes one filament. */
     @Test
@@ -70,6 +76,46 @@ class NativeSliceRegressionInstrumentedTest {
         }
     }
 
+    /** A copy made on the plate is only a row in the pose table; the engine has to make the piece for it. */
+    @Test
+    fun copyOnThePlateIsPrintedNextToItsSource() {
+        val copy = CUBE.copy(copyOf = 0)
+        setPoses(CUBE to ModelTransform(offsetX = -20f), copy to ModelTransform(offsetX = 20f, rotZ = 45f))
+        val walls = outerWallX(slice(writeCubeStl("copied_cube.stl", ascii = false), ""))
+        val (source, copied) = walls.partition { it < 128f }
+        // The bed centre is at 128. Turned by 45 degrees the 20 mm cube is 28.3 mm wide.
+        assertEquals("source from", 98f, source.min(), 1f)
+        assertEquals("source to", 118f, source.max(), 1f)
+        assertEquals("copy from", 133.9f, copied.min(), 1f)
+        assertEquals("copy to", 162.1f, copied.max(), 1f)
+    }
+
+    /** Poses that do not match the file are ignored, so with copies among them the slice has to fail, not print one piece. */
+    @Test
+    fun copiesThatDoNotMatchTheFileFailTheSlice() {
+        setPoses(CUBE to ModelTransform(), CUBE to ModelTransform(offsetX = 40f), CUBE.copy(copyOf = 1) to ModelTransform(offsetX = -40f))
+        val (error, _) = runSlice(writeCubeStl("other_file.stl", ascii = false), "")
+        assertTrue("unexpected error: '$error'", error.contains("can't be copied"))
+    }
+
+    private fun setPoses(vararg parts: Pair<MeshPart, ModelTransform>) =
+        NativeLib.nativeSetPartPoses(
+            parts.map { (part, pose) -> part.poseRow(pose, print = true) }.reduce(FloatArray::plus),
+            parts.size,
+        )
+
+    /** X of every move that prints an outer wall. */
+    private fun outerWallX(gcode: String): List<Float> {
+        val move = Regex("""^G1 X([\d.]+) Y\S+ E\.?\d""")
+        var wall = false
+        return gcode
+            .lineSequence()
+            .mapNotNull { line ->
+                if (line.startsWith(";TYPE:") || line.startsWith("; FEATURE:")) wall = line.endsWith("Outer wall")
+                if (wall) move.find(line)?.groupValues?.get(1)?.toFloat() else null
+            }.toList()
+    }
+
     /** Tools that print the prime tower's wall (its leftmost line on each layer), and all tools used in the tower. */
     private fun primeTowerTools(gcode: String): Pair<Set<Int>, Set<Int>> {
         val toolChange = Regex("""^T(\d{1,2})(?:\s|$)""")
@@ -107,6 +153,20 @@ class NativeSliceRegressionInstrumentedTest {
         filaments: List<String> = listOf(FILAMENT),
         process: String = PROCESS,
     ): String {
+        val (error, gcode) = runSlice(model, overrides, printer, filaments, process)
+        assertEquals("", error)
+        assertTrue("no G-code written", gcode.isNotEmpty())
+        return gcode
+    }
+
+    /** The engine's error ("" when there is none) and the G-code. */
+    private fun runSlice(
+        model: File,
+        overrides: String,
+        printer: String = PRINTER,
+        filaments: List<String> = listOf(FILAMENT),
+        process: String = PROCESS,
+    ): Pair<String, String> {
         val out = File(context.cacheDir, model.nameWithoutExtension + ".gcode")
         try {
             val ok =
@@ -124,9 +184,7 @@ class NativeSliceRegressionInstrumentedTest {
                 )
             assertTrue("launch failed: ${NativeLib.nativeGetError()}", ok)
             while (NativeLib.nativeIsRunning()) Thread.sleep(100)
-            assertEquals("", NativeLib.nativeGetError())
-            assertTrue("no G-code written", out.length() > 0)
-            return out.readText()
+            return NativeLib.nativeGetError() to (if (out.exists()) out.readText() else "")
         } finally {
             model.delete()
             out.delete()
@@ -178,5 +236,8 @@ class NativeSliceRegressionInstrumentedTest {
         const val PRINTER = "Elegoo Centauri Carbon 2 0.4 nozzle"
         const val FILAMENT = "Generic PLA @Elegoo Centauri"
         const val PROCESS = "0.20mm Standard @Elegoo CC2 0.4 nozzle"
+
+        /** The one piece of [writeCubeStl]. */
+        val CUBE = MeshPart("Cube", 0, 8, 0, 36, 0f, 0f, 0f, 20f, 20f, 20f)
     }
 }

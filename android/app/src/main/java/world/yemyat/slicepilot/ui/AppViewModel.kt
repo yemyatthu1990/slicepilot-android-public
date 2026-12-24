@@ -46,6 +46,7 @@ import world.yemyat.slicepilot.model.ModelParser
 import world.yemyat.slicepilot.model.NextPlateAction
 import world.yemyat.slicepilot.model.NextPlateStore
 import world.yemyat.slicepilot.model.PackedTextModifiers
+import world.yemyat.slicepilot.model.PartCopies
 import world.yemyat.slicepilot.model.PrinterProfileMatcher
 import world.yemyat.slicepilot.model.ProjectPrintSettings
 import world.yemyat.slicepilot.model.ProjectSettingsReader
@@ -559,8 +560,10 @@ class AppViewModel(
                 if (debounceMs > 0L) delay(debounceMs)
                 NativeLib.init(context)
                 val surface = _mesh.value
-                if (surface !== textSurfaceMesh) {
-                    // Copied once per loaded model, and only once text is actually used.
+                val onNativeSide = textSurfaceMesh
+                if (surface !== onNativeSide && surface?.sharesGeometryWith(onNativeSide) != true) {
+                    // Copied once per loaded model, and only once text is actually used. Adding or
+                    // removing a copy of a part swaps the mesh object but not its triangles.
                     textSurfaceMesh = surface
                     NativeLib.setTextSurface(surface)
                 }
@@ -647,6 +650,33 @@ class AppViewModel(
         )
     }
 
+    /**
+     * The layout print setup opens with: the active plate of a multi-plate file centred, or every
+     * piece laid out. A layout that is already there - coming back from a slice, or from another
+     * tab - is kept as long as it stands on this plate; moving pieces by hand is work.
+     */
+    fun layOutParts(
+        plateW: Float,
+        plateH: Float,
+    ) {
+        val mesh = _mesh.value ?: return
+        if (mesh.parts.size < 2) return
+        val current = _partPoses.value?.takeIf { it.size == mesh.parts.size }
+        val stands =
+            current != null &&
+                printedParts(mesh).all { mesh.parts[it].overhangMm(current[it], plateW, plateH) <= 0.05f }
+        if (stands) return
+        if (_modelPlates.value.size > 1) {
+            selectModelPlate(_selectedPlateIndex.value ?: 0, plateW, plateH)
+        } else {
+            arrangeParts(plateW, plateH)
+        }
+    }
+
+    /** The pieces this print puts on the plate, by index. */
+    private fun printedParts(mesh: MeshData): Set<Int> =
+        mesh.parts.indices.filterTo(HashSet()) { it !in _partsSkipped.value }
+
     /** Lay active pieces out on a plateW×plateH plate, preserving any user rotation/mirror/scale. */
     fun arrangeParts(
         plateW: Float,
@@ -656,9 +686,13 @@ class AppViewModel(
         if (mesh.parts.size < 2) return
         partsUserPlaced = false
         val existing = _partPoses.value?.takeIf { it.size == mesh.parts.size }
-        val active = mesh.parts.indices.filterTo(HashSet()) { it !in _partsSkipped.value }
+        val active = printedParts(mesh)
         _partPoses.value =
-            if (active.isNotEmpty() && active.size < mesh.parts.size) {
+            if (existing != null && mesh.parts.any { it.copyOf != null }) {
+                PartCopies.blockPoses(mesh.parts, existing, active, plateW, plateH)
+                    ?: world.yemyat.slicepilot.model.PartPlacement
+                        .centerPartsOnPlate(mesh.parts, active, plateW, plateH, currentPoses = existing)
+            } else if (active.isNotEmpty() && active.size < mesh.parts.size) {
                 world.yemyat.slicepilot.model.PartPlacement
                     .packedSubsetPoses(mesh.parts, active, plateW, plateH, currentPoses = existing)
                     ?: world.yemyat.slicepilot.model.PartPlacement
@@ -674,27 +708,180 @@ class AppViewModel(
             }
     }
 
+    /**
+     * The plate with piece [index] in [pose], for print setup to check before [setPartPose] makes
+     * it so. Null for an unknown piece, or when copies the app laid out would no longer fit next
+     * to each other (see [PartCopies.withPose]).
+     */
+    fun layoutWithPose(
+        index: Int,
+        pose: world.yemyat.slicepilot.preview.ModelTransform,
+        plateW: Float,
+        plateH: Float,
+    ): List<world.yemyat.slicepilot.preview.ModelTransform>? {
+        val mesh = _mesh.value ?: return null
+        val poses = _partPoses.value?.takeIf { it.size == mesh.parts.size && index in it.indices } ?: return null
+        return PartCopies.withPose(mesh.parts, poses, index, pose, printedParts(mesh), partsUserPlaced, plateW, plateH)
+    }
+
+    /** True while the plate holds nothing but one part and its copies, where the app put them. */
+    val copiesLaidOutByApp: Boolean
+        get() = _mesh.value?.let { !partsUserPlaced && PartCopies.isOneFamily(it.parts, printedParts(it)) } ?: false
+
     /** Pose one piece — rotate, mirror or move it on its own. Unknown index: nothing to do. */
     fun setPartPose(
         index: Int,
         pose: world.yemyat.slicepilot.preview.ModelTransform,
+        plateW: Float,
+        plateH: Float,
     ) {
-        val current = _partPoses.value ?: return
-        if (index !in current.indices) return
-        val was = current[index]
+        val was = _partPoses.value?.getOrNull(index) ?: return
+        val next = layoutWithPose(index, pose, plateW, plateH) ?: return
         if (was.offsetX != pose.offsetX || was.offsetY != pose.offsetY) partsUserPlaced = true
-        _partPoses.value = current.toMutableList().also { it[index] = pose }
+        _partPoses.value = next
+    }
+
+    /**
+     * Put one more copy of piece [index] on the plate, turned, sized and lettered like it, and
+     * select it. A plain model becomes a plate of pieces this way. False, and nothing changes,
+     * when the plate has no room for it.
+     */
+    fun duplicatePart(
+        index: Int,
+        plateW: Float,
+        plateH: Float,
+    ): Boolean {
+        val mesh = _mesh.value ?: return false
+        val parts = mesh.partsForRendering
+        if (index !in parts.indices || index in _partsSkipped.value || parts.size >= PartCopies.MAX_PARTS) return false
+        val wasOnePiece = parts.size < 2
+        val poses =
+            if (wasOnePiece) {
+                listOf(_modelTransform.value.toPreviewTransform())
+            } else {
+                _partPoses.value?.takeIf { it.size == parts.size } ?: return false
+            }
+        val handPlaced = !allowModelShift()
+        val next = PartCopies.add(mesh, index)
+        val copy = next.parts.lastIndex
+        val layout =
+            PartCopies.placeNew(next.parts, poses, index, printedParts(next), handPlaced, plateW, plateH)
+                ?: return false
+
+        _mesh.value = next
+        _partPoses.value = layout
+        // Packed again for lack of a free spot: the layout is the app's from here on.
+        partsUserPlaced = handPlaced && layout.dropLast(1) == poses
+        _selectedPart.value = copy
+        val source = PartCopies.sourceOf(next.parts, copy)
+        val activePlate = _selectedPlateIndex.value
+        _modelPlates.value =
+            _modelPlates.value.mapIndexed { i, plate ->
+                val joins = if (activePlate != null) i == activePlate else source in plate.partIndices
+                if (joins) plate.copy(partIndices = plate.partIndices + copy) else plate
+            }
+        if (wasOnePiece) moveTextStamps { 0 }
+        copyTextStamps(from = index, to = copy)
+        EventNotifier.trackEvent(
+            "part_duplicated",
+            mapOf(
+                "copies" to PartCopies.family(next.parts, copy).size.toString(),
+                "parts" to next.parts.size.toString(),
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Take copy [index] off the plate again. The file's own pieces stay in the list (they can be
+     * skipped), and a plain model without copies goes back to being one piece.
+     */
+    fun removeCopy(
+        index: Int,
+        plateW: Float,
+        plateH: Float,
+    ) {
+        val mesh = _mesh.value ?: return
+        if (mesh.parts.getOrNull(index)?.copyOf == null) return
+        val poses = _partPoses.value?.takeIf { it.size == mesh.parts.size } ?: return
+        val family = PartCopies.family(mesh.parts, index)
+
+        fun moved(i: Int): Int? = PartCopies.indexAfterRemoval(i, index)
+
+        val next = PartCopies.remove(mesh, index)
+        val left = poses.filterIndexed { i, _ -> i != index }
+        _textStamps.value.filter { it.partIndex == index }.forEach { removeTextStamp(it.id) }
+
+        if (next.parts.size < 2) {
+            val pose = left.first()
+            setModelTransform(if (partsUserPlaced) pose else pose.copy(offsetX = 0f, offsetY = 0f))
+            _mesh.value = next
+            clearPartPoses()
+            moveTextStamps { -1 }
+            return
+        }
+        // The one before it in line, so "-" after "-" walks back through the copies.
+        val selected = if (_selectedPart.value == index) family[family.indexOf(index) - 1] else _selectedPart.value
+        _partsSkipped.value = _partsSkipped.value.mapNotNullTo(HashSet(), ::moved)
+        _mesh.value = next
+        val printed = printedParts(next)
+        _partPoses.value =
+            if (!partsUserPlaced && PartCopies.isOneFamily(next.parts, printed)) {
+                PartCopies.blockPoses(next.parts, left, printed, plateW, plateH) ?: left
+            } else {
+                left
+            }
+        _selectedPart.value = moved(selected) ?: 0
+        _modelPlates.value =
+            _modelPlates.value.map { it.copy(partIndices = it.partIndices.mapNotNullTo(HashSet(), ::moved)) }
+        _textStamps.value = _textStamps.value.map { it.copy(partIndex = moved(it.partIndex) ?: 0) }
+    }
+
+    /**
+     * Re-anchor every stamp when the model turns into a plate of pieces or back. The two frames
+     * can be a hair apart (the preview mesh is simplified, a piece keeps its authored box), so
+     * the text is wrapped onto the surface again.
+     */
+    private fun moveTextStamps(partIndexFor: (TextStamp) -> Int) {
+        val moved = _textStamps.value.map { it.copy(partIndex = partIndexFor(it)) }
+        _textStamps.value = moved
+        moved.forEach { rebuildTextStampMesh(it, debounceMs = 0L) }
+    }
+
+    /** Give piece [to] the text piece [from] carries. Each stamp can then be edited on its own. */
+    private fun copyTextStamps(
+        from: Int,
+        to: Int,
+    ) {
+        for (stamp in _textStamps.value.filter { it.partIndex == from }) {
+            val copy = stamp.copy(id = nextTextStampId++, partIndex = to)
+            _textStamps.value = _textStamps.value + copy
+            val built = _textMeshes.value[stamp.id]
+            if (built == null || textMeshJobs[stamp.id]?.isActive == true) {
+                rebuildTextStampMesh(copy, debounceMs = 0L)
+            } else {
+                // The same text on the same triangles: nothing to wrap again.
+                _textMeshes.value = _textMeshes.value + (copy.id to built)
+                _textFits.value[stamp.id]?.let { fit -> _textFits.value = _textFits.value + (copy.id to fit) }
+            }
+        }
     }
 
     /** Print this piece, or leave it off the plate. */
     fun setPartPrinted(
         index: Int,
         printed: Boolean,
+        plateW: Float,
+        plateH: Float,
     ) {
         val mesh = _mesh.value ?: return
         if (index !in mesh.parts.indices) return
         val current = _partsSkipped.value
         _partsSkipped.value = if (printed) current - index else current + index
+        if (!printed || index !in current) return
+        val poses = _partPoses.value?.takeIf { it.size == mesh.parts.size } ?: return
+        val layout = PartCopies.withPartBack(mesh.parts, poses, index, printedParts(mesh), plateW, plateH)
+        if (layout != null) _partPoses.value = layout else arrangeParts(plateW, plateH)
     }
 
     /**
@@ -702,10 +889,18 @@ class AppViewModel(
      * times to print one clip out of a plate of them. The selection stays where it was, so
      * the piece the viewer is posing does not change under the user.
      */
-    fun setAllPartsPrinted(printed: Boolean) {
+    fun setAllPartsPrinted(
+        printed: Boolean,
+        plateW: Float,
+        plateH: Float,
+    ) {
         val mesh = _mesh.value ?: return
         if (mesh.parts.isEmpty()) return
-        _partsSkipped.value = if (printed) emptySet() else mesh.parts.indices.toSet()
+        if (printed) {
+            _partsSkipped.value.sorted().forEach { setPartPrinted(it, true, plateW, plateH) }
+        } else {
+            _partsSkipped.value = mesh.parts.indices.toSet()
+        }
     }
 
     fun selectPart(index: Int) {
@@ -5346,6 +5541,9 @@ class AppViewModel(
                         } else {
                             emptyList()
                         }
+                    // Print setup keeps showing the previous model until this one is read, and
+                    // lays that out again. None of it is about the new model.
+                    clearPartPoses()
                     _modelPlates.value = plates
                     if (plates.size > 1) {
                         val initialIdx = pendingInitialPlateIndex?.takeIf { it in plates.indices } ?: 0
@@ -6002,6 +6200,8 @@ class AppViewModel(
 
     private suspend fun injectGcodeThumbnail(path: String) {
         val mesh = _mesh.value ?: return
+        val partPoses = _partPoses.value
+        val partsSkipped = _partsSkipped.value
         try {
             withContext(Dispatchers.IO) {
                 val file = File(path)
@@ -6018,6 +6218,8 @@ class AppViewModel(
                         mesh,
                         144,
                         transform = previewTransform,
+                        partPoses = partPoses,
+                        partsSkipped = partsSkipped,
                         modelColorHex = _config.value.filamentColor,
                     ) ?: return@withContext
                 val png =

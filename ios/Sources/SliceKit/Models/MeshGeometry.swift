@@ -41,7 +41,7 @@ public struct MeshData: Hashable, Sendable {
 
     /// The parts the file declares; empty means an older library, and `partsForRendering` answers with
     /// one anonymous part so no caller ever has to branch on "is this multi-part".
-    public let parts: [MeshPart]
+    public internal(set) var parts: [MeshPart]
 
     /// Which extruder each triangle belongs to, when the file says (`triExtruders`); feeds
     /// ``MultiColourMapping/parseInspectJson(_:triExtruders:)``.
@@ -94,6 +94,13 @@ public struct MeshData: Hashable, Sendable {
         ]
     }
 
+    /// This mesh with another part list, on the same vertex and index buffers.
+    public func withParts(_ parts: [MeshPart]) -> MeshData {
+        var next = self
+        next.parts = parts
+        return next
+    }
+
     /// The 0-based filament indices (tool T<n>) each entry of ``partsForRendering`` prints with,
     /// ascending, so the UI can say what colour a piece or a plate gets. `nil` for a single-colour
     /// mesh. `MeshData.kt filamentsPerPart`.
@@ -126,15 +133,16 @@ public struct MeshData: Hashable, Sendable {
 /// renderer draws each range with its own matrix, the slicer rebuilds one model object per range, and
 /// the UI can address parts by name.
 public struct MeshPart: Hashable, Sendable {
-    /// Floats per part in a pose row (11 ``ModelTransform`` values including scale + the print flag).
-    public static let poseRowFloats = 12
+    /// Floats per part in a pose row: 11 ``ModelTransform`` values including scale, the print flag,
+    /// and which part this one is a copy of.
+    public static let poseRowFloats = 13
 
     /// Floats per part in the native parser's row table: the four range values followed by the authored
     /// bounding box, so one array carries the whole table while the names travel in a parallel string
     /// array. `MeshPart.kt:80`.
     public static let rowFloats = 10
 
-    public let name: String
+    public internal(set) var name: String
     /// First vertex of this part in ``MeshData/positions`` / 3.
     public let vertexOffset: Int
     public let vertexCount: Int
@@ -149,6 +157,9 @@ public struct MeshPart: Hashable, Sendable {
     public let maxX: Float
     public let maxY: Float
     public let maxZ: Float
+    /// For a copy made on the plate (see ``PartCopies``): the index of the file's own part it
+    /// repeats. `nil` for a part the file holds.
+    public internal(set) var copyOf: Int?
 
     public init(
         name: String,
@@ -161,7 +172,8 @@ public struct MeshPart: Hashable, Sendable {
         minZ: Float,
         maxX: Float,
         maxY: Float,
-        maxZ: Float
+        maxZ: Float,
+        copyOf: Int? = nil
     ) {
         self.name = name
         self.vertexOffset = vertexOffset
@@ -174,6 +186,7 @@ public struct MeshPart: Hashable, Sendable {
         self.maxX = maxX
         self.maxY = maxY
         self.maxZ = maxZ
+        self.copyOf = copyOf
     }
 
     public var halfX: Float { max(0, (maxX - minX) / 2) }
@@ -196,10 +209,17 @@ public struct MeshPart: Hashable, Sendable {
         pose.extents(halfX, halfY, halfZ)
     }
 
-    /// This part's row for the native `setPartPoses` call: the pose plus whether it is printed.
-    /// `MeshPart.kt:62`.
+    /// How far (mm, both axes added up) the part sticks out over a plate in `pose`.
+    /// `MeshPart.kt overhangMm`.
+    public func overhangMm(_ pose: ModelTransform, plateW: Float, plateH: Float) -> Float {
+        let ext = footprint(pose)
+        return max(0, abs(pose.offsetX) + ext[0] - plateW / 2) + max(0, abs(pose.offsetY) + ext[1] - plateH / 2)
+    }
+
+    /// This part's row for the native `setPartPoses` call: the pose, whether it is printed, and the
+    /// file part it is a copy of (-1 for a part the file holds). `MeshPart.kt poseRow`.
     public func poseRow(_ pose: ModelTransform, print: Bool) -> [Float] {
-        pose.toArray() + [print ? 1 : 0]
+        pose.toArray() + [print ? 1 : 0, Float(copyOf ?? -1)]
     }
 
     /// Decodes a native row table (and its names) into parts; a partial row at the tail is dropped
@@ -294,20 +314,34 @@ public enum PartPlacement {
     }
 
     /// Pack `parts` into rows across the plate, widest first, and return one pose per part in the
-    /// original part order, or nil when even the tightest packing is bigger than the plate.
-    /// `MeshPart.kt:163`.
+    /// original part order, or nil when even the tightest packing is bigger than the plate. With
+    /// `currentPoses` the parts are packed the way they are turned and sized there, and keep that. A
+    /// row ends at `rowWidth`: the whole plate, unless the caller wants a narrower block
+    /// (``PartCopies/blockPoses(_:_:included:plateW:plateH:)``). `MeshPart.kt packedPoses`.
     public static func packedPoses(
         _ parts: [MeshPart],
         plateW: Float,
         plateH: Float,
-        margin: Float = packMarginMm
+        margin: Float = packMarginMm,
+        currentPoses: [ModelTransform]? = nil,
+        rowWidth: Float? = nil
     ) -> [ModelTransform]? {
         if parts.isEmpty { return [] }
-        let order = parts.indices.sorted { a, b in
-            (parts[a].width, parts[a].depth) > (parts[b].width, parts[b].depth)
+        let rowWidth = rowWidth ?? plateW
+        let bases = parts.indices.map { i in
+            currentPoses.flatMap { $0.indices.contains(i) ? $0[i] : nil } ?? ModelTransform()
         }
-        let cellW = order.map { parts[$0].width + margin }
-        let cellD = order.map { parts[$0].depth + margin }
+        let sizes = parts.indices.map { i -> (width: Float, depth: Float) in
+            let half = parts[i].footprint(bases[i])
+            return (half[0] * 2, half[1] * 2)
+        }
+        let order = parts.indices.sorted { a, b in
+            if sizes[a].width != sizes[b].width { return sizes[a].width > sizes[b].width }
+            if sizes[a].depth != sizes[b].depth { return sizes[a].depth > sizes[b].depth }
+            return a < b
+        }
+        let cellW = order.map { sizes[$0].width + margin }
+        let cellD = order.map { sizes[$0].depth + margin }
         guard let widest = cellW.max(), let deepest = cellD.max(),
               widest <= plateW, deepest <= plateH else { return nil }
 
@@ -317,7 +351,7 @@ public enum PartPlacement {
         var rowW: Float = 0
         var rowD: Float = 0
         for (slot, partIndex) in order.enumerated() {
-            if !rowParts.isEmpty && rowW + cellW[slot] > plateW {
+            if !rowParts.isEmpty && rowW + cellW[slot] > rowWidth {
                 rows.append(PackRow(partIndices: rowParts, cellLeft: rowLeft, width: rowW, depth: rowD))
                 rowParts = []
                 rowLeft = []
@@ -344,11 +378,10 @@ public enum PartPlacement {
         var curY = (plateH - blockD) / 2
         for row in rows {
             for (slot, partIndex) in row.partIndices.enumerated() {
-                let part = parts[partIndex]
-                poses[partIndex] = ModelTransform(
-                    offsetX: padX + row.cellLeft[slot] + part.width / 2 - plateW / 2,
-                    offsetY: curY + row.depth / 2 - plateH / 2
-                )
+                var pose = bases[partIndex]
+                pose.offsetX = padX + row.cellLeft[slot] + sizes[partIndex].width / 2 - plateW / 2
+                pose.offsetY = curY + row.depth / 2 - plateH / 2
+                poses[partIndex] = pose
             }
             curY += row.depth
         }
@@ -363,30 +396,37 @@ public enum PartPlacement {
         plateW: Float,
         plateH: Float,
         currentPoses: [ModelTransform]? = nil,
-        margin: Float = packMarginMm
+        margin: Float = packMarginMm,
+        rowWidth: Float? = nil
     ) -> [ModelTransform]? {
         let active = parts.indices.filter { includedIndices.contains($0) }
         guard !active.isEmpty else {
             return currentPoses ?? Array(repeating: ModelTransform(), count: parts.count)
         }
         let subParts = active.map { parts[$0] }
-        guard let packedSub = packedPoses(subParts, plateW: plateW, plateH: plateH, margin: margin) else {
-            return nil
-        }
         var out = (0..<parts.count).map { i in
             currentPoses.flatMap { $0.indices.contains(i) ? $0[i] : nil } ?? ModelTransform()
         }
+        guard let packedSub = packedPoses(
+            subParts,
+            plateW: plateW,
+            plateH: plateH,
+            margin: margin,
+            currentPoses: active.map { out[$0] },
+            rowWidth: rowWidth
+        ) else {
+            return nil
+        }
         for (slot, partIdx) in active.enumerated() {
-            var next = out[partIdx]
-            next.offsetX = packedSub[slot].offsetX
-            next.offsetY = packedSub[slot].offsetY
-            out[partIdx] = next
+            out[partIdx] = packedSub[slot]
         }
         return out
     }
 
     /// Centre the authored layout of `includedIndices` onto the build plate (falling back to
-    /// `packedSubsetPoses` if the combined footprint exceeds `plateW × plateH`). `MeshPart.kt:279`.
+    /// `packedSubsetPoses` if the combined footprint exceeds `plateW × plateH`). The file says nothing
+    /// about where a copy goes, so copies are fitted in around that layout afterwards.
+    /// `MeshPart.kt centerPartsOnPlate`.
     public static func centerPartsOnPlate(
         _ parts: [MeshPart],
         includedIndices: Set<Int>,
@@ -397,7 +437,13 @@ public enum PartPlacement {
         var out = (0..<parts.count).map { i in
             currentPoses.flatMap { $0.indices.contains(i) ? $0[i] : nil } ?? ModelTransform()
         }
-        let active = parts.indices.filter { includedIndices.contains($0) }
+        let active = parts.indices.filter { includedIndices.contains($0) && parts[$0].copyOf == nil }
+        if parts.indices.contains(where: { includedIndices.contains($0) && parts[$0].copyOf != nil }) {
+            let own = active.isEmpty
+                ? out
+                : centerPartsOnPlate(parts, includedIndices: Set(active), plateW: plateW, plateH: plateH, currentPoses: out)
+            return PartCopies.placeCopies(parts, own, included: includedIndices, plateW: plateW, plateH: plateH)
+        }
         guard !active.isEmpty else { return out }
 
         var minX = Float.greatestFiniteMagnitude
@@ -424,6 +470,52 @@ public enum PartPlacement {
         let depth = maxY - minY
         if width <= plateW && depth <= plateH { return out }
         return packedSubsetPoses(parts, includedIndices: includedIndices, plateW: plateW, plateH: plateH, currentPoses: out) ?? out
+    }
+
+    /// Uniformly scale and centre all printed parts so their combined box fits inside the build volume
+    /// with `marginMm` total clearance per axis. Skipped parts keep their poses. Nil when there is
+    /// nothing to fit. `MeshPart.kt fitAllToPlate`.
+    public static func fitAllToPlate(
+        _ mesh: MeshData,
+        poses: [ModelTransform],
+        skipped: Set<Int>,
+        plateW: Float,
+        plateH: Float,
+        plateZ: Float,
+        marginMm: Float = 2
+    ) -> [ModelTransform]? {
+        let parts = mesh.partsForRendering
+        guard poses.count == parts.count,
+              let b = unionBounds(parts, poses, included: parts.indices.map { !skipped.contains($0) })
+        else { return nil }
+        let height = printedHeightMm(parts, poses, skipped: skipped)
+        var ratio = Float.infinity
+        for (size, room) in [(b.maxX - b.minX, plateW), (b.maxY - b.minY, plateH), (height, plateZ)] where size > 1e-4 {
+            ratio = min(ratio, max(1, room - marginMm) / size)
+        }
+        guard ratio.isFinite, ratio > 0 else { return nil }
+        let cx = (b.minX + b.maxX) / 2
+        let cy = (b.minY + b.maxY) / 2
+        return poses.enumerated().map { i, pose in
+            if skipped.contains(i) { return pose }
+            var next = pose
+            next.offsetX = (pose.offsetX - cx) * ratio
+            next.offsetY = (pose.offsetY - cy) * ratio
+            next.scaleX = ModelTransform.clampScale(pose.scaleX * ratio)
+            next.scaleY = ModelTransform.clampScale(pose.scaleY * ratio)
+            next.scaleZ = ModelTransform.clampScale(pose.scaleZ * ratio)
+            return next
+        }
+    }
+
+    /// How far (mm) the printed pieces reach from the middle of the plate, for a camera that has to show
+    /// all of them; 0 for a model that is not laid out piece by piece.
+    public static func reachMm(_ mesh: MeshData, poses: [ModelTransform]?, skipped: Set<Int>) -> Float {
+        guard let poses, mesh.parts.count > 1, poses.count == mesh.parts.count else { return 0 }
+        return mesh.parts.indices.filter { !skipped.contains($0) }.map { i in
+            let ext = mesh.parts[i].footprint(poses[i])
+            return hypotf(abs(poses[i].offsetX) + ext[0], abs(poses[i].offsetY) + ext[1])
+        }.max() ?? 0
     }
 
     /// Width and depth (mm) the plate has to hold for these poses. `MeshPart.kt:212`.

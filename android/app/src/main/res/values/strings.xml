@@ -851,6 +851,10 @@
     <string name="ps_pose_doesnt_fit">That pose doesn\'t fit on the build plate</string>
     <string name="ps_model_doesnt_fit_size">Model doesn\'t fit on the build plate at that size</string>
     <string name="ps_couldnt_fit_model">Couldn\'t fit model to build plate</string>
+    <string name="ps_copies">Copies</string>
+    <string name="ps_add_copy">Add a copy</string>
+    <string name="ps_remove_copy">Remove a copy</string>
+    <string name="ps_no_room_for_copy">No room for another copy</string>
     <string name="ps_mirror_axis">Mirror %1$s</string>
     <string name="ps_move_up">Move up</string>
     <string name="ps_move_down">Move down</string>

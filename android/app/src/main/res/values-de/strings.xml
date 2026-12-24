@@ -851,6 +851,10 @@
     <string name="ps_pose_doesnt_fit">In dieser Lage passt es nicht auf die Druckplatte</string>
     <string name="ps_model_doesnt_fit_size">Das Modell passt in dieser Größe nicht auf die Druckplatte</string>
     <string name="ps_couldnt_fit_model">Modell konnte nicht an die Druckplatte angepasst werden</string>
+    <string name="ps_copies">Kopien</string>
+    <string name="ps_add_copy">Kopie hinzufügen</string>
+    <string name="ps_remove_copy">Kopie entfernen</string>
+    <string name="ps_no_room_for_copy">Kein Platz für eine weitere Kopie</string>
     <string name="ps_mirror_axis">Spiegeln %1$s</string>
     <string name="ps_move_up">Nach oben</string>
     <string name="ps_move_down">Nach unten</string>
