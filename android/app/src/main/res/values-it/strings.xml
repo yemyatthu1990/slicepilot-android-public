@@ -584,6 +584,8 @@
     <string name="cn_scanning_wifi">Ricerca Wi-Fi…</string>
     <string name="cn_scan_for_printers">Cerca stampanti</string>
     <string name="cn_found_printers">Stampanti trovate</string>
+    <string name="cn_saved_printers">Stampanti salvate</string>
+    <string name="cn_forget_printer_named">Dimentica %1$s</string>
     <string name="cn_api_key_optional">Chiave API (facoltativa)</string>
     <string name="cn_api_key">Chiave API</string>
     <string name="cn_password_or_api_key">Password / chiave API</string>

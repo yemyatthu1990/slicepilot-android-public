@@ -584,6 +584,8 @@
     <string name="cn_scanning_wifi">Поиск в Wi-Fi…</string>
     <string name="cn_scan_for_printers">Найти принтеры</string>
     <string name="cn_found_printers">Найденные принтеры</string>
+    <string name="cn_saved_printers">Сохранённые принтеры</string>
+    <string name="cn_forget_printer_named">Забыть %1$s</string>
     <string name="cn_api_key_optional">API-ключ (необязательно)</string>
     <string name="cn_api_key">API-ключ</string>
     <string name="cn_password_or_api_key">Пароль / API-ключ</string>

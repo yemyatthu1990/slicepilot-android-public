@@ -1006,6 +1006,7 @@ class LanPrintMonitor : PrintMonitor {
         client = null
         lastCameraEnableError = null
         _status.value = null
+        _filament.value = null
     }
 
     private fun publish(

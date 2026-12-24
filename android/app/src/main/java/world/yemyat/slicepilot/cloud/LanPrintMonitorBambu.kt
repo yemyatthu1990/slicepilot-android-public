@@ -302,6 +302,7 @@ class LanPrintMonitorBambu : PrintMonitor {
         try { client?.disconnect() } catch (_: Exception) {}
         client = null
         _status.value = null
+        _filament.value = null
     }
 
     companion object {

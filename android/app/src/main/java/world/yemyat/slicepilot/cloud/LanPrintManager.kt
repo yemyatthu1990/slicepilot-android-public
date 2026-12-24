@@ -58,7 +58,10 @@ class LanPrintManager {
         val protocol: PrinterProtocol =
             if (isCc1Model(model)) PrinterProtocol.CC1_SDCP else PrinterProtocol.CC2_MQTT,
         val port: Int = protocol.defaultPort,
-    )
+    ) {
+        /** Stable identity: the serial, or the IP for printers that report none. */
+        val id: String get() = serial.ifBlank { ip }
+    }
 
     suspend fun print(
         context: Context,

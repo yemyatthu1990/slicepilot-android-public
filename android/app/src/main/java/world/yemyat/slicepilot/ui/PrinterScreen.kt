@@ -386,7 +386,7 @@ private fun PrinterHero(
                     Modifier
                         .size(12.dp)
                         .background(
-                            if (online) MossGreen else MaterialTheme.colorScheme.outline,
+                            if (online && status?.state != PrintJobState.CONNECTING) MossGreen else MaterialTheme.colorScheme.outline,
                             CircleShape,
                         ).border(1.dp, LanternGold.copy(alpha = 0.35f), CircleShape),
                 )

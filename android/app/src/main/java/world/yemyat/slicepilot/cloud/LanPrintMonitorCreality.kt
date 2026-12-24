@@ -269,6 +269,7 @@ class LanPrintMonitorCreality : PrintMonitor {
         try { ws?.close(1000, null) } catch (_: Exception) {}
         ws = null
         _status.value = null
+        _filament.value = null
     }
 
     companion object {

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
@@ -269,9 +270,10 @@ private fun LocalNetworkSection(
     val ctx = LocalContext.current
     val scanning by vm.lanScanning.collectAsStateWithLifecycle()
     val lanPrinters by vm.lanPrinters.collectAsStateWithLifecycle()
+    val savedIds by vm.savedLanPrinterIds.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
-        if (lanPrinters.isEmpty()) {
+        if (lanPrinters.isEmpty() || !vm.lanScannedOnce) {
             vm.scanLan(ctx)
         }
     }
@@ -293,7 +295,6 @@ private fun LocalNetworkSection(
     )
 
     if (lanPrinters.isNotEmpty()) {
-        BrandSectionLabel(stringResource(R.string.cn_found_printers))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             var showFilamentPicker by remember { mutableStateOf(false) }
             val curLanFilament =
@@ -301,94 +302,24 @@ private fun LocalNetworkSection(
                     filaments[it.serial ?: ""] ?: filaments[it.ip ?: ""] ?: filaments[it.id]
                 }
 
-            lanPrinters.forEach { p ->
-                val isSelected = selectedPrinter?.let { it.isLocal && (it.serial == p.serial || it.ip == p.ip) } == true
-                val filament = filaments[p.serial] ?: filaments[p.ip] ?: (if (isSelected) curLanFilament else null)
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color =
-                        if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                    border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .alpha(if (p.lanMode) 1f else 0.55f)
-                            .clickable(enabled = p.lanMode) { vm.selectLanPrinter(p) },
-                ) {
-                    Column(Modifier.padding(14.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(p.name.ifBlank { p.model }, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                Text(
-                                    "${p.model} · ${p.ip}",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (!p.lanMode) {
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        stringResource(R.string.cloud_mode_switch_the_printer_to_lan_only_mode_t),
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                            }
-                            if (isSelected) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(Icons.Filled.Check, null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(stringResource(R.string.connected), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
-                        }
-                        if (filament != null && filament.present) {
-                            Spacer(Modifier.height(10.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier =
-                                    Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.surface)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                            ) {
-                                val trays =
-                                    filament.trays.ifEmpty {
-                                        listOf(
-                                            world.yemyat.slicepilot.cloud
-                                                .LoadedTray(-1, filament.name, filament.name, filament.colorHex),
-                                        )
-                                    }
-                                trays.forEachIndexed { idx, tray ->
-                                    if (idx > 0) Spacer(Modifier.width(12.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        SwatchDot(filamentColor(tray.colorHex), Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            tray.type.ifBlank { tray.name }.ifBlank { stringResource(R.string.filament) },
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            val (savedPrinters, foundPrinters) = lanPrinters.partition { it.id in savedIds }
+            val row: @Composable (world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter) -> Unit = { p ->
+                val isSelected = selectedPrinter?.isLocal == true && selectedPrinter.id == p.id
+                LanPrinterRow(
+                    p = p,
+                    isSelected = isSelected,
+                    filament = filaments[p.serial] ?: filaments[p.ip] ?: (if (isSelected) curLanFilament else null),
+                    onSelect = { vm.selectLanPrinter(p) },
+                    onForget = if (p.id in savedIds) ({ vm.forgetLanPrinter(p) }) else null,
+                )
+            }
+            if (savedPrinters.isNotEmpty()) {
+                BrandSectionLabel(stringResource(R.string.cn_saved_printers))
+                savedPrinters.forEach { row(it) }
+            }
+            if (foundPrinters.isNotEmpty()) {
+                BrandSectionLabel(stringResource(R.string.cn_found_printers))
+                foundPrinters.forEach { row(it) }
             }
 
             if (selectedPrinter?.isLocal == true) {
@@ -458,6 +389,110 @@ private fun LocalNetworkSection(
     // Direct IP / hostname connect for Klipper/Moonraker, OctoPrint, PrusaLink, FlashForge,
     // Creality OS, Bambu Lab LAN, and Anycubic LAN printers.
     MoonrakerManualConnectCard(vm = vm)
+}
+
+@Composable
+private fun LanPrinterRow(
+    p: world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter,
+    isSelected: Boolean,
+    filament: world.yemyat.slicepilot.cloud.FilamentInfo?,
+    onSelect: () -> Unit,
+    onForget: (() -> Unit)?,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color =
+            if (isSelected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
+        border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .alpha(if (p.lanMode) 1f else 0.55f)
+                .clickable(enabled = p.lanMode, onClick = onSelect),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(p.name.ifBlank { p.model }, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text(
+                        "${p.model} · ${p.ip}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!p.lanMode) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            stringResource(R.string.cloud_mode_switch_the_printer_to_lan_only_mode_t),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                if (isSelected) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Check, null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.connected), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (onForget != null) {
+                    IconButton(onClick = onForget) {
+                        Icon(
+                            Icons.Filled.DeleteOutline,
+                            contentDescription = stringResource(R.string.cn_forget_printer_named, p.name.ifBlank { p.model }),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (filament != null && filament.present) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    val trays =
+                        filament.trays.ifEmpty {
+                            listOf(
+                                world.yemyat.slicepilot.cloud
+                                    .LoadedTray(-1, filament.name, filament.name, filament.colorHex),
+                            )
+                        }
+                    trays.forEachIndexed { idx, tray ->
+                        if (idx > 0) Spacer(Modifier.width(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            SwatchDot(filamentColor(tray.colorHex), Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                tray.type.ifBlank { tray.name }.ifBlank { stringResource(R.string.filament) },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

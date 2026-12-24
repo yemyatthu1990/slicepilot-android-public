@@ -584,6 +584,8 @@
     <string name="cn_scanning_wifi">WLAN wird durchsucht…</string>
     <string name="cn_scan_for_printers">Nach Druckern suchen</string>
     <string name="cn_found_printers">Gefundene Drucker</string>
+    <string name="cn_saved_printers">Gespeicherte Drucker</string>
+    <string name="cn_forget_printer_named">%1$s entfernen</string>
     <string name="cn_api_key_optional">API-Schlüssel (optional)</string>
     <string name="cn_api_key">API-Schlüssel</string>
     <string name="cn_password_or_api_key">Passwort / API-Schlüssel</string>

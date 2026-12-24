@@ -416,6 +416,7 @@ class LanPrintMonitorAnycubic : PrintMonitor {
         cameraUrl = null
         uploadUrl.set(null)
         _status.value = null
+        _filament.value = null
     }
 
     companion object {

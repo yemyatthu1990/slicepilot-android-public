@@ -245,6 +245,7 @@ class LanPrintMonitorFlashForge : PrintMonitor {
         pollJob = null
         lastDetail = null
         _status.value = null
+        _filament.value = null
     }
 
     companion object {

@@ -930,6 +930,7 @@ class AppViewModel(
     private var demoMonitorJob: Job? = null
     private var cloudMonitorJob: Job? = null
     private var monitoredCloudSerial: String? = null
+    private var monitoredLanId: String? = null
     private var mqttStartJob: Job? = null
     private var checkSessionJob: Job? = null
 
@@ -956,6 +957,7 @@ class AppViewModel(
         backgroundShutdownJob?.cancel()
         backgroundShutdownJob = null
         printMonitorJob?.cancel()
+        monitoredLanId = sp.id
         clearPendingSpeedHold()
         val monitor: world.yemyat.slicepilot.cloud.PrintMonitor =
             when (protocol) {
@@ -999,6 +1001,12 @@ class AppViewModel(
             }
         activeLanMonitor = monitor
         if (autoResumeOnPause) monitor.armAutoResume()
+        if (_printStatus.value == null) {
+            _printStatus.value =
+                world.yemyat.slicepilot.cloud.PrintStatus(
+                    state = world.yemyat.slicepilot.cloud.PrintJobState.CONNECTING,
+                )
+        }
         printMonitorJob =
             viewModelScope.launch {
                 val isCc1 = monitor === lanPrintMonitorCc1
@@ -1370,6 +1378,15 @@ class AppViewModel(
         activeLanMonitor.levelBed()
     }
 
+    /**
+     * Drops the live monitor and camera before another printer is selected. A LAN monitor left
+     * running would keep showing the old printer's status and send it the new one's commands.
+     */
+    private fun stopWatchingPrinter() {
+        stopCamera()
+        stopPrintMonitoring()
+    }
+
     /** Stop watching the print (the job itself keeps running on the printer). */
     private fun stopPrintMonitoring() {
         backgroundShutdownJob?.cancel()
@@ -1388,6 +1405,7 @@ class AppViewModel(
         cloudControlRetryJob = null
         clearPendingSpeedHold()
         monitoredCloudSerial = null
+        monitoredLanId = null
         lanPrintMonitor.shutdown()
         lanPrintMonitorCc1.shutdown()
         lanPrintMonitorMoonraker.shutdown()
@@ -1538,7 +1556,7 @@ class AppViewModel(
             if (_demoMode.value) {
                 _printStatus.value != null
             } else if (sp.isLocal) {
-                printMonitorJob?.isActive == true && _printStatus.value != null
+                printMonitorJob?.isActive == true && monitoredLanId == sp.id && _printStatus.value != null
             } else {
                 val serial = sp.cloudPrinter?.id ?: sp.id
                 cloudMonitorJob?.isActive == true && monitoredCloudSerial == serial && _printStatus.value != null
@@ -3887,8 +3905,45 @@ class AppViewModel(
 
     private val _lanScanning = MutableStateFlow(false)
     val lanScanning: StateFlow<Boolean> = _lanScanning.asStateFlow()
-    private val _lanPrinters = MutableStateFlow<List<world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter>>(emptyList())
+    private val savedLanStore = world.yemyat.slicepilot.repo.SavedLanPrinterStore(prefs)
+
+    /** Printers the user has connected to before, plus the ones the last scan found. */
+    private val _lanPrinters = MutableStateFlow<List<world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter>>(savedLanStore.printers)
     val lanPrinters: StateFlow<List<world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter>> = _lanPrinters.asStateFlow()
+    private val _savedLanPrinterIds = MutableStateFlow(savedLanStore.printers.map { it.id }.toSet())
+    val savedLanPrinterIds: StateFlow<Set<String>> = _savedLanPrinterIds.asStateFlow()
+
+    /** Printers that answered since the app started; a saved one that has not is shown as offline. */
+    private val answeredLanPrinterIds = mutableSetOf<String>()
+
+    /** True once a scan has run, so opening the sheet scans even when saved printers are listed. */
+    var lanScannedOnce = false
+        private set
+
+    private fun saveLanPrinter(printer: world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter) {
+        savedLanStore.save(printer)
+        _savedLanPrinterIds.value = savedLanStore.printers.map { it.id }.toSet()
+        if (_lanPrinters.value.none { it.id == printer.id }) {
+            _lanPrinters.value = listOf(printer) + _lanPrinters.value
+        }
+    }
+
+    /** Removes a saved printer with its access code and cached filament, disconnecting it first. */
+    fun forgetLanPrinter(printer: world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter) {
+        if (monitoredLanId == printer.id) stopWatchingPrinter()
+        if (_selectedLanPrinter.value?.id == printer.id) clearSelectedPrinter()
+        savedLanStore.remove(printer.id)
+        _savedLanPrinterIds.value = savedLanStore.printers.map { it.id }.toSet()
+        _lanPrinters.value = _lanPrinters.value.filterNot { it.id == printer.id }
+        prefs
+            .edit()
+            .remove(accessCodeKey(printer))
+            .remove("filament_${printer.serial}")
+            .remove("filament_${printer.ip}")
+            .apply()
+        recomputeAvailablePrinters()
+        EventNotifier.trackEvent("lan_printer_forgotten", mapOf("protocol" to printer.protocol.name))
+    }
     private val _selectedLanPrinter = MutableStateFlow<world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter?>(null)
     val selectedLanPrinter: StateFlow<world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter?> = _selectedLanPrinter.asStateFlow()
 
@@ -4125,6 +4180,7 @@ class AppViewModel(
         p: CloudPrinter,
         auto: Boolean = false,
     ) {
+        if (monitoredLanId != null) stopWatchingPrinter()
         setDisconnectedByUser(false)
         val isBambu = p.provider == world.yemyat.slicepilot.cloud.CloudProvider.BAMBU
         _selectedPrinterId.value = p.id
@@ -5081,30 +5137,37 @@ class AppViewModel(
     }
 
     init {
-        val printerType = prefs.getString("selected_printer_type", null)
-        if (printerType == "lan") {
-            val serial = prefs.getString("lan_printer_serial", "") ?: ""
-            val ip = prefs.getString("lan_printer_ip", "") ?: ""
-            val name = prefs.getString("lan_printer_name", "") ?: ""
-            val model = prefs.getString("lan_printer_model", "") ?: ""
-            val lanMode = prefs.getBoolean("lan_printer_lan_mode", true)
-            val proto =
-                world.yemyat.slicepilot.cloud.PrinterProtocol.fromString(
-                    prefs.getString("lan_printer_protocol", null),
-                    model,
-                )
-            val port = prefs.getInt("lan_printer_port", proto.defaultPort)
+        val serial = prefs.getString("lan_printer_serial", "") ?: ""
+        val ip = prefs.getString("lan_printer_ip", "") ?: ""
+        val name = prefs.getString("lan_printer_name", "") ?: ""
+        val model = prefs.getString("lan_printer_model", "") ?: ""
+        val lanMode = prefs.getBoolean("lan_printer_lan_mode", true)
+        val proto =
+            world.yemyat.slicepilot.cloud.PrinterProtocol.fromString(
+                prefs.getString("lan_printer_protocol", null),
+                model,
+            )
+        val lp =
             if ((ip.isNotBlank() || serial.isNotBlank()) && lanMode) {
-                val lp =
-                    world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter(
-                        ip = ip,
-                        serial = serial,
-                        model = model.ifBlank { "Centauri Carbon 2" },
-                        name = name.ifBlank { model.ifBlank { "Centauri Carbon 2" } },
-                        lanMode = true,
-                        protocol = proto,
-                        port = port,
-                    )
+                world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter(
+                    ip = ip,
+                    serial = serial,
+                    model = model.ifBlank { "Centauri Carbon 2" },
+                    name = name.ifBlank { model.ifBlank { "Centauri Carbon 2" } },
+                    lanMode = true,
+                    protocol = proto,
+                    port = prefs.getInt("lan_printer_port", proto.defaultPort),
+                )
+            } else {
+                null
+            }
+        // Versions before the saved list kept only the last LAN printer, here, even after
+        // switching to a cloud one.
+        if (lp != null && !prefs.contains(world.yemyat.slicepilot.repo.SavedLanPrinterStore.PREFS_KEY)) {
+            saveLanPrinter(lp)
+        }
+        if (prefs.getString("selected_printer_type", null) == "lan") {
+            if (lp != null) {
                 _selectedLanPrinter.value = lp
                 _selectedPrinter.value = lp.toConnectedPrinter()
                 syncPrinterProfileToConfig()
@@ -6513,14 +6576,15 @@ class AppViewModel(
         val list = mutableListOf<ConnectedPrinter>()
         val seen = mutableSetOf<String>()
 
+        val selLan = _selectedLanPrinter.value
         for (lp in _lanPrinters.value) {
             if (!lp.lanMode) continue
-            val key = "lan:${lp.serial.ifBlank { lp.ip }}"
+            val key = "lan:${lp.id}"
             if (seen.add(key)) {
-                list.add(lp.toConnectedPrinter())
+                val online = lp.id in answeredLanPrinterIds || lp.id == selLan?.id
+                list.add(lp.toConnectedPrinter().copy(online = online))
             }
         }
-        val selLan = _selectedLanPrinter.value
         if (selLan != null && selLan.lanMode) {
             val key = "lan:${selLan.serial.ifBlank { selLan.ip }}"
             if (seen.add(key)) {
@@ -7126,7 +7190,9 @@ class AppViewModel(
             EventNotifier.trackEvent("lan_scan_started")
             try {
                 val found = lanPrint.discoverAll(context.applicationContext, 5000)
-                _lanPrinters.value = found
+                lanScannedOnce = true
+                answeredLanPrinterIds += found.map { it.id }
+                _lanPrinters.value = savedLanStore.mergeScan(found)
                 recomputeAvailablePrinters()
                 for (p in found) {
                     EventNotifier.trackEvent(
@@ -7151,7 +7217,8 @@ class AppViewModel(
                 )
                 val current = _selectedLanPrinter.value
                 if (current != null) {
-                    val updated = found.firstOrNull { it.serial == current.serial || it.ip == current.ip }
+                    val updated =
+                        found.firstOrNull { it.id == current.id } ?: found.firstOrNull { it.ip == current.ip }
                     if (updated != null) {
                         if (updated.lanMode) {
                             selectLanPrinter(updated)
@@ -7205,6 +7272,7 @@ class AppViewModel(
                         val existing = _lanPrinters.value.filterNot {
                             it.ip == printer.ip && it.port == printer.port && it.protocol == printer.protocol
                         }
+                        answeredLanPrinterIds += printer.id
                         _lanPrinters.value = listOf(printer) + existing
                         selectLanPrinter(printer)
                         _cloudMessage.value = AppStrings.get(R.string.vm_connected_to, printer.name)
@@ -7243,6 +7311,9 @@ class AppViewModel(
                 AppStrings.get(R.string.vm_printer_in_cloud_mode)
             return
         }
+        if (monitoredCloudSerial != null || (monitoredLanId != null && monitoredLanId != printer.id)) {
+            stopWatchingPrinter()
+        }
         _selectedLanPrinter.value = printer
         _selectedPrinter.value = printer.toConnectedPrinter()
         setDisconnectedByUser(false)
@@ -7258,6 +7329,7 @@ class AppViewModel(
             .putInt("lan_printer_port", printer.port)
             .putBoolean("lan_printer_lan_mode", true)
             .apply()
+        saveLanPrinter(printer)
         recomputeAvailablePrinters()
         syncPrinterProfileToConfig()
 
