@@ -690,11 +690,11 @@ public struct SwitchRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1)
+                        .lineLimit(2)
                     Text(subtitle)
                         .styled(Typography.bodySmall)
                         .foregroundStyle(colors.onSurfaceVariant)
-                        .lineLimit(1)
+                        .lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Toggle(isOn: Binding(get: { checked }, set: onCheckedChange)) {
