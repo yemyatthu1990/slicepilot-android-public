@@ -173,6 +173,19 @@ class PrintForegroundService : Service() {
         @Volatile
         private var activeSession = 0L
 
+        /**
+         * True from startForegroundService() until the service has handled that start. Android kills
+         * the app when a service is stopped in between, so [finish] and [clear] leave it running then:
+         * its session is over, which makes it end itself as soon as it comes up.
+         */
+        @Volatile
+        private var startPending = false
+
+        private fun stopService(context: Context) {
+            if (startPending) return
+            runCatching { context.stopService(Intent(context, PrintForegroundService::class.java)) }
+        }
+
         /** Ensure a session token exists for a restored session once an active print is confirmed. */
         fun ensureSession() {
             if (activeSession == 0L) {
@@ -227,7 +240,7 @@ class PrintForegroundService : Service() {
             // Stop directly instead of startForegroundService(ACTION_FINISH): works from any
             // lifecycle state, never flashes a dummy progress notification, and any already-queued
             // ACTION_UPDATE carries the invalidated session token and self-terminates.
-            runCatching { context.stopService(Intent(context, PrintForegroundService::class.java)) }
+            stopService(context)
             runCatching { NotificationManagerCompat.from(context).cancel(PROGRESS_NOTIFICATION_ID) }
             postDirectResultNotification(context, context.getString(R.string.sys_printing_on, printer), text)
         }
@@ -236,7 +249,7 @@ class PrintForegroundService : Service() {
         fun clear(context: Context) {
             activeSession = 0L
             fgsTimedOut = false
-            runCatching { context.stopService(Intent(context, PrintForegroundService::class.java)) }
+            stopService(context)
             runCatching { NotificationManagerCompat.from(context).cancel(PROGRESS_NOTIFICATION_ID) }
         }
 
@@ -344,6 +357,7 @@ class PrintForegroundService : Service() {
         }
 
         private fun startService(context: Context, intent: Intent) {
+            val wasPending = startPending
             try {
                 if (!notificationsUsable(context)) {
                     // Notifications blocked: plain started service (the printer monitor
@@ -351,8 +365,10 @@ class PrintForegroundService : Service() {
                     context.startService(intent)
                     return
                 }
+                startPending = true
                 ContextCompat.startForegroundService(context, intent)
             } catch (_: Exception) {
+                startPending = wasPending
                 // Background start restrictions: the monitor works without the service.
             }
         }
@@ -423,8 +439,9 @@ class PrintForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
+                startPending = false
                 if (isStaleSession(intent)) {
-                    stopStaleForeground()
+                    stopStaleForeground(startId)
                     return START_NOT_STICKY
                 }
                 printerName = intent.getStringExtra(EX_PRINTER) ?: printerName
@@ -433,8 +450,9 @@ class PrintForegroundService : Service() {
             }
 
             ACTION_UPDATE -> {
+                startPending = false
                 if (isStaleSession(intent)) {
-                    stopStaleForeground()
+                    stopStaleForeground(startId)
                     return START_NOT_STICKY
                 }
                 printerName = intent.getStringExtra(EX_PRINTER) ?: printerName
@@ -501,8 +519,9 @@ class PrintForegroundService : Service() {
     /**
      * Satisfy the startForegroundService() contract briefly if this stale intent launched the
      * service fresh, then tear down foreground mode and remove the progress notification at once.
+     * Stopping by [startId] leaves the service up when a newer start (the next print) is waiting.
      */
-    private fun stopStaleForeground() {
+    private fun stopStaleForeground(startId: Int) {
         if (!startedForeground && notificationsUsable(this)) {
             ServiceCompat.startForeground(
                 this,
@@ -514,7 +533,7 @@ class PrintForegroundService : Service() {
         }
         endForeground()
         manager.cancel(PROGRESS_NOTIFICATION_ID)
-        stopSelf()
+        stopSelf(startId)
     }
 
     private fun beginForeground() {

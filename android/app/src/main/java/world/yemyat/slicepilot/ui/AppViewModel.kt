@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -1138,7 +1139,7 @@ class AppViewModel(
     private fun startPrintMonitoring(
         sp: ConnectedPrinter,
         accessCode: String,
-        autoResumeOnPause: Boolean = false,
+        justStarted: Boolean = false,
     ) {
         val lp = sp.lanPrinter ?: _selectedLanPrinter.value
         val ip = sp.ip ?: lp?.ip
@@ -1197,13 +1198,14 @@ class AppViewModel(
                 world.yemyat.slicepilot.cloud.PrinterProtocol.CC2_MQTT -> lanPrintMonitor
             }
         activeLanMonitor = monitor
-        if (autoResumeOnPause) monitor.armAutoResume()
-        if (_printStatus.value == null) {
+        if (justStarted) monitor.armAutoResume()
+        if (justStarted || _printStatus.value == null) {
             _printStatus.value =
                 world.yemyat.slicepilot.cloud.PrintStatus(
                     state = world.yemyat.slicepilot.cloud.PrintJobState.CONNECTING,
                 )
         }
+        val newPrint = world.yemyat.slicepilot.cloud.NewPrintGate(justStarted)
         printMonitorJob =
             viewModelScope.launch {
                 val isCc1 = monitor === lanPrintMonitorCc1
@@ -1241,7 +1243,8 @@ class AppViewModel(
                 // status of the monitor that replaced it.
                 if (!isActive) return@launch
                 if (ok) {
-                    monitor.status.collect { incoming ->
+                    monitor.status.collectLatest { incoming ->
+                        if (incoming != null) newPrint.await(incoming.state)
                         _printStatus.value = incoming?.let { applyStatusHolds(_printStatus.value, it) }
                     }
                 } else {
@@ -1253,8 +1256,9 @@ class AppViewModel(
                         )
                     // The CC1 is still reconnecting: show its status once the printer answers.
                     if (isCc1) {
-                        monitor.status.collect { incoming ->
-                            if (incoming != null) _printStatus.value = applyStatusHolds(_printStatus.value, incoming)
+                        monitor.status.filterNotNull().collectLatest { incoming ->
+                            newPrint.await(incoming.state)
+                            _printStatus.value = applyStatusHolds(_printStatus.value, incoming)
                         }
                     }
                 }
@@ -1296,31 +1300,12 @@ class AppViewModel(
         cloudMonitorJob?.cancel()
         cloudMonitorJob =
             viewModelScope.launch {
-                // Report-data lags a few seconds behind a print start: right after
-                // `start` it still carries the *previous* print's terminal state.
-                // Accepting that immediately ends the fresh session with a bogus
-                // "Print stopped". Hold terminal states for a grace window until
-                // this print has been seen running at least once.
-                val startedAt = android.os.SystemClock.elapsedRealtime()
-                var sawActive = false
-
-                fun freshEnough(state: world.yemyat.slicepilot.cloud.PrintJobState): Boolean {
-                    if (state == world.yemyat.slicepilot.cloud.PrintJobState.PRINTING ||
-                        state == world.yemyat.slicepilot.cloud.PrintJobState.PAUSED
-                    ) {
-                        sawActive = true
-                        return true
-                    }
-                    return !(
-                        justStarted && state.isTerminal && !sawActive &&
-                            android.os.SystemClock.elapsedRealtime() - startedAt < 30_000
-                    )
-                }
+                val newPrint = world.yemyat.slicepilot.cloud.NewPrintGate(justStarted)
                 val snapshot = cloud.getReportStatus(serial)
                 // Don't let a cancelled job clobber the status of the monitor that replaced it.
                 if (!isActive) return@launch
                 snapshot?.let {
-                    if (freshEnough(it.state)) {
+                    if (newPrint.accepts(it.state)) {
                         mqtt.seedPrintStatus(serial, it)
                         _printStatus.value = applyStatusHolds(_printStatus.value, it)
                     }
@@ -1331,7 +1316,7 @@ class AppViewModel(
                         .map { it[serial] }
                         .filterNotNull()
                         .collect {
-                            if (freshEnough(it.state)) {
+                            if (newPrint.accepts(it.state)) {
                                 _printStatus.value = applyStatusHolds(_printStatus.value, it)
                             }
                         }
@@ -1343,7 +1328,7 @@ class AppViewModel(
                     if (!mqtt.connected) startMqtt()
                     val live = cloud.getReportStatus(serial) ?: continue
                     if (!isActive) return@launch
-                    if (!freshEnough(live.state)) continue
+                    if (!newPrint.accepts(live.state)) continue
                     val prev = _printStatus.value
                     // Keep the richer/optimistic state when the poll is behind.
                     if (prev != null && live.state == world.yemyat.slicepilot.cloud.PrintJobState.CONNECTING) {
@@ -3603,7 +3588,7 @@ class AppViewModel(
                         }
                         // Live monitoring: LAN MQTT for local prints, cloud relay for cloud prints.
                         if (sp.isLocal) {
-                            startPrintMonitoring(sp, lanAccessCode, autoResumeOnPause = true)
+                            startPrintMonitoring(sp, lanAccessCode, justStarted = true)
                         } else {
                             startCloudPrintMonitoring(sp, justStarted = true)
                         }
@@ -6864,30 +6849,14 @@ class AppViewModel(
         cloudMonitorJob?.cancel()
         cloudMonitorJob =
             viewModelScope.launch {
-                val startedAt = android.os.SystemClock.elapsedRealtime()
-                var sawActive = false
-
-                fun freshEnough(state: world.yemyat.slicepilot.cloud.PrintJobState): Boolean {
-                    if (state == world.yemyat.slicepilot.cloud.PrintJobState.PRINTING ||
-                        state == world.yemyat.slicepilot.cloud.PrintJobState.PAUSED
-                    ) {
-                        sawActive = true
-                        return true
-                    }
-                    return !(
-                        justStarted && state.isTerminal && !sawActive &&
-                            android.os.SystemClock.elapsedRealtime() - startedAt < 30_000
-                    )
-                }
-
+                val newPrint = world.yemyat.slicepilot.cloud.NewPrintGate(justStarted)
                 startBambuCloudMqtt(serial)
                 bambuCloudMqtt.printStatuses
                     .map { it[serial] }
                     .filterNotNull()
-                    .collect { incoming ->
-                        if (freshEnough(incoming.state)) {
-                            _printStatus.value = applyStatusHolds(_printStatus.value, incoming)
-                        }
+                    .collectLatest { incoming ->
+                        newPrint.await(incoming.state)
+                        _printStatus.value = applyStatusHolds(_printStatus.value, incoming)
                     }
             }
     }

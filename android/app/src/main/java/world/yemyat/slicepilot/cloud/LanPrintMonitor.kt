@@ -1529,8 +1529,9 @@ class LanPrintMonitor : PrintMonitor {
                 // main screen) — terminal states would otherwise show "Print stopped" forever.
                 mapped == PrintJobState.IDLE -> PrintJobState.IDLE
 
-                // Terminal states latch: late messages for the finished job keep the terminal state.
-                previous.isTerminal && mapped != previous -> previous
+                // Terminal states latch: late messages for the finished job keep the terminal state,
+                // unless a new print was just started here, which has to be able to replace it.
+                previous.isTerminal && mapped != previous && !NewPrintGate.awaitingNewPrint -> previous
 
                 // While stopping, the printer legitimately keeps printing briefly — don't regress.
                 previous == PrintJobState.STOPPING && mapped == PrintJobState.PRINTING -> previous
