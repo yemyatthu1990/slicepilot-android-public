@@ -22,6 +22,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/SlicePilotPlate.hpp"
 #include "libslic3r/SlicePilotPrinterSupport.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Exception.hpp"
@@ -338,14 +339,19 @@ void attach_text_volumes_for_object(ModelObject *obj,
     }
 }
 
-// Give every copy the user made on the plate an object of its own, behind the ones the file
-// holds, so from here on a copy is a piece like any other. The clone shares its source's mesh,
+// How many of the posed pieces come out of the files on the plate. The others are copies of them.
+size_t own_pieces(const std::vector<PartPose> &poses) {
+    return static_cast<size_t>(
+        std::count_if(poses.begin(), poses.end(), [](const PartPose &p) { return p.copy_of < 0; }));
+}
+
+// Give every copy the user made on the plate an object of its own, behind the ones the files
+// hold, so from here on a copy is a piece like any other. The clone shares its source's mesh,
 // and Print slices objects that are posed alike once and reuses the layers.
 // Throws when the rows do not describe this model: the poses would be ignored then, and the
 // print would quietly hold one piece where the plate on screen shows several.
 void add_copies(Model &model, const std::vector<PartPose> &poses) {
-    const size_t own = static_cast<size_t>(
-        std::count_if(poses.begin(), poses.end(), [](const PartPose &p) { return p.copy_of < 0; }));
+    const size_t own = own_pieces(poses);
     if (own == poses.size()) return;
     bool matches = own == model.objects.size();
     for (size_t i = 0; i < poses.size() && matches; ++i)
@@ -514,27 +520,6 @@ double active_min_nozzle_diameter(const DynamicPrintConfig &config) {
     return d;
 }
 
-const std::set<std::string> &nozzle_dependent_print_keys() {
-    static const std::set<std::string> keys = {
-        "layer_height",
-        "initial_layer_print_height",
-        "initial_layer_height",
-        "line_width",
-        "initial_layer_line_width",
-        "inner_wall_line_width",
-        "outer_wall_line_width",
-        "sparse_infill_line_width",
-        "internal_solid_infill_line_width",
-        "skin_infill_line_width",
-        "skeleton_infill_line_width",
-        "top_surface_line_width",
-        "support_line_width",
-        "bridge_line_width",
-        "infill_combination_max_layer_height",
-    };
-    return keys;
-}
-
 void merge_embedded_print_settings(DynamicPrintConfig &config, const DynamicPrintConfig &embedded, Model &model, bool multi) {
     if (embedded.empty()) return;
     static const std::set<std::string> always_skip = {
@@ -560,25 +545,10 @@ void merge_embedded_print_settings(DynamicPrintConfig &config, const DynamicPrin
         "wipe_tower_filament",
     };
     const double active_nozzle = active_min_nozzle_diameter(config);
-    double embedded_nozzle = 0.0;
-    if (const auto *nd = embedded.option<ConfigOptionFloats>("nozzle_diameter")) {
-        for (double v : nd->values) {
-            if (std::isfinite(v) && v > 0.05) {
-                embedded_nozzle = (embedded_nozzle == 0.0) ? v : std::min(embedded_nozzle, v);
-            }
-        }
-    }
-    double embedded_lh = 0.0;
-    for (const char *lh_key : {"layer_height", "initial_layer_print_height", "initial_layer_height"}) {
-        if (const auto *opt = embedded.option<ConfigOptionFloat>(lh_key)) {
-            if (std::isfinite(opt->value) && opt->value > embedded_lh) embedded_lh = opt->value;
-        }
-    }
-    const bool nozzle_mismatch =
-        (embedded_nozzle > 0.0 && std::abs(embedded_nozzle - active_nozzle) > 0.05) ||
-        (embedded_nozzle == 0.0 && embedded_lh > active_nozzle * 0.80);
+    const SlicePilotFileNozzle file_nozzle = slicepilot_file_nozzle(embedded);
+    const bool nozzle_mismatch = file_nozzle.differs_from(active_nozzle);
 
-    const auto &nozzle_keys = nozzle_dependent_print_keys();
+    const auto &nozzle_keys = slicepilot_nozzle_keys();
     int applied = 0;
     int skipped_nozzle = 0;
     for (const std::string &key : Preset::print_options()) {
@@ -594,14 +564,9 @@ void merge_embedded_print_settings(DynamicPrintConfig &config, const DynamicPrin
         }
     }
     if (nozzle_mismatch) {
-        int cleared_obj = 0;
-        for (ModelObject *obj : model.objects) {
-            for (const std::string &key : nozzle_keys) {
-                if (obj->config.erase(key)) ++cleared_obj;
-            }
-        }
+        const int cleared_obj = slicepilot_forget_nozzle_settings(model);
         LOGI("Skipped %d embedded (and %d per-object) nozzle-dependent layer/width keys (embedded nozzle=%.2f lh=%.3f, active nozzle=%.2f)",
-             skipped_nozzle, cleared_obj, embedded_nozzle, embedded_lh, active_nozzle);
+             skipped_nozzle, cleared_obj, file_nozzle.diameter, file_nozzle.layer_height, active_nozzle);
     }
     LOGI("Applied %d print settings embedded in the model file (multi=%d)", applied, int(multi));
 }
@@ -1288,123 +1253,141 @@ size_t apply_user_flush_cells(const std::string &overrides_ini, size_t n_active,
     return applied;
 }
 
-void run_slice(std::string model_path, DynamicPrintConfig config, std::string overrides_ini,
+// Read one model file of the plate and the settings embedded in it, moving the progress from `from` to `to` percent.
+Model load_plate_file(const std::string &model_path, DynamicPrintConfig &embedded, size_t bundle_filaments,
+                      bool multi_colour, int from, int to) {
+    try {
+        auto fsize = boost::filesystem::file_size(boost::filesystem::path(model_path));
+        LOGI("Slice input: %s size=%llu bytes (filaments=%zu multi=%d)",
+             model_path.c_str(), (unsigned long long) fsize, bundle_filaments, int(multi_colour));
+    } catch (const std::exception &e) {
+        LOGE("Slice input stat failed for %s: %s", model_path.c_str(), e.what());
+    }
+    ConfigSubstitutionContext embedded_substitutions(ForwardCompatibilitySubstitutionRule::EnableSilent);
+    // Fast path for single-material 3MF: stream full-resolution geometry with
+    // preview_parse. Multi-colour / multi-filament 3MFs MUST use full
+    // Model::read_from_file so per-part extruders and triangle painting
+    // (mmu_segmentation_facets) survive into the sliced G-code.
+    FILE *hdr = std::fopen(model_path.c_str(), "rb");
+    bool is_zip = false;
+    if (hdr) {
+        unsigned char m[2] = {0};
+        is_zip = std::fread(m, 1, 2, hdr) == 2 && m[0] == 'P' && m[1] == 'K';
+        std::fclose(hdr);
+    }
+    const bool fast_path_allowed = is_zip && !multi_colour && bundle_filaments <= 1;
+    if (is_zip && !fast_path_allowed) {
+        LOGI("Skipping fast 3mf path for multi-material slice (filaments=%zu, multi=%d)",
+             bundle_filaments, int(multi_colour));
+    }
+    if (fast_path_allowed) {
+        Model model;
+        preview::Preview full;
+        std::string perr;
+        if (preview::parse_preview(model_path, 20000000, full, perr, {}, false)
+            && !full.indices.empty() && !full.has_grid_transforms) {
+            auto add_part_object = [&](const preview::PartGeometry &part) {
+                indexed_triangle_set its;
+                its.vertices.reserve(part.vertex_count);
+                for (int v = 0; v < part.vertex_count; ++v) {
+                    const float *p = &full.positions[(size_t)(part.vertex_start + v) * 3];
+                    its.vertices.emplace_back(p[0], p[1], p[2]);
+                }
+                its.indices.reserve(part.index_count / 3);
+                for (int i = 0; i + 2 < part.index_count; i += 3) {
+                    const int *base = &full.indices[part.index_start];
+                    its.indices.emplace_back(base[i] - part.vertex_start,
+                                             base[i + 1] - part.vertex_start,
+                                             base[i + 2] - part.vertex_start);
+                }
+                const std::string name =
+                    part.name.empty() ? "part_" + std::to_string(model.objects.size())
+                                      : part.name;
+                model.add_object(name.c_str(), model_path.c_str(), TriangleMesh(std::move(its)));
+                model.objects.back()->add_instance();
+            };
+            if (!full.parts.empty()) {
+                for (const preview::PartGeometry &part : full.parts) add_part_object(part);
+                LOGI("Fast 3mf path: %zu per-part objects", full.parts.size());
+            } else {
+                indexed_triangle_set its;
+                its.vertices.reserve(full.positions.size() / 3);
+                for (size_t i = 0; i + 2 < full.positions.size(); i += 3)
+                    its.vertices.emplace_back(full.positions[i], full.positions[i + 1],
+                                              full.positions[i + 2]);
+                its.indices.reserve(full.indices.size() / 3);
+                for (size_t i = 0; i + 2 < full.indices.size(); i += 3)
+                    its.indices.emplace_back(full.indices[i], full.indices[i + 1],
+                                             full.indices[i + 2]);
+                model.add_object("model", model_path.c_str(), TriangleMesh(std::move(its)));
+                model.objects.back()->add_instance();
+            }
+            try {
+                Model cfg_only = Model::read_from_file(model_path, &embedded, &embedded_substitutions,
+                    LoadStrategy::LoadConfig | LoadStrategy::Silence);
+            } catch (const std::exception &e) {
+                if (embedded.empty())
+                    LOGE("fast 3mf config-only read failed (%s); continuing without embedded config", e.what());
+            }
+            if (!model.objects.empty()) return model;
+        }
+        LOGI("fast 3mf slice path not used: %s",
+            full.has_grid_transforms ? "part_platform grids" : perr.c_str());
+    }
+    auto on_import = [from, to](int stage, int current, int total, bool &cancel) {
+        if (g_state.cancel_requested.load(std::memory_order_relaxed)) {
+            cancel = true;
+            return;
+        }
+        int base = 0, span = 0; // of 12
+        switch (stage) {
+            case IMPORT_STAGE_OPEN:            base = 0;  span = 1; break;
+            case IMPORT_STAGE_READ_FILES:      base = 1;  span = 2; break;
+            case IMPORT_STAGE_EXTRACT:         base = 3;  span = 4; break;
+            case IMPORT_STAGE_LOADING_OBJECTS: base = 7;  span = 4; break;
+            case IMPORT_STAGE_LOADING_PLATES:  base = 11; span = 1; break;
+            default: return;
+        }
+        const int done = total > 0 ? base + span * std::min(current, total) / total : base;
+        report_progress(0, "Loading model", from + (to - from) * done / 12);
+    };
+    return Model::read_from_file(model_path, &embedded, &embedded_substitutions,
+        LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel | LoadStrategy::LoadConfig,
+        nullptr, nullptr, nullptr, nullptr, on_import);
+}
+
+void run_slice(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig config, std::string overrides_ini,
                std::string out_path, size_t bundle_filaments, bool multi_colour) {
     try {
+        constexpr int kLoadFrom = 2, kLoadTo = 14; // percent
         report_progress(0, "Loading model", 0);
-        try {
-            auto fsize = boost::filesystem::file_size(boost::filesystem::path(model_path));
-            LOGI("Slice input: %s size=%llu bytes (filaments=%zu multi=%d)",
-                 model_path.c_str(), (unsigned long long) fsize, bundle_filaments, int(multi_colour));
-        } catch (const std::exception &e) {
-            LOGE("Slice input stat failed for %s: %s", model_path.c_str(), e.what());
-        }
         const auto t_model0 = std::chrono::steady_clock::now();
-        DynamicPrintConfig embedded;
-        ConfigSubstitutionContext embedded_substitutions(ForwardCompatibilitySubstitutionRule::EnableSilent);
         Model model;
-        {
-            // Fast path for single-material 3MF: stream full-resolution geometry with
-            // preview_parse. Multi-colour / multi-filament 3MFs MUST use full
-            // Model::read_from_file so per-part extruders and triangle painting
-            // (mmu_segmentation_facets) survive into the sliced G-code.
-            bool fast = false;
-            FILE *hdr = std::fopen(model_path.c_str(), "rb");
-            bool is_zip = false;
-            if (hdr) {
-                unsigned char m[2] = {0};
-                is_zip = std::fread(m, 1, 2, hdr) == 2 && m[0] == 'P' && m[1] == 'K';
-                std::fclose(hdr);
+        for (size_t i = 0; i < files.size(); ++i) {
+            const int span = kLoadTo - kLoadFrom;
+            DynamicPrintConfig embedded;
+            Model file = load_plate_file(files[i].path, embedded, bundle_filaments, multi_colour,
+                                         kLoadFrom + span * int(i) / int(files.size()),
+                                         kLoadFrom + span * int(i + 1) / int(files.size()));
+            if (g_state.cancel_requested.load(std::memory_order_acquire))
+                throw CanceledException();
+            LOGI("Model loaded: %zu objects, embedded config keys=%zu in %lld ms",
+                file.objects.size(), embedded.keys().size(),
+                (long long) std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - t_model0).count());
+            slicepilot_renumber_filaments(file, files[i].filaments);
+            if (i == 0) {
+                merge_embedded_print_settings(config, embedded, file, multi_colour);
+                model = std::move(file);
+                continue;
             }
-            const bool fast_path_allowed = is_zip && !multi_colour && bundle_filaments <= 1;
-            if (is_zip && !fast_path_allowed) {
-                LOGI("Skipping fast 3mf path for multi-material slice (filaments=%zu, multi=%d)",
-                     bundle_filaments, int(multi_colour));
-            }
-            if (fast_path_allowed) {
-                preview::Preview full;
-                std::string perr;
-                if (preview::parse_preview(model_path, 20000000, full, perr, {}, false)
-                    && !full.indices.empty() && !full.has_grid_transforms) {
-                    auto add_part_object = [&](const preview::PartGeometry &part) {
-                        indexed_triangle_set its;
-                        its.vertices.reserve(part.vertex_count);
-                        for (int v = 0; v < part.vertex_count; ++v) {
-                            const float *p = &full.positions[(size_t)(part.vertex_start + v) * 3];
-                            its.vertices.emplace_back(p[0], p[1], p[2]);
-                        }
-                        its.indices.reserve(part.index_count / 3);
-                        for (int i = 0; i + 2 < part.index_count; i += 3) {
-                            const int *base = &full.indices[part.index_start];
-                            its.indices.emplace_back(base[i] - part.vertex_start,
-                                                     base[i + 1] - part.vertex_start,
-                                                     base[i + 2] - part.vertex_start);
-                        }
-                        const std::string name =
-                            part.name.empty() ? "part_" + std::to_string(model.objects.size())
-                                              : part.name;
-                        model.add_object(name.c_str(), model_path.c_str(), TriangleMesh(std::move(its)));
-                        model.objects.back()->add_instance();
-                    };
-                    if (!full.parts.empty()) {
-                        for (const preview::PartGeometry &part : full.parts) add_part_object(part);
-                        LOGI("Fast 3mf path: %zu per-part objects", full.parts.size());
-                    } else {
-                        indexed_triangle_set its;
-                        its.vertices.reserve(full.positions.size() / 3);
-                        for (size_t i = 0; i + 2 < full.positions.size(); i += 3)
-                            its.vertices.emplace_back(full.positions[i], full.positions[i + 1],
-                                                      full.positions[i + 2]);
-                        its.indices.reserve(full.indices.size() / 3);
-                        for (size_t i = 0; i + 2 < full.indices.size(); i += 3)
-                            its.indices.emplace_back(full.indices[i], full.indices[i + 1],
-                                                     full.indices[i + 2]);
-                        model.add_object("model", model_path.c_str(), TriangleMesh(std::move(its)));
-                        model.objects.back()->add_instance();
-                    }
-                    try {
-                        Model cfg_only = Model::read_from_file(model_path, &embedded, &embedded_substitutions,
-                            LoadStrategy::LoadConfig | LoadStrategy::Silence);
-                    } catch (const std::exception &e) {
-                        if (embedded.empty())
-                            LOGE("fast 3mf config-only read failed (%s); continuing without embedded config", e.what());
-                    }
-                    fast = !model.objects.empty();
-                }
-                if (!fast)
-                    LOGI("fast 3mf slice path not used: %s",
-                        full.has_grid_transforms ? "part_platform grids" : perr.c_str());
-            }
-            if (!fast) {
-                auto on_import = [](int stage, int current, int total, bool &cancel) {
-                    if (g_state.cancel_requested.load(std::memory_order_relaxed)) {
-                        cancel = true;
-                        return;
-                    }
-                    int base = 2, span = 0;
-                    switch (stage) {
-                        case IMPORT_STAGE_OPEN:            base = 2;  span = 1; break;
-                        case IMPORT_STAGE_READ_FILES:      base = 3;  span = 2; break;
-                        case IMPORT_STAGE_EXTRACT:         base = 5;  span = 4; break;
-                        case IMPORT_STAGE_LOADING_OBJECTS: base = 9;  span = 4; break;
-                        case IMPORT_STAGE_LOADING_PLATES:  base = 13; span = 1; break;
-                        default: return;
-                    }
-                    const int pct = total > 0 ? base + span * std::min(current, total) / total : base;
-                    report_progress(0, "Loading model", pct);
-                };
-                model = Model::read_from_file(model_path, &embedded, &embedded_substitutions,
-                    LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel | LoadStrategy::LoadConfig,
-                    nullptr, nullptr, nullptr, nullptr, on_import);
-            }
+            // An added model keeps what its parts bring along, the print settings are the first file's.
+            if (slicepilot_file_nozzle(embedded).differs_from(active_min_nozzle_diameter(config)))
+                slicepilot_forget_nozzle_settings(file);
+            for (const ModelObject *obj : file.objects) model.add_object(*obj);
         }
-        if (g_state.cancel_requested.load(std::memory_order_acquire))
-            throw CanceledException();
-        LOGI("Model loaded: %zu objects, embedded config keys=%zu in %lld ms",
-            model.objects.size(), embedded.keys().size(),
-            (long long) std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - t_model0).count());
-        merge_embedded_print_settings(config, embedded, model, multi_colour);
+        // Without colours one filament prints everything. A second one is there for the supports, or for a second nozzle.
+        if (!multi_colour && bundle_filaments > 1) slicepilot_use_first_filament(model);
         if (!overrides_ini.empty()) {
             try {
                 config.load_from_ini_string(overrides_ini, ForwardCompatibilitySubstitutionRule::EnableSilent);
@@ -1492,6 +1475,12 @@ void run_slice(std::string model_path, DynamicPrintConfig config, std::string ov
             std::lock_guard<std::mutex> lock(g_state.mutex);
             text_modifiers = g_text_modifiers;
         }
+        // The single transform poses one model as a whole, which is no way to place several.
+        if (files.size() > 1 && own_pieces(g_part_poses) != model.objects.size()) {
+            LOGE("Plate of %zu files does not match its poses: %zu of %zu rows for %zu objects",
+                 files.size(), own_pieces(g_part_poses), g_part_poses.size(), model.objects.size());
+            throw std::runtime_error("The models on this plate can't be placed. Remove the added ones and slice again.");
+        }
         add_copies(model, g_part_poses);
         const size_t n_objects_before_poses = model.objects.size();
         apply_model_transform(model, bedCenter, text_modifiers);
@@ -1567,6 +1556,10 @@ void run_slice(std::string model_path, DynamicPrintConfig config, std::string ov
             }
             ScopedApplyCancelCallback apply_cancel_guard(g_state.print_raw);
             g_state.print_raw->apply(model, config);
+            if (slicepilot_settle_plate(*g_state.print_raw, model, config)) {
+                LOGI("Changed the print order or the layers of single objects, they do not work on this plate");
+                g_state.print_raw->apply(model, config);
+            }
         }
         g_state.print_raw->process();
         ensure_generated_wipe_tower_on_bed(g_state.print_raw, config, model);
@@ -1621,7 +1614,7 @@ void run_slice(std::string model_path, DynamicPrintConfig config, std::string ov
 }
 
 // Launch a slice job with a fully-built config. Returns false if a slice is already running.
-bool launch_slice(const std::string &model_path, DynamicPrintConfig config, const std::string &overrides_ini,
+bool launch_slice(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig config, const std::string &overrides_ini,
                  const std::string &out_path, size_t bundle_filaments, bool multi_colour,
                  JNIEnv *env, jobject callback) {
     std::thread old;
@@ -1648,7 +1641,7 @@ bool launch_slice(const std::string &model_path, DynamicPrintConfig config, cons
     if (old.joinable()) old.join();
     {
         std::lock_guard<std::mutex> lock(g_state.mutex);
-        g_state.worker = std::thread(run_slice, model_path, std::move(config), overrides_ini,
+        g_state.worker = std::thread(run_slice, std::move(files), std::move(config), overrides_ini,
                                      out_path, bundle_filaments, multi_colour);
     }
     return true;
@@ -1751,7 +1744,7 @@ Java_world_yemyat_slicepilot_NativeLib_nativeSlice(JNIEnv *env, jclass, jstring 
     std::string out = jstring_to_string(env, outPath);
 
     DynamicPrintConfig config = DynamicPrintAndCLIConfig::full_print_config();
-    return launch_slice(model, std::move(config), ini, out, 1, false, env, callback) ? JNI_TRUE : JNI_FALSE;
+    return launch_slice({{model, {}}}, std::move(config), ini, out, 1, false, env, callback) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jstring JNICALL
@@ -1895,7 +1888,7 @@ Java_world_yemyat_slicepilot_NativeLib_nativeSliceWithPreset(JNIEnv *env, jclass
         }
     }
 
-    return launch_slice(model, std::move(config), "", out, 1, false, env, callback) ? JNI_TRUE : JNI_FALSE;
+    return launch_slice({{model, {}}}, std::move(config), "", out, 1, false, env, callback) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
@@ -1903,8 +1896,22 @@ Java_world_yemyat_slicepilot_NativeLib_nativeSliceWithOverrides(JNIEnv *env, jcl
                                                         jstring printerName, jobjectArray filamentNames,
                                                         jstring processName, jstring overridesIni,
                                                         jboolean multiColour,
-                                                        jstring outPath, jobject callback) {
-    std::string model = jstring_to_string(env, modelPath);
+                                                        jstring outPath, jobject callback,
+                                                        jobjectArray addedModels, jobjectArray fileFilaments) {
+    std::vector<SlicePilotPlateFile> files = {{jstring_to_string(env, modelPath), {}}};
+    for (jsize i = 0; addedModels && i < env->GetArrayLength(addedModels); ++i) {
+        jstring path = static_cast<jstring>(env->GetObjectArrayElement(addedModels, i));
+        files.push_back({jstring_to_string(env, path), {}});
+        if (path) env->DeleteLocalRef(path);
+    }
+    for (jsize i = 0; fileFilaments && i < env->GetArrayLength(fileFilaments) && i < jsize(files.size()); ++i) {
+        jintArray filaments = static_cast<jintArray>(env->GetObjectArrayElement(fileFilaments, i));
+        if (!filaments) continue;
+        std::vector<jint> numbers(env->GetArrayLength(filaments));
+        env->GetIntArrayRegion(filaments, 0, jsize(numbers.size()), numbers.data());
+        files[i].filaments.assign(numbers.begin(), numbers.end());
+        env->DeleteLocalRef(filaments);
+    }
     std::string printer = jstring_to_string(env, printerName);
     std::string process = jstring_to_string(env, processName);
     std::string overrides = jstring_to_string(env, overridesIni);
@@ -1981,7 +1988,7 @@ Java_world_yemyat_slicepilot_NativeLib_nativeSliceWithOverrides(JNIEnv *env, jcl
         }
     }
 
-    return launch_slice(model, std::move(config), overrides, out, active_presets,
+    return launch_slice(std::move(files), std::move(config), overrides, out, active_presets,
                         multiColour == JNI_TRUE, env, callback) ? JNI_TRUE : JNI_FALSE;
 }
 

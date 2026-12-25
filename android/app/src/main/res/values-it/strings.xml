@@ -423,6 +423,9 @@
     <string name="br_personalize_single">Personalizza testo, font o dimensioni prima dello slicing. I file predefiniti restano disponibili in File.</string>
     <string name="br_show_less">Mostra meno</string>
     <string name="br_tap_to_slice">Tocca per lo slicing</string>
+    <string name="br_add_to_plate">Aggiungi al piatto</string>
+    <string name="br_pick_model_to_add">Scegli un modello da aggiungere al piatto</string>
+    <string name="br_back_to_plate">Torna al piatto</string>
     <string name="br_remove_from_my_models">Rimuovi da I miei modelli</string>
     <string name="br_keep_in_my_models">Tieni in I miei modelli</string>
     <string name="br_enter_2fa_code">Inserisci il codice 2FA</string>
@@ -856,6 +859,10 @@
     <string name="ps_add_copy">Aggiungi una copia</string>
     <string name="ps_remove_copy">Rimuovi una copia</string>
     <string name="ps_no_room_for_copy">Non c\'è spazio per un\'altra copia</string>
+    <string name="ps_add_model">Aggiungi un altro modello</string>
+    <string name="ps_adding_model">Aggiunta di %1$s…</string>
+    <string name="ps_adding_model_pct">Aggiunta di %1$s… %2$d%%</string>
+    <string name="ps_remove_model">Rimuovi %1$s dal piatto</string>
     <string name="ps_mirror_axis">Specchia %1$s</string>
     <string name="ps_move_up">Sposta in alto</string>
     <string name="ps_move_down">Sposta in basso</string>
@@ -894,6 +901,9 @@
     <string name="sys_discard_sliced_body">%1$s è stato elaborato ma non stampato: scartandolo perdi quel G-code. Dovrai scegliere di nuovo il file per stamparlo.</string>
     <string name="sys_discard_unsliced_body">%1$s non è ancora stato elaborato. Dovrai scegliere di nuovo il file per stamparlo.</string>
     <string name="sys_discard_model_title">Scartare questo modello?</string>
+    <string name="sys_discard_models_sliced_body">%1$s sono stati elaborati ma non stampati: scartandoli perdi quel G-code. Dovrai scegliere di nuovo i file per stamparli.</string>
+    <string name="sys_discard_models_unsliced_body">%1$s non sono ancora stati elaborati. Dovrai scegliere di nuovo i file per stamparli.</string>
+    <string name="sys_discard_models_title">Scartare questi modelli?</string>
     <string name="sys_keep_editing">Continua a modificare</string>
     <string name="sys_bambu_signin_banner">Accedi al tuo account Bambu Lab per collegare le tue stampanti.</string>
     <string name="sys_the_printer">questa stampante</string>
@@ -1147,6 +1157,9 @@
     <string name="ui_new_in_this_update">Novità di questo aggiornamento</string>
     <string name="ui_everything_added_since">Tutto ciò che è stato aggiunto dalla tua ultima versione</string>
     <string name="vm_unsupported_file_format">Formato file non supportato: %1$s</string>
+    <string name="vm_model_not_added">Impossibile aggiungere %1$s. Il piatto è rimasto invariato.</string>
+    <string name="vm_no_room_for_model">%1$s non entra accanto al resto, quindi per ora viene saltato</string>
+    <string name="vm_too_many_parts">Un piatto può contenere al massimo %1$d parti. Non è stato aggiunto nulla.</string>
     <string name="vm_print_started_on">Stampa avviata su %1$s</string>
     <string name="vm_speed_silent">Silenzioso</string>
     <string name="vm_speed_standard">Standard</string>
@@ -1225,6 +1238,10 @@
     <plurals name="cz_n_colours">
         <item quantity="one">%d colore</item>
         <item quantity="other">%d colori</item>
+    </plurals>
+    <plurals name="ps_models_count">
+        <item quantity="one">%1$d modello</item>
+        <item quantity="other">%1$d modelli</item>
     </plurals>
     <plurals name="ps_plates_count_suffix">
         <item quantity="one">· %1$d piatto</item>

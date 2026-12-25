@@ -108,6 +108,9 @@ import androidx.compose.ui.res.pluralStringResource
 @Composable
 fun ModelFindFeed(
     browser: ModelBrowser,
+    /** The one site to show ([ModelSource.id]), or null for all of them. */
+    selectedSourceId: String?,
+    onSelectSource: (String?) -> Unit,
     onSeeMore: (ModelSource) -> Unit,
     layoutSpec: FeedLayoutSpec = feedLayoutSpecFor(400),
 ) {
@@ -122,7 +125,6 @@ fun ModelFindFeed(
                 }.toSet()
         }
     val focusManager = LocalFocusManager.current
-    var selectedSourceId by rememberSaveable { mutableStateOf<String?>(null) }
     var searchFocused by remember { mutableStateOf(false) }
 
     BackHandler(enabled = searchFocused) {
@@ -171,7 +173,7 @@ fun ModelFindFeed(
                 SourceFilterChipsRow(
                     filterSources = filterSources,
                     selectedSourceId = selectedSourceId,
-                    onSelect = { selectedSourceId = it },
+                    onSelect = onSelectSource,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -217,7 +219,7 @@ fun ModelFindFeed(
             SourceFilterChipsRow(
                 filterSources = filterSources,
                 selectedSourceId = selectedSourceId,
-                onSelect = { selectedSourceId = it },
+                onSelect = onSelectSource,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -518,6 +520,7 @@ fun ModelDetailHost(
     }
     if (detail != null) {
         val favEntries by browser.favorites.entries.collectAsStateWithLifecycle()
+        val addingToPlate by vm.addingToPlate.collectAsStateWithLifecycle()
         val cloudMessage by vm.cloudMessage.collectAsStateWithLifecycle()
         val nexprintSignedIn = remember(cloudMessage, vm.cloudLoggedIn) { vm.cloudLoggedIn }
         val context = LocalContext.current
@@ -557,6 +560,17 @@ fun ModelDetailHost(
             return true
         }
 
+        // What the file is for is settled when it is tapped: a download can take longer than the user
+        // stays here, and must then neither replace the plate nor be left out of it.
+        fun download(file: ModelFile) {
+            val toPlate = addingToPlate
+            browser.download(file) { path ->
+                onModelDownloaded()
+                browser.closeDetail()
+                vm.requestLoadModel(path, toPlate)
+            }
+        }
+
         var onWebPage by rememberSaveable(detail.listing.source, detail.listing.id) { mutableStateOf(false) }
         if (onWebPage && detail.webDownloadUrl != null) {
             Cults3dWebScreen(
@@ -564,13 +578,7 @@ fun ModelDetailHost(
                 url = detail.webDownloadUrl,
                 downloadProgress = st.downloadProgress.takeIf { st.downloadingFile != null },
                 error = st.error,
-                onFile = { file ->
-                    browser.download(file) { path ->
-                        onModelDownloaded()
-                        browser.closeDetail()
-                        vm.requestLoadModel(path)
-                    }
-                },
+                onFile = ::download,
                 onBack = { onWebPage = false },
             )
             return true
@@ -582,6 +590,7 @@ fun ModelDetailHost(
                 coverImageUrl = detail.images.firstOrNull() ?: detail.listing.thumbnailUrl,
                 parametric = detail.parametric,
                 customizer = browser.customizer,
+                addingToPlate = addingToPlate,
                 onBack = { customizing = false },
                 onSession = { access, refresh, uid -> browser.bambuAdoptSession(access, refresh, uid) },
                 onModel = { path ->
@@ -616,13 +625,8 @@ fun ModelDetailHost(
             printablesEmail = st.printablesEmail,
             nexprintSignedIn = nexprintSignedIn,
             onBack = { browser.closeDetail() },
-            onDownload = { file ->
-                browser.download(file) { path ->
-                    onModelDownloaded()
-                    browser.closeDetail()
-                    vm.requestLoadModel(path)
-                }
-            },
+            addingToPlate = addingToPlate,
+            onDownload = ::download,
             onCustomize = { customizing = true },
             onWebDownload = { onWebPage = true },
             onBambuSignIn = { email, pass, onDone -> browser.bambuLogin(email, pass, onDone) },
@@ -988,6 +992,8 @@ private fun ModelDetailScreen(
     onConsumeBambuWebChallenge: () -> Unit = {},
     nexprintSignedIn: Boolean,
     onBack: () -> Unit,
+    /** The download joins the plate instead of being opened on its own. */
+    addingToPlate: Boolean = false,
     onDownload: (ModelFile) -> Unit,
     onCustomize: () -> Unit = {},
     /** Opens the site's own page, for a model that can only be downloaded there. */
@@ -1165,7 +1171,12 @@ private fun ModelDetailScreen(
                 )
             } else {
                 BrandButton(
-                    text = if (downloading) stringResource(R.string.br_downloading_percent, progress) else stringResource(R.string.download_and_slice),
+                    text =
+                        when {
+                            downloading -> stringResource(R.string.br_downloading_percent, progress)
+                            addingToPlate -> stringResource(R.string.br_add_to_plate)
+                            else -> stringResource(R.string.download_and_slice)
+                        },
                     onClick = { startDownloadFlow() },
                     icon = {
                         if (downloading) {
@@ -1458,6 +1469,7 @@ private fun ModelDetailScreen(
             favoritedKeys = favoritedKeys,
             fileKey = fileKey,
             error = error,
+            addingToPlate = addingToPlate,
             onPick = onDownload,
             onFavorite = onFavorite,
             onUnfavorite = onUnfavorite,
@@ -1632,6 +1644,7 @@ private fun DownloadPickerDialog(
     favoritedKeys: Set<String>,
     fileKey: (ModelFile) -> String,
     error: String?,
+    addingToPlate: Boolean,
     onPick: (ModelFile) -> Unit,
     onFavorite: (ModelFile) -> Unit,
     onUnfavorite: (String) -> Unit,
@@ -1652,7 +1665,7 @@ private fun DownloadPickerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        stringResource(R.string.download_and_slice),
+                        stringResource(if (addingToPlate) R.string.br_add_to_plate else R.string.download_and_slice),
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f),
@@ -1690,13 +1703,15 @@ private fun DownloadPickerDialog(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    Text(
-                                        file.sizeBytes
-                                            ?.let { "%.1f MB".format(it / 1024.0 / 1024.0) }
-                                            ?: stringResource(R.string.br_tap_to_slice),
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    val size = file.sizeBytes?.let { "%.1f MB".format(it / 1024.0 / 1024.0) }
+                                    // For the plate, the title already says what a tap does.
+                                    if (size != null || !addingToPlate) {
+                                        Text(
+                                            size ?: stringResource(R.string.br_tap_to_slice),
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                     if (isDownloading) {
                                         LinearProgressIndicator(
                                             progress = { progress / 100f },

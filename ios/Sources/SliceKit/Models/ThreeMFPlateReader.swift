@@ -18,6 +18,11 @@ public struct ThreeMFPlate: Hashable, Identifiable, Sendable {
         self.name = name
         self.partIndices = partIndices
     }
+
+    /// The same plate with other parts on it.
+    public func holding(_ partIndices: Set<Int>) -> ThreeMFPlate {
+        ThreeMFPlate(id: id, name: name, partIndices: partIndices)
+    }
 }
 
 public enum ThreeMFPlateReader {

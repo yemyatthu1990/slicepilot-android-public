@@ -31,6 +31,8 @@ struct PrintSetupView: View {
     @ObservedObject var vm: PrintSetupViewModel
     let gcodeHistory: GcodeHistoryStore
     var onBack: (() -> Void)? = nil
+    /// Goes to find another model for the plate.
+    var onAddModel: () -> Void
 
     @Environment(\.appColorScheme) private var colors
 
@@ -38,7 +40,6 @@ struct PrintSetupView: View {
     @State private var initialPoseTool: FullscreenPoseTool = .scale
     @State private var showAdvanced = false
     @State private var showPartsSheet = false
-    @State private var showSliceFlow = false
     @State private var printMonitorJob: PrintMonitorJob?
     @StateObject private var sliceFlow = SliceFlowViewModel()
     /// Print tapped on G-code sliced with no printer connected: open the connect sheet.
@@ -50,6 +51,7 @@ struct PrintSetupView: View {
     /// Blocking text-fit problems found when Slice was tapped (`textFitGateOpen` on Android).
     @State private var textFitGateMessages: [String]?
     @State private var towerFit: SliceEngine.PrimeTowerFit?
+    @State private var askDiscard = false
 
     private let plates = ["Textured", "Smooth"]
     private let qualities = ["Draft", "Standard", "Quality"]
@@ -91,7 +93,7 @@ struct PrintSetupView: View {
         let blockReason: String? = {
             if vm.modelFileName == nil { return String(localized: "Pick a model to slice") }
             if vm.modelError != nil { return String(localized: "That file couldn't be opened") }
-            if vm.mesh == nil && vm.modelLoading { return String(localized: "Still reading the model…") }
+            if vm.mesh == nil && vm.modelLoading || vm.addingModel != nil { return String(localized: "Still reading the model…") }
             // No printer connected is fine: slice on the chosen profile, save the G-code, and
             // connect when it is time to print (Android "Just slice it").
             if vm.selectedPrinter == nil && (vm.config.printer ?? "").isEmpty { return String(localized: "Pick the printer to slice for") }
@@ -230,6 +232,9 @@ struct PrintSetupView: View {
         }
         .onAppear { ensureDefaultMaterial(materials: materials) }
         .onChange(of: materials) { _, next in ensureDefaultMaterial(materials: next) }
+        .onChange(of: vm.sliceOnScreen) { _, open in
+            if !open, case .slicing = sliceFlow.phase { sliceFlow.cancelSlice() }
+        }
         .sheet(isPresented: $showAdvanced) {
             AdvancedSettingsSheet(vm: vm, onDismiss: { showAdvanced = false })
         }
@@ -262,16 +267,16 @@ struct PrintSetupView: View {
                 onClose: { fullscreen = false }
             )
         }
-        .fullScreenCover(isPresented: $showSliceFlow) {
+        .fullScreenCover(isPresented: $vm.sliceOnScreen) {
             SliceFlowView(
                 vm: sliceFlow,
                 setup: vm,
                 gcodeHistory: gcodeHistory,
-                onClose: { showSliceFlow = false },
+                onClose: { vm.sliceOnScreen = false },
                 onStartPrint: { gcodePath, stats in
                     if vm.selectedPrinter == nil {
                         FirebaseTelemetry.logEvent("print_needs_printer")
-                        showSliceFlow = false
+                        vm.sliceOnScreen = false
                         Task { @MainActor in
                             try? await Task.sleep(for: .milliseconds(350))
                             showConnect = true
@@ -279,7 +284,7 @@ struct PrintSetupView: View {
                         return
                     }
                     if let sliced = slicedForProfile, let now = vm.config.printer, !now.isEmpty, sliced != now {
-                        showSliceFlow = false
+                        vm.sliceOnScreen = false
                         resliceNotice = String(localized: "This G-code was sliced for \(sliced). Slice again for \(now) before printing.")
                         return
                     }
@@ -292,7 +297,7 @@ struct PrintSetupView: View {
                         slots: vm.activePrintSlots(filamentCount: stats.filamentCount)
                     )
                     vm.recordNextPlateForActivePrint()
-                    showSliceFlow = false
+                    vm.sliceOnScreen = false
                     Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(350))
                         printMonitorJob = job
@@ -360,8 +365,13 @@ struct PrintSetupView: View {
         HStack(spacing: Space.sm) {
             if let onBack {
                 Button {
-                    vm.leavePrintSetup()
-                    onBack()
+                    // One model is quickly opened again, several take a while to find and lay out.
+                    if vm.plateFiles.count > 1 {
+                        askDiscard = true
+                    } else {
+                        vm.leavePrintSetup()
+                        onBack()
+                    }
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 18, weight: .semibold))
@@ -371,6 +381,15 @@ struct PrintSetupView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
+                .alert("Discard these models?", isPresented: $askDiscard) {
+                    Button("Discard", role: .destructive) {
+                        vm.leavePrintSetup()
+                        onBack()
+                    }
+                    Button("Keep editing", role: .cancel) {}
+                } message: {
+                    Text("You'd have to pick the files again to print them.")
+                }
             }
 
             Text("Print setup")
@@ -517,7 +536,11 @@ struct PrintSetupView: View {
             VStack(alignment: .leading, spacing: Space.sm) {
                 HStack(alignment: .center, spacing: Space.sm) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(vm.modelFileName ?? String(localized: "No model"))
+                        Text(
+                            vm.plateFiles.count > 1
+                                ? String(localized: "\(vm.plateFiles.count) models")
+                                : vm.modelFileName ?? String(localized: "No model")
+                        )
                             .styled(Typography.titleMedium)
                             .foregroundStyle(colors.onSurface)
                             .lineLimit(1)
@@ -601,6 +624,7 @@ struct PrintSetupView: View {
                     // Quick 3D transform strip (Android v1.12.1 parity)
                     quickTransformStrip(parts: parts)
                     copiesRow(parts: parts, volume: volume)
+                    modelsRow(parts: parts)
                 }
 
                 if meshData != nil, !fits {
@@ -889,6 +913,24 @@ struct PrintSetupView: View {
         }
     }
 
+    @ViewBuilder
+    private func modelsRow(parts: [MeshPart]) -> some View {
+        if !parts.isEmpty {
+            let files = vm.plateFiles
+            ModelsRow(
+                names: files.map(\.title),
+                selectedIndex: parts[min(max(vm.selectedPart, 0), parts.count - 1)].file,
+                adding: vm.addingModel,
+                onSelect: { file in
+                    let own = parts.indices.filter { parts[$0].file == file }
+                    if let part = own.first(where: { !vm.partsSkipped.contains($0) }) ?? own.first { vm.selectPart(part) }
+                },
+                onRemove: { vm.removeFromPlate(files[$0].id) },
+                onAdd: onAddModel
+            )
+        }
+    }
+
     private func supportsSubtitle(_ config: SliceConfig) -> String {
         guard config.supportEnabled else { return String(localized: "Off · enable for overhangs") }
         let style = supportStyleLabel(config.supportStyle)
@@ -925,6 +967,9 @@ struct PrintSetupView: View {
         vm.applyTextModifiersForSlice()
         sliceFlow.startSlice(
             modelPath: modelPath,
+            addedModels: vm.addedModels,
+            fileFilaments: vm.fileFilaments,
+            plateTitle: vm.plateTitle,
             printerName: printerName,
             filamentPlan: vm.sliceFilamentPlan(primary: filamentName),
             processName: process,
@@ -935,7 +980,7 @@ struct PrintSetupView: View {
             allowModelShift: vm.allowModelShift,
             gcodeHistory: gcodeHistory
         )
-        showSliceFlow = true
+        vm.sliceOnScreen = true
     }
 }
 
@@ -1099,7 +1144,109 @@ private struct CopiesRow: View {
     }
 }
 
-/// Scrolls a row of part chips to the selected one: a new copy is selected and joins at the far end.
+// MARK: - Models sharing the plate (`PrintSetupScreen.kt ModelsRow`)
+
+/// The model files on the plate, once there are several: tap one to select it, or take it off again.
+/// Either way there is a + to go and find another.
+private struct ModelsRow: View {
+    let names: [String]
+    let selectedIndex: Int
+    /// The model that is being read right now, to join these.
+    let adding: String?
+    let onSelect: (Int) -> Void
+    let onRemove: (Int) -> Void
+    let onAdd: () -> Void
+
+    @Environment(\.appColorScheme) private var colors
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.sm, style: .circular)
+        VStack(spacing: 0) {
+            if names.count > 1 {
+                HStack(spacing: 0) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(names.enumerated()), id: \.offset) { index, name in
+                                chip(index, name)
+                            }
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 5)
+                    }
+                    .modifier(SelectedChipVisible(selected: selectedIndex, count: names.count))
+                    Button(action: onAdd) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 14, weight: .bold))
+                            .frame(width: 44, height: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(adding != nil)
+                    .opacity(adding == nil ? 1 : 0.35)
+                    .accessibilityLabel("Add another model")
+                }
+                .padding(.trailing, 2)
+            }
+            if names.count < 2 || adding != nil {
+                Button(action: onAdd) {
+                    HStack(spacing: 6) {
+                        if let adding {
+                            ProgressView().controlSize(.mini)
+                            Text("Adding \(adding)…")
+                        } else {
+                            Image(systemName: "plus")
+                            Text("Add another model")
+                        }
+                    }
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(2)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .allowsHitTesting(adding == nil)
+            }
+        }
+        .foregroundStyle(colors.onSurface)
+        .background(colors.surfaceVariant.opacity(0.55), in: shape)
+        .overlay(shape.strokeBorder(Color.LanternGold.opacity(0.22), lineWidth: 1))
+    }
+
+    private func chip(_ index: Int, _ name: String) -> some View {
+        let selected = index == selectedIndex
+        let shape = RoundedRectangle(cornerRadius: 10, style: .circular)
+        return HStack(spacing: 0) {
+            Button { onSelect(index) } label: {
+                Text(name)
+                    .font(.system(size: 12, weight: selected ? .bold : .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 160)
+                    .padding(.leading, 10)
+                    .frame(height: 34)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            Button { onRemove(index) } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .disabled(adding != nil)
+            .opacity(adding == nil ? 1 : 0.35)
+            .accessibilityLabel("Remove \(name) from the plate")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(selected ? colors.onPrimaryContainer : colors.onSurface)
+        .background(selected ? colors.primaryContainer : colors.surface, in: shape)
+        .overlay(shape.strokeBorder(Color.LanternGold.opacity(selected ? 0.55 : 0.22), lineWidth: 1))
+    }
+}
+
+/// Scrolls a row of chips to the selected one: what joins the plate is selected and goes to the far end.
 private struct SelectedChipVisible: ViewModifier {
     let selected: Int
     let count: Int
@@ -2116,8 +2263,8 @@ private struct PrintSetupPoseSheet: View {
 
                 Button {
                     guard let mesh = vm.mesh else { return }
-                    if vm.copiesLaidOutByApp {
-                        // One copy cannot have the plate to itself: they all fill it together.
+                    if vm.laidOutByApp {
+                        // One piece cannot have the plate to itself: they all fill it together.
                         errorMessage = nil
                         vm.fitModelToPlate(volume)
                         return
@@ -2278,7 +2425,7 @@ private struct PrintSetupPoseSheet: View {
             let part = parts[vm.selectedPart]
             let was = now[vm.selectedPart]
             var pose = next
-            if next.offsetX == was.offsetX, next.offsetY == was.offsetY, !vm.copiesLaidOutByApp {
+            if next.offsetX == was.offsetX, next.offsetY == was.offsetY, !vm.laidOutByApp {
                 // Resized or turned next to the edge: slide inward instead of hanging over it.
                 pose = next.clampedOffsetToPlate(
                     halfX: part.halfX, halfY: part.halfY, halfZ: part.halfZ,

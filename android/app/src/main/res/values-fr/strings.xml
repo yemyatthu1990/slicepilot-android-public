@@ -423,6 +423,9 @@
     <string name="br_personalize_single">Personnalisez le texte, la police ou les dimensions avant de trancher. Les fichiers par défaut restent disponibles dans Fichiers.</string>
     <string name="br_show_less">Afficher moins</string>
     <string name="br_tap_to_slice">Touchez pour trancher</string>
+    <string name="br_add_to_plate">Ajouter au plateau</string>
+    <string name="br_pick_model_to_add">Choisissez un modèle à ajouter au plateau</string>
+    <string name="br_back_to_plate">Retour au plateau</string>
     <string name="br_remove_from_my_models">Retirer de Mes modèles</string>
     <string name="br_keep_in_my_models">Garder dans Mes modèles</string>
     <string name="br_enter_2fa_code">Saisir le code 2FA</string>
@@ -856,6 +859,10 @@
     <string name="ps_add_copy">Ajouter une copie</string>
     <string name="ps_remove_copy">Retirer une copie</string>
     <string name="ps_no_room_for_copy">Pas de place pour une autre copie</string>
+    <string name="ps_add_model">Ajouter un autre modèle</string>
+    <string name="ps_adding_model">Ajout de %1$s…</string>
+    <string name="ps_adding_model_pct">Ajout de %1$s… %2$d %%</string>
+    <string name="ps_remove_model">Retirer %1$s du plateau</string>
     <string name="ps_mirror_axis">Miroir %1$s</string>
     <string name="ps_move_up">Déplacer vers le haut</string>
     <string name="ps_move_down">Déplacer vers le bas</string>
@@ -894,6 +901,9 @@
     <string name="sys_discard_sliced_body">%1$s est tranché mais pas imprimé — l\'ignorer supprime ce G-code. Vous devrez choisir à nouveau le fichier pour l\'imprimer.</string>
     <string name="sys_discard_unsliced_body">%1$s n\'est pas encore tranché. Vous devrez choisir à nouveau le fichier pour l\'imprimer.</string>
     <string name="sys_discard_model_title">Ignorer ce modèle ?</string>
+    <string name="sys_discard_models_sliced_body">%1$s sont tranchés mais pas imprimés — les ignorer supprime ce G-code. Vous devrez choisir à nouveau les fichiers pour les imprimer.</string>
+    <string name="sys_discard_models_unsliced_body">%1$s ne sont pas encore tranchés. Vous devrez choisir à nouveau les fichiers pour les imprimer.</string>
+    <string name="sys_discard_models_title">Ignorer ces modèles ?</string>
     <string name="sys_keep_editing">Continuer l\'édition</string>
     <string name="sys_bambu_signin_banner">Connectez-vous à votre compte Bambu Lab pour connecter vos imprimantes.</string>
     <string name="sys_the_printer">l\'imprimante</string>
@@ -1147,6 +1157,9 @@
     <string name="ui_new_in_this_update">Nouveau dans cette mise à jour</string>
     <string name="ui_everything_added_since">Tout ce qui a été ajouté depuis votre dernière version</string>
     <string name="vm_unsupported_file_format">Format de fichier non pris en charge : %1$s</string>
+    <string name="vm_model_not_added">Impossible d\'ajouter %1$s. Le plateau reste inchangé.</string>
+    <string name="vm_no_room_for_model">%1$s ne tient pas à côté du reste et est ignoré pour l\'instant</string>
+    <string name="vm_too_many_parts">Un plateau contient au maximum %1$d pièces. Rien n\'a été ajouté.</string>
     <string name="vm_print_started_on">Impression lancée sur %1$s</string>
     <string name="vm_speed_silent">Silencieux</string>
     <string name="vm_speed_standard">Standard</string>
@@ -1225,6 +1238,10 @@
     <plurals name="cz_n_colours">
         <item quantity="one">%d couleur</item>
         <item quantity="other">%d couleurs</item>
+    </plurals>
+    <plurals name="ps_models_count">
+        <item quantity="one">%1$d modèle</item>
+        <item quantity="other">%1$d modèles</item>
     </plurals>
     <plurals name="ps_plates_count_suffix">
         <item quantity="one">· %1$d plateau</item>

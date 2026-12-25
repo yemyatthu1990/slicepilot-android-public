@@ -137,7 +137,14 @@ fun PrintSetupScreen(vm: AppViewModel) {
             vm.activeMultiColourAssignments()
         }
     val multiColourActive = multiAssignments.size > 1
-    val model = vm.modelPath?.let { java.io.File(it).name }
+    val plateFiles by vm.plateFiles.collectAsStateWithLifecycle()
+    val addingModel by vm.addingModel.collectAsStateWithLifecycle()
+    val model =
+        if (plateFiles.size > 1) {
+            pluralStringResource(R.plurals.ps_models_count, plateFiles.size, plateFiles.size)
+        } else {
+            vm.modelPath?.let { java.io.File(it).name }
+        }
     // Which machine to slice for and which slicer preset to use: the two rows Home's
     // "Configure print" sheet owned before that sheet folded into this page.
     val setupProcess by vm.setupProcess.collectAsStateWithLifecycle()
@@ -357,7 +364,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
         when {
             model == null -> stringResource(R.string.ps_block_pick_model)
             modelError != null -> stringResource(R.string.ps_block_file_unreadable)
-            mesh == null && modelLoading -> stringResource(R.string.ps_block_still_reading)
+            (mesh == null && modelLoading) || addingModel != null -> stringResource(R.string.ps_block_still_reading)
             printer == null && !profileOnly -> stringResource(R.string.ps_block_pick_printer)
             !multiColourActive && material == null -> stringResource(R.string.ps_block_pick_material)
             parts.size > 1 && skipped.size >= parts.size -> stringResource(R.string.ps_block_select_part)
@@ -491,19 +498,42 @@ fun PrintSetupScreen(vm: AppViewModel) {
                     )
                     val copied = selectedPart.coerceIn(0, parts.lastIndex)
                     val copies = PartCopies.family(parts, copied)
-                    CopiesRow(
-                        count = copies.size,
-                        partName =
-                            parts[PartCopies.sourceOf(parts, copied)]
-                                .name
-                                .takeIf { parts.count { part -> part.copyOf == null } > 1 },
-                        canAdd = copied !in skipped,
-                        onAdd = { vm.duplicatePart(copied, volume.first, volume.second) },
-                        onRemove = {
-                            val copy = if (parts[copied].copyOf != null) copied else copies.last()
-                            vm.removeCopy(copy, volume.first, volume.second)
-                        },
-                    )
+                    val copiesAndModels: @Composable (Modifier) -> Unit = { modifier ->
+                        CopiesRow(
+                            count = copies.size,
+                            partName =
+                                parts[PartCopies.sourceOf(parts, copied)]
+                                    .name
+                                    .takeIf { parts.count { part -> part.copyOf == null } > 1 },
+                            canAdd = copied !in skipped,
+                            onAdd = { vm.duplicatePart(copied, volume.first, volume.second) },
+                            onRemove = {
+                                val copy = if (parts[copied].copyOf != null) copied else copies.last()
+                                vm.removeCopy(copy, volume.first, volume.second)
+                            },
+                            modifier = modifier.heightIn(min = if (fillHeight && plateFiles.size > 1) 48.dp else 40.dp),
+                        )
+                        ModelsRow(
+                            names = plateFiles.map { it.title },
+                            selectedIndex = parts[copied].file,
+                            adding = addingModel,
+                            onSelect = { file ->
+                                val own = parts.indices.filter { parts[it].file == file }
+                                (own.firstOrNull { it !in skipped } ?: own.firstOrNull())?.let { vm.selectPart(it) }
+                            },
+                            onRemove = { vm.removeFromPlate(it) },
+                            onAdd = { vm.findModelToAdd() },
+                            modifier = modifier,
+                        )
+                    }
+                    if (fillHeight) {
+                        // Side by side, because the preview gets the height that is left.
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                            copiesAndModels(Modifier.weight(1f))
+                        }
+                    } else {
+                        copiesAndModels(Modifier)
+                    }
                 }
                 if (mesh != null && validBox && !fits) {
                     WarningBanner(
@@ -1314,6 +1344,7 @@ private fun CopiesRow(
     /** False when the plate has no room for one more. */
     onAdd: () -> Boolean,
     onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     var plateFull by remember { mutableStateOf(false) }
@@ -1329,7 +1360,7 @@ private fun CopiesRow(
         color = scheme.surfaceVariant.copy(alpha = 0.55f),
         contentColor = scheme.onSurface,
         border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.22f)),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(start = 12.dp, end = 2.dp),
@@ -1374,6 +1405,118 @@ private fun CopiesRow(
                 modifier = Modifier.size(40.dp),
             ) {
                 Icon(Icons.Filled.Add, stringResource(R.string.ps_add_copy), Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+/**
+ * The models that share the plate, right under the copies: tap one to select it, take one off with
+ * its cross, look for one more with the +. With a single model the row is just that last button.
+ */
+@Composable
+private fun ModelsRow(
+    names: List<String>,
+    selectedIndex: Int,
+    /** The model that is being read right now, to join these. */
+    adding: AppViewModel.AddingModel?,
+    onSelect: (Int) -> Unit,
+    onRemove: (Int) -> Unit,
+    onAdd: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val outline = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.22f))
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = scheme.surfaceVariant.copy(alpha = 0.55f),
+        contentColor = scheme.onSurface,
+        border = outline,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column {
+            if (names.size > 1) {
+                Row(
+                    modifier = Modifier.padding(end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val listState = rememberLazyListState()
+                    LaunchedEffect(selectedIndex, names.size) {
+                        if (selectedIndex in names.indices) listState.animateScrollToItem(selectedIndex)
+                    }
+                    LazyRow(
+                        state = listState,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        itemsIndexed(names) { index, name ->
+                            val selected = index == selectedIndex
+                            Surface(
+                                selected = selected,
+                                onClick = { onSelect(index) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) scheme.primaryContainer else scheme.surface,
+                                contentColor = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                                border = if (selected) BorderStroke(1.dp, LanternGold.copy(alpha = 0.55f)) else outline,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        name,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.MiddleEllipsis,
+                                        modifier = Modifier.widthIn(max = 160.dp),
+                                    )
+                                    IconButton(
+                                        onClick = { onRemove(index) },
+                                        enabled = adding == null,
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(Icons.Filled.Close, stringResource(R.string.ps_remove_model, name), Modifier.size(14.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    IconButton(onClick = onAdd, enabled = adding == null, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Filled.Add, stringResource(R.string.ps_add_model), Modifier.size(18.dp))
+                    }
+                }
+            }
+            if (names.size < 2 || adding != null) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = adding == null, role = Role.Button, onClick = onAdd)
+                            .heightIn(min = 40.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (adding != null) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        when {
+                            adding == null -> stringResource(R.string.ps_add_model)
+                            adding.progress == null -> stringResource(R.string.ps_adding_model, adding.name)
+                            else -> stringResource(R.string.ps_adding_model_pct, adding.name, adding.progress)
+                        },
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -2192,7 +2335,7 @@ private fun PrintSetupFullscreen(
             return
         }
         val resolved =
-            if (vm.copiesLaidOutByApp) {
+            if (vm.laidOutByApp) {
                 // Copies the app laid out make room for each other; the layout decides whether the
                 // size still fits.
                 candidate
@@ -2312,7 +2455,7 @@ private fun PrintSetupFullscreen(
 
     fun applyFitToPlate() {
         val current = partPose
-        if (vm.copiesLaidOutByApp) {
+        if (vm.laidOutByApp) {
             // One copy cannot have the plate to itself: they all fill it together.
             vm.fitModelToPlate(volume.first, volume.second, volume.third)
         } else if (current != null) {

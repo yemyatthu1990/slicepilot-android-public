@@ -38,6 +38,8 @@ data class MeshPart(
      * repeats. Null for a part the file holds.
      */
     val copyOf: Int? = null,
+    /** Which of the files on the plate the part comes from, counted from 0 (see [PlateMesh]). */
+    val file: Int = 0,
 ) {
     val halfX get() = max(0f, (maxX - minX) / 2f)
     val halfY get() = max(0f, (maxY - minY) / 2f)
@@ -126,6 +128,10 @@ data class MeshPart(
     }
 }
 
+/** True when the parts are from more than one of the files on the plate. */
+val List<MeshPart>.fromSeveralFiles: Boolean
+    get() = any { it.file != first().file }
+
 /** One row ("shelf") of a packed layout: which parts sit in it, and how big it is. */
 internal class PackRow(
     val partIndices: List<Int>,
@@ -192,6 +198,8 @@ object PartPlacement {
         val single = parts.size < 2
         val authored = if (single) listOf(centeredPose) else parts.map { it.poseAt(plateW, plateH) }
         if (single) return authored
+        // Every file starts from its own origin, so side by side they would stand in one another.
+        if (parts.fromSeveralFiles) return centerPartsOnPlate(parts, parts.indices.toSet(), plateW, plateH)
         val (w, d) = unionFootprint(parts, authored)
         if (w <= plateW && d <= plateH) return authored
         return packedPoses(parts, plateW, plateH) ?: authored
@@ -298,8 +306,8 @@ object PartPlacement {
      * Place a multi-plate `.3mf` plate's [includedIndices] centered on `[plateW] × [plateH]`.
      * Preserves the authored relative layout of parts on that plate (shifting their combined
      * center onto `(0, 0)`), and falls back to shelf-packing just those parts if the authored
-     * layout overflows the target printer's plate. The file says nothing about where a copy
-     * goes, so copies are fitted in around that layout afterwards.
+     * layout overflows the target printer's plate. The file says nothing about where a copy or
+     * another file on the plate goes, so those are fitted in around that layout afterwards.
      */
     fun centerPartsOnPlate(
         parts: List<MeshPart>,
@@ -309,12 +317,17 @@ object PartPlacement {
         currentPoses: List<ModelTransform>? = null,
     ): List<ModelTransform> {
         val out = MutableList(parts.size) { i -> currentPoses?.getOrElse(i) { ModelTransform() } ?: ModelTransform() }
-        val (active, copies) = includedIndices.filter { it in parts.indices }.partition { parts[it].copyOf == null }
-        if (copies.isNotEmpty()) {
-            val own = if (active.isEmpty()) out else centerPartsOnPlate(parts, active.toSet(), plateW, plateH, out)
-            return PartCopies.placeCopies(parts, own, includedIndices, plateW, plateH)
+        val (own, copies) = includedIndices.filter { it in parts.indices }.sorted().partition { parts[it].copyOf == null }
+        val files = own.groupBy { parts[it].file }.values.toList()
+        if (copies.isNotEmpty() || files.size > 1) {
+            var poses: List<ModelTransform> = out
+            files.forEachIndexed { i, file ->
+                // The files behind the first one stay as they are laid out, if they have been.
+                if (i == 0 || currentPoses == null) poses = centerPartsOnPlate(parts, file.toSet(), plateW, plateH, poses)
+            }
+            return PartCopies.placeRest(parts, poses, includedIndices, plateW, plateH)
         }
-        if (active.isEmpty()) return out
+        val active = files.firstOrNull() ?: return out
 
         var minX = Float.MAX_VALUE
         var minY = Float.MAX_VALUE

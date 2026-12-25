@@ -432,7 +432,7 @@ private struct ScrollOffsetKey: PreferenceKey {
 struct HomeRouteDestination: View {
     let route: HomeRoute
     @ObservedObject var vm: HomeViewModel
-    var onLocalFilePicked: ((URL) -> Void)? = nil
+    var onLocalFilePicked: (URL) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appColorScheme) private var colors
 
@@ -441,11 +441,7 @@ struct HomeRouteDestination: View {
         case .localFilePicker:
             LocalModelPicker(
                 onPick: { url in
-                    if let onLocalFilePicked {
-                        onLocalFilePicked(url)
-                    } else {
-                        vm.importExternalFile(from: url)
-                    }
+                    onLocalFilePicked(url)
                     dismiss()
                 },
                 onCancel: { dismiss() }

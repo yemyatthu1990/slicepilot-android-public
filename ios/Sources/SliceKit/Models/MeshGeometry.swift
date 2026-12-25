@@ -160,6 +160,8 @@ public struct MeshPart: Hashable, Sendable {
     /// For a copy made on the plate (see ``PartCopies``): the index of the file's own part it
     /// repeats. `nil` for a part the file holds.
     public internal(set) var copyOf: Int?
+    /// Which of the files on the plate the part comes from, counted from 0 (see ``PlateMesh``).
+    public internal(set) var file: Int
 
     public init(
         name: String,
@@ -173,7 +175,8 @@ public struct MeshPart: Hashable, Sendable {
         maxX: Float,
         maxY: Float,
         maxZ: Float,
-        copyOf: Int? = nil
+        copyOf: Int? = nil,
+        file: Int = 0
     ) {
         self.name = name
         self.vertexOffset = vertexOffset
@@ -187,6 +190,7 @@ public struct MeshPart: Hashable, Sendable {
         self.maxY = maxY
         self.maxZ = maxZ
         self.copyOf = copyOf
+        self.file = file
     }
 
     public var halfX: Float { max(0, (maxX - minX) / 2) }
@@ -252,6 +256,13 @@ public struct MeshPart: Hashable, Sendable {
     }
 }
 
+extension [MeshPart] {
+    /// True when the parts are from more than one of the files on the plate.
+    public var fromSeveralFiles: Bool {
+        contains { $0.file != self[0].file }
+    }
+}
+
 // MARK: - PackRow
 
 /// One row ("shelf") of a packed layout: which parts sit in it, and how big it is. `MeshPart.kt:100`.
@@ -308,6 +319,10 @@ public enum PartPlacement {
         let single = parts.count < 2
         let authored = single ? [centeredPose] : parts.map { $0.poseAt(plateW: plateW, plateH: plateH) }
         if single { return authored }
+        // Every file starts from its own origin, so side by side they would stand in one another.
+        if parts.fromSeveralFiles {
+            return centerPartsOnPlate(parts, includedIndices: Set(parts.indices), plateW: plateW, plateH: plateH)
+        }
         let f = unionFootprint(parts, authored)
         if f.width <= plateW && f.depth <= plateH { return authored }
         return packedPoses(parts, plateW: plateW, plateH: plateH) ?? authored
@@ -425,8 +440,8 @@ public enum PartPlacement {
 
     /// Centre the authored layout of `includedIndices` onto the build plate (falling back to
     /// `packedSubsetPoses` if the combined footprint exceeds `plateW × plateH`). The file says nothing
-    /// about where a copy goes, so copies are fitted in around that layout afterwards.
-    /// `MeshPart.kt centerPartsOnPlate`.
+    /// about where a copy or another file on the plate goes, so those are fitted in around that layout
+    /// afterwards. `MeshPart.kt centerPartsOnPlate`.
     public static func centerPartsOnPlate(
         _ parts: [MeshPart],
         includedIndices: Set<Int>,
@@ -437,14 +452,16 @@ public enum PartPlacement {
         var out = (0..<parts.count).map { i in
             currentPoses.flatMap { $0.indices.contains(i) ? $0[i] : nil } ?? ModelTransform()
         }
-        let active = parts.indices.filter { includedIndices.contains($0) && parts[$0].copyOf == nil }
-        if parts.indices.contains(where: { includedIndices.contains($0) && parts[$0].copyOf != nil }) {
-            let own = active.isEmpty
-                ? out
-                : centerPartsOnPlate(parts, includedIndices: Set(active), plateW: plateW, plateH: plateH, currentPoses: out)
-            return PartCopies.placeCopies(parts, own, included: includedIndices, plateW: plateW, plateH: plateH)
+        let shown = parts.indices.filter { includedIndices.contains($0) }
+        let files = PartCopies.byFile(shown.filter { parts[$0].copyOf == nil }, in: parts)
+        if files.count > 1 || shown.contains(where: { parts[$0].copyOf != nil }) {
+            // The files behind the first one stay as they are laid out, if they have been.
+            for file in currentPoses == nil ? files[...] : files.prefix(1) {
+                out = centerPartsOnPlate(parts, includedIndices: Set(file), plateW: plateW, plateH: plateH, currentPoses: out)
+            }
+            return PartCopies.placingRest(parts, out, included: includedIndices, plateW: plateW, plateH: plateH)
         }
-        guard !active.isEmpty else { return out }
+        guard let active = files.first else { return out }
 
         var minX = Float.greatestFiniteMagnitude
         var minY = Float.greatestFiniteMagnitude
@@ -516,6 +533,22 @@ public enum PartPlacement {
             let ext = mesh.parts[i].footprint(poses[i])
             return hypotf(abs(poses[i].offsetX) + ext[0], abs(poses[i].offsetY) + ext[1])
         }.max() ?? 0
+    }
+
+    /// How tall what a camera has to show is, and how far (mm) it reaches from its middle. Files that share
+    /// a plate were each drawn around an origin of their own, so the box around all of them says nothing:
+    /// there it is the pieces as they stand on the plate.
+    public static func framing(
+        _ mesh: MeshData,
+        poses: [ModelTransform]?,
+        skipped: Set<Int>
+    ) -> (height: Float, radius: Float) {
+        let reach = reachMm(mesh, poses: poses, skipped: skipped)
+        guard let poses, poses.count == mesh.parts.count, mesh.parts.fromSeveralFiles else {
+            return (mesh.maxZ - mesh.minZ, max(mesh.maxRadius, reach))
+        }
+        let height = printedHeightMm(mesh.parts, poses, skipped: skipped)
+        return (height, hypotf(reach, height / 2))
     }
 
     /// Width and depth (mm) the plate has to hold for these poses. `MeshPart.kt:212`.

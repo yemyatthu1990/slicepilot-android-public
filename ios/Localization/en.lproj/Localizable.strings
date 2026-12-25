@@ -1,6 +1,7 @@
 " or " = " or ";
 "%@ (+%lld more)" = "%@ (+%lld more)";
 "%@ (port %lld)" = "%@ (port %lld)";
+"%@ doesn't fit next to the rest, so it's skipped for now" = "%@ doesn't fit next to the rest, so it's skipped for now";
 "%@ doesn't fit on the build plate in that pose" = "%@ doesn't fit on the build plate in that pose";
 "%@ filament profile" = "%@ filament profile";
 "%@ or %@" = "%@ or %@";
@@ -13,6 +14,7 @@
 "%lld colours" = "%lld colours";
 "%lld flush pairs edited" = "%lld flush pairs edited";
 "%lld min" = "%lld min";
+"%lld models" = "%lld models";
 "%lld of %lld active" = "%lld of %lld active";
 "%lld of %lld will print" = "%lld of %lld will print";
 "%lld overrides · %@" = "%lld overrides · %@";
@@ -35,6 +37,7 @@
 "6-digit code" = "6-digit code";
 "< 1 min" = "< 1 min";
 "< 1m left" = "< 1m left";
+"A plate holds %lld parts at most. Nothing was added." = "A plate holds %lld parts at most. Nothing was added.";
 "A sign-in code was emailed to your address." = "A sign-in code was emailed to your address.";
 "AMS filament map" = "AMS filament map";
 "API key" = "API key";
@@ -48,11 +51,14 @@
 "Add Elegoo printer" = "Add Elegoo printer";
 "Add a copy" = "Add a copy";
 "Add another" = "Add another";
+"Add another model" = "Add another model";
 "Add printer" = "Add printer";
 "Add printer (PIN / QR)" = "Add printer (PIN / QR)";
 "Add text" = "Add text";
+"Add to plate" = "Add to plate";
 "Added a Sign in via browser option for Printables, so you can sign in through your browser with email, 2FA, Apple, Google, or SSO just like MakerWorld." = "Added a Sign in via browser option for Printables, so you can sign in through your browser with email, 2FA, Apple, Google, or SSO just like MakerWorld.";
 "Added live progress updates while slicing large multi-colour models instead of pausing at 5%, and improved prime tower sizing and automatic placement inside the printable area." = "Added live progress updates while slicing large multi-colour models instead of pausing at 5%, and improved prime tower sizing and automatic placement inside the printable area.";
+"Adding %@…" = "Adding %@…";
 "Adhesion" = "Adhesion";
 "Adhesion & seam" = "Adhesion & seam";
 "Advanced settings" = "Advanced settings";
@@ -93,6 +99,7 @@
 "Aux fan" = "Aux fan";
 "Back" = "Back";
 "Back to home" = "Back to home";
+"Back to plate" = "Back to plate";
 "Back to sign-in" = "Back to sign-in";
 "Bad MakerWorld file reference." = "Bad MakerWorld file reference.";
 "Bad Nexprint file reference." = "Bad Nexprint file reference.";
@@ -239,6 +246,7 @@
 "Could not request Bambu upload slot (HTTP %lld)" = "Could not request Bambu upload slot (HTTP %lld)";
 "Could not start local sign-in callback listener." = "Could not start local sign-in callback listener.";
 "Could not start slicer" = "Could not start slicer";
+"Couldn't add %@. The plate is unchanged." = "Couldn't add %@. The plate is unchanged.";
 "Couldn't authenticate with PrusaLink at %@:%lld. Check IP and password/API key." = "Couldn't authenticate with PrusaLink at %@:%lld. Check IP and password/API key.";
 "Couldn't compute the volumes for these filaments." = "Couldn't compute the volumes for these filaments.";
 "Couldn't connect to Bambu Lab on %@:%lld (%@)." = "Couldn't connect to Bambu Lab on %@:%lld (%@).";
@@ -293,6 +301,7 @@
 "Detecting overhangs" = "Detecting overhangs";
 "Device list failed." = "Device list failed.";
 "Discard" = "Discard";
+"Discard these models?" = "Discard these models?";
 "Disconnect" = "Disconnect";
 "Dismiss" = "Dismiss";
 "Done" = "Done";
@@ -465,6 +474,8 @@
 "Join our Discord" = "Join our Discord";
 "Just slice it" = "Just slice it";
 "Keep" = "Keep";
+"Keep current" = "Keep current";
+"Keep editing" = "Keep editing";
 "Keep in My models" = "Keep in My models";
 "Keep printing" = "Keep printing";
 "Keep slicing" = "Keep slicing";
@@ -496,9 +507,11 @@
 "Live camera" = "Live camera";
 "Live camera is not supported over Bambu Cloud. Use LAN Developer Mode for camera streaming." = "Live camera is not supported over Bambu Cloud. Use LAN Developer Mode for camera streaming.";
 "Live print status" = "Live print status";
+"Load" = "Load";
 "Load directly into SlicePilot to slice & print" = "Load directly into SlicePilot to slice & print";
 "Load model" = "Load model";
 "Load more comments" = "Load more comments";
+"Load new model?" = "Load new model?";
 "Loaded filament" = "Loaded filament";
 "Loading %@…" = "Loading %@…";
 "Loading G-code preview…" = "Loading G-code preview…";
@@ -510,6 +523,7 @@
 "Loading more comments…" = "Loading more comments…";
 "Loading more…" = "Loading more…";
 "Loading popular models…" = "Loading popular models…";
+"Loading this model will leave the current screen. Continue?" = "Loading this model will leave the current screen. Continue?";
 "Loading…" = "Loading…";
 "Local" = "Local";
 "Local Network" = "Local Network";
@@ -699,6 +713,7 @@
 "Photo just taken" = "Photo just taken";
 "Photos" = "Photos";
 "Pick Your Filament Profile" = "Pick Your Filament Profile";
+"Pick a model to add to the plate" = "Pick a model to add to the plate";
 "Pick a model to slice" = "Pick a model to slice";
 "Pick a multi-colour model or a support spool to edit pairs" = "Pick a multi-colour model or a support spool to edit pairs";
 "Pick font" = "Pick font";
@@ -806,6 +821,7 @@
 "Remember" = "Remember";
 "Remove" = "Remove";
 "Remove %@" = "Remove %@";
+"Remove %@ from the plate" = "Remove %@ from the plate";
 "Remove \"%@\" from your saved presets?" = "Remove \"%@\" from your saved presets?";
 "Remove a copy" = "Remove a copy";
 "Remove from My models" = "Remove from My models";
@@ -1141,6 +1157,7 @@
 "Yellow" = "Yellow";
 "Yes" = "Yes";
 "You can customize this design in MakerWorld's web editor and load the generated model straight back into SlicePilot." = "You can customize this design in MakerWorld's web editor and load the generated model straight back into SlicePilot.";
+"You'd have to pick the files again to print them." = "You'd have to pick the files again to print them.";
 "Your Cults3D sign-in expired. Sign in again to download." = "Your Cults3D sign-in expired. Sign in again to download.";
 "Your Printables sign-in expired - sign in again to download." = "Your Printables sign-in expired - sign in again to download.";
 "\"%@\" will be deleted from the app." = "\"%@\" will be deleted from the app.";

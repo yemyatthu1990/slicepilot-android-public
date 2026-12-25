@@ -1,6 +1,7 @@
 " or " = " или ";
 "%@ (+%lld more)" = "%@ (ещё %lld)";
 "%@ (port %lld)" = "%@ (порт %lld)";
+"%@ doesn't fit next to the rest, so it's skipped for now" = "%1$@ не помещается рядом с остальными, поэтому пока пропускается";
 "%@ doesn't fit on the build plate in that pose" = "%1$@ в таком положении не помещается на стол";
 "%@ filament profile" = "Профиль филамента %1$@";
 "%@ or %@" = "%@ или %@";
@@ -13,6 +14,7 @@
 "%lld colours" = "Цветов: %lld";
 "%lld flush pairs edited" = "Изменено пар продувки: %lld";
 "%lld min" = "%lld мин";
+"%lld models" = "Моделей: %lld";
 "%lld of %lld active" = "Активно: %1$lld из %2$lld";
 "%lld of %lld will print" = "Будет напечатано: %1$lld из %2$lld";
 "%lld overrides · %@" = "Изменений: %1$lld · %2$@";
@@ -35,6 +37,7 @@
 "6-digit code" = "6-значный код";
 "< 1 min" = "< 1 мин";
 "< 1m left" = "осталось < 1 мин";
+"A plate holds %lld parts at most. Nothing was added." = "На столе может быть не больше %1$lld деталей. Ничего не добавлено.";
 "A sign-in code was emailed to your address." = "Код для входа отправлен на вашу эл. почту.";
 "AMS filament map" = "Сопоставление филамента AMS";
 "API key" = "Ключ API";
@@ -48,11 +51,14 @@
 "Add Elegoo printer" = "Добавить принтер Elegoo";
 "Add a copy" = "Добавить копию";
 "Add another" = "Добавить ещё";
+"Add another model" = "Добавить ещё одну модель";
 "Add printer" = "Добавить принтер";
 "Add printer (PIN / QR)" = "Добавить принтер (PIN / QR)";
 "Add text" = "Добавить текст";
+"Add to plate" = "Добавить на стол";
 "Added a Sign in via browser option for Printables, so you can sign in through your browser with email, 2FA, Apple, Google, or SSO just like MakerWorld." = "Добавлен вход в Printables через браузер: по e-mail, с 2FA, через Apple, Google или SSO — как в MakerWorld.";
 "Added live progress updates while slicing large multi-colour models instead of pausing at 5%, and improved prime tower sizing and automatic placement inside the printable area." = "Прогресс теперь обновляется в реальном времени при слайсинге больших многоцветных моделей, а не замирает на 5 %. Улучшены размер черновой башни и её автоматическое размещение в области печати.";
+"Adding %@…" = "Добавляется %1$@…";
 "Adhesion" = "Адгезия";
 "Adhesion & seam" = "Адгезия и шов";
 "Advanced settings" = "Расширенные настройки";
@@ -93,6 +99,7 @@
 "Aux fan" = "Доп. вентилятор";
 "Back" = "Назад";
 "Back to home" = "На главную";
+"Back to plate" = "Вернуться к столу";
 "Back to sign-in" = "Назад ко входу";
 "Bad MakerWorld file reference." = "Неверная ссылка на файл MakerWorld.";
 "Bad Nexprint file reference." = "Неверная ссылка на файл Nexprint.";
@@ -239,6 +246,7 @@
 "Could not request Bambu upload slot (HTTP %lld)" = "Не удалось запросить слот загрузки Bambu (HTTP %lld)";
 "Could not start local sign-in callback listener." = "Не удалось запустить локальный обработчик входа.";
 "Could not start slicer" = "Не удалось запустить слайсер";
+"Couldn't add %@. The plate is unchanged." = "Не удалось добавить %1$@. На столе ничего не изменилось.";
 "Couldn't authenticate with PrusaLink at %@:%lld. Check IP and password/API key." = "Не удалось авторизоваться в PrusaLink по адресу %@:%lld. Проверьте IP и пароль/API-ключ.";
 "Couldn't compute the volumes for these filaments." = "Не удалось рассчитать объёмы для этих филаментов.";
 "Couldn't connect to Bambu Lab on %@:%lld (%@)." = "Не удалось подключиться к Bambu Lab по адресу %@:%lld (%@).";
@@ -293,6 +301,7 @@
 "Detecting overhangs" = "Поиск нависаний";
 "Device list failed." = "Не удалось загрузить список устройств.";
 "Discard" = "Отбросить";
+"Discard these models?" = "Отбросить эти модели?";
 "Disconnect" = "Отключить";
 "Dismiss" = "Закрыть";
 "Done" = "Готово";
@@ -465,6 +474,8 @@
 "Join our Discord" = "Наш Discord";
 "Just slice it" = "Просто нарезать";
 "Keep" = "Оставить";
+"Keep current" = "Оставить текущую";
+"Keep editing" = "Продолжить правку";
 "Keep in My models" = "Сохранить в «Мои модели»";
 "Keep printing" = "Продолжить печать";
 "Keep slicing" = "Продолжить слайсинг";
@@ -496,9 +507,11 @@
 "Live camera" = "Камера онлайн";
 "Live camera is not supported over Bambu Cloud. Use LAN Developer Mode for camera streaming." = "Камера в реальном времени не поддерживается через Bambu Cloud. Используйте режим разработчика LAN.";
 "Live print status" = "Статус печати";
+"Load" = "Загрузить";
 "Load directly into SlicePilot to slice & print" = "Загрузить прямо в SlicePilot для слайсинга и печати";
 "Load model" = "Загрузить модель";
 "Load more comments" = "Загрузить ещё комментарии";
+"Load new model?" = "Загрузить новую модель?";
 "Loaded filament" = "Загруженный филамент";
 "Loading %@…" = "Загрузка %@…";
 "Loading G-code preview…" = "Загрузка предпросмотра G-code…";
@@ -510,6 +523,7 @@
 "Loading more comments…" = "Загрузка комментариев…";
 "Loading more…" = "Загрузка…";
 "Loading popular models…" = "Загрузка популярных моделей…";
+"Loading this model will leave the current screen. Continue?" = "Загрузка этой модели закроет текущий экран. Продолжить?";
 "Loading…" = "Загрузка…";
 "Local" = "Локально";
 "Local Network" = "Локальная сеть";
@@ -699,6 +713,7 @@
 "Photo just taken" = "Только что снятое фото";
 "Photos" = "Фото";
 "Pick Your Filament Profile" = "Выбор профиля филамента";
+"Pick a model to add to the plate" = "Выберите модель, чтобы добавить на стол";
 "Pick a model to slice" = "Выберите модель для нарезки";
 "Pick a multi-colour model or a support spool to edit pairs" = "Выберите многоцветную модель или катушку поддержки, чтобы править пары";
 "Pick font" = "Выбрать шрифт";
@@ -806,6 +821,7 @@
 "Remember" = "Запомнить";
 "Remove" = "Убрать";
 "Remove %@" = "Удалить %@";
+"Remove %@ from the plate" = "Убрать %1$@ со стола";
 "Remove \"%@\" from your saved presets?" = "Удалить «%1$@» из сохранённых пресетов?";
 "Remove a copy" = "Убрать копию";
 "Remove from My models" = "Удалить из «Мои модели»";
@@ -1141,6 +1157,7 @@
 "Yellow" = "Жёлтый";
 "Yes" = "Да";
 "You can customize this design in MakerWorld's web editor and load the generated model straight back into SlicePilot." = "Настройте дизайн в веб-редакторе MakerWorld и загрузите модель обратно в SlicePilot.";
+"You'd have to pick the files again to print them." = "Чтобы напечатать, придётся выбрать файлы заново.";
 "Your Cults3D sign-in expired. Sign in again to download." = "Сеанс Cults3D истёк. Войдите снова, чтобы скачивать.";
 "Your Printables sign-in expired - sign in again to download." = "Сеанс Printables истёк — войдите снова, чтобы скачивать.";
 "\"%@\" will be deleted from the app." = "«%@» будет удалено из приложения.";

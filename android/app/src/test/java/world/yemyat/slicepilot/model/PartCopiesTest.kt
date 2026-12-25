@@ -24,6 +24,7 @@ class PartCopiesTest {
         x: Float = 0f,
         y: Float = 0f,
         range: Int = 0,
+        file: Int = 0,
     ) = MeshPart(
         name = name,
         vertexOffset = range * 8,
@@ -36,6 +37,7 @@ class PartCopiesTest {
         maxX = x + width,
         maxY = y + depth,
         maxZ = 10f,
+        file = file,
     )
 
     private fun meshOf(vararg parts: MeshPart) =
@@ -69,6 +71,27 @@ class PartCopiesTest {
         return PartCopies
             .placeNew(next.parts, poses, index, printed, handPlaced, size, size)
             ?.let { Plate(next, it) }
+    }
+
+    /** Another model on the plate, the way the view model does it: laid out by itself first; null when refused. */
+    private fun Plate.withModel(
+        vararg model: MeshPart,
+        handPlaced: Boolean = false,
+        skipped: Set<Int> = emptySet(),
+        size: Float = plate,
+    ): Plate? {
+        val parts = mesh.partsForRendering + model
+        val added = (parts.size - model.size until parts.size).toSet()
+        val alone = PartPlacement.centerPartsOnPlate(parts, added, size, size, poses + model.map { ModelTransform() })
+        return PartCopies
+            .placeModel(parts, alone, added, parts.indices.toSet() - skipped, handPlaced, size, size)
+            ?.let { Plate(mesh.withParts(parts), it) }
+    }
+
+    private fun assertInTheMiddle(p: Plate) {
+        val b = PartPlacement.unionBounds(p.mesh.parts, p.poses)!!
+        assertEquals("left and right", 0f, b[0] + b[2], 0.05f)
+        assertEquals("front and back", 0f, b[1] + b[3], 0.05f)
     }
 
     private fun assertStandsFree(
@@ -374,5 +397,149 @@ class PartCopiesTest {
         // The same four tiles on a 180 mm printer.
         val small = PartPlacement.centerPartsOnPlate(mesh.parts, all, 180f, 180f)
         assertFalse(PartPlacement.fits(mesh, small, emptyList(), 180f, 180f, 180f))
+    }
+
+    // -- another model on the plate ------------------------------------------------------
+
+    @Test
+    fun piecesAreLooseWhenEveryFileHasOnePartOnThePlate() {
+        val cube = part("cube")
+        val clip = part("clip", file = 1)
+        val hook = part("hook", file = 1)
+        assertTrue(PartCopies.areLoose(listOf(cube, clip), setOf(0, 1)))
+        assertTrue(PartCopies.areLoose(listOf(cube, clip, clip.copy(copyOf = 1), cube.copy(copyOf = 0)), setOf(0, 1, 2, 3)))
+        assertFalse("clip and hook belong together", PartCopies.areLoose(listOf(cube, clip, hook), setOf(0, 1, 2)))
+        assertTrue("without the hook they are loose", PartCopies.areLoose(listOf(cube, clip, hook), setOf(0, 1)))
+        assertFalse("one piece has nothing to be laid out with", PartCopies.areLoose(listOf(cube, clip), setOf(0)))
+    }
+
+    @Test
+    fun aSecondModelStandsNextToTheFirstInTheMiddle() {
+        val two = Plate(meshOf(part("cube")), listOf(ModelTransform())).withModel(part("clip", 40f, 10f, x = 500f, file = 1))!!
+        assertStandsFree(two.mesh.parts, two.poses)
+        assertInTheMiddle(two)
+        // One behind the other is 40 mm at most, side by side it would be 63.
+        val (w, d) = PartPlacement.unionFootprint(two.mesh.parts, two.poses)
+        assertEquals(40f, maxOf(w, d), 0.05f)
+    }
+
+    @Test
+    fun aModelJoinsCopiesAsOneBlock() {
+        val three = Plate(meshOf(part("cube")), listOf(ModelTransform())).plus()!!.plus()!!
+        val four = three.withModel(part("clip", file = 1))!!
+        assertStandsFree(four.mesh.parts, four.poses)
+        assertInTheMiddle(four)
+        val (w, d) = PartPlacement.unionFootprint(four.mesh.parts, four.poses)
+        assertEquals("2 x 2", listOf(43f, 43f), listOf(w, d).map { Math.round(it * 10) / 10f })
+    }
+
+    @Test
+    fun theLayoutOfAFileStaysTogetherWhenAnotherModelJoins() {
+        val mesh = meshOf(part("lid", x = 100f, y = 100f), part("box", x = 121f, y = 104f, range = 1))
+        val before = Plate(mesh, PartPlacement.defaultPoses(mesh, plate, plate))
+        val after = before.withModel(part("clip", 30f, 30f, file = 1))!!
+        assertEquals(21f, after.poses[1].offsetX - after.poses[0].offsetX, 0.01f)
+        assertEquals(4f, after.poses[1].offsetY - after.poses[0].offsetY, 0.01f)
+        assertInTheMiddle(after)
+        // Lid and box are closer than the app would put them; only the clip has to keep its distance.
+        assertStandsFree(after.mesh.parts, after.poses, printed = setOf(0, 2))
+        assertStandsFree(after.mesh.parts, after.poses, printed = setOf(1, 2))
+    }
+
+    @Test
+    fun aModelOfSeveralPartsJoinsAsItWasMade() {
+        val after =
+            Plate(meshOf(part("cube", 60f, 60f)), listOf(ModelTransform()))
+                .withModel(part("lid", x = 10f, file = 1), part("box", x = 31f, y = 5f, range = 1, file = 1))!!
+        assertEquals(21f, after.poses[2].offsetX - after.poses[1].offsetX, 0.01f)
+        assertEquals(5f, after.poses[2].offsetY - after.poses[1].offsetY, 0.01f)
+        assertInTheMiddle(after)
+        assertStandsFree(after.mesh.parts, after.poses, printed = setOf(0, 1))
+        assertStandsFree(after.mesh.parts, after.poses, printed = setOf(0, 2))
+    }
+
+    @Test
+    fun aPlateLaidOutByHandStaysAsItIs() {
+        val centre = ModelTransform(offsetX = 5f)
+        val two = Plate(meshOf(part("cube")), listOf(centre)).withModel(part("clip", file = 1), handPlaced = true)!!
+        assertEquals(centre, two.poses[0])
+        assertStandsFree(two.mesh.parts, two.poses)
+        assertEquals("as close to the middle as it goes", 18f, abs(two.poses[1].offsetX) + abs(two.poses[1].offsetY), 0.01f)
+        // The middle is free: that is where it goes.
+        val corner = ModelTransform(offsetX = -100f, offsetY = -100f)
+        val far = Plate(meshOf(part("cube")), listOf(corner)).withModel(part("clip", file = 1), handPlaced = true)!!
+        assertEquals(listOf(corner, ModelTransform()), far.poses)
+    }
+
+    @Test
+    fun everythingIsPackedWhenAModelFitsNoOtherWay() {
+        // The tile stands so that neither side has 100 mm left.
+        val tile = Plate(meshOf(part("tile", 100f, 250f)), listOf(ModelTransform(offsetX = 10f)))
+        val two = tile.withModel(part("tile b", 100f, 250f, file = 1), handPlaced = true)!!
+        assertStandsFree(two.mesh.parts, two.poses)
+        assertNull("no room", two.withModel(part("tile c", 100f, 250f, file = 2)))
+    }
+
+    @Test
+    fun aModelNextToSkippedPartsOnlyGetsThePlateToItself() {
+        val mesh = meshOf(part("slab", 250f, 250f))
+        val p = Plate(mesh, listOf(ModelTransform())).withModel(part("clip", file = 1), skipped = setOf(0))!!
+        assertEquals(listOf(ModelTransform(), ModelTransform()), p.poses)
+    }
+
+    @Test
+    fun filesOnOnePlateDoNotStartInsideOneAnother() {
+        // Every file is drawn around its own origin, so these two overlap as they were made.
+        val mesh = meshOf(part("lid", x = 0f), part("box", x = 21f, range = 1), part("clip", 30f, 30f, range = 2, file = 1))
+        val poses = PartPlacement.defaultPoses(mesh, plate, plate)
+        assertEquals(21f, poses[1].offsetX - poses[0].offsetX, 0.01f)
+        assertStandsFree(mesh.parts, poses, printed = setOf(0, 2))
+        assertStandsFree(mesh.parts, poses, printed = setOf(1, 2))
+    }
+
+    @Test
+    fun switchingPlatesKeepsTheOtherModelsClearOfIt() {
+        // Plate 1 holds the slab, plate 2 two small parts; the clip and its copy joined on plate 1.
+        val clip = part("clip", file = 1)
+        val mesh =
+            meshOf(part("slab", 120f, 120f, x = 0f), part("lid", x = 400f), part("box", x = 421f, range = 1), clip, clip.copy(copyOf = 3))
+        val first = PartPlacement.centerPartsOnPlate(mesh.parts, setOf(0, 3, 4), plate, plate)
+        assertStandsFree(mesh.parts, first, printed = setOf(0, 3, 4))
+        val second = PartPlacement.centerPartsOnPlate(mesh.parts, setOf(1, 2, 3, 4), plate, plate, first)
+        assertEquals(21f, second[2].offsetX - second[1].offsetX, 0.01f)
+        assertStandsFree(mesh.parts, second, printed = setOf(1, 3, 4))
+        assertStandsFree(mesh.parts, second, printed = setOf(2, 3, 4))
+    }
+
+    @Test
+    fun whatIsLeftClosesUpWhenAModelLeaves() {
+        val two = Plate(meshOf(part("cube")), listOf(ModelTransform())).withModel(part("clip", 40f, 10f, file = 1))!!
+        val alone = PartCopies.closeUp(two.mesh.parts.take(1), two.poses.take(1), setOf(0), plate, plate)
+        assertEquals(0f, abs(alone[0].offsetX) + abs(alone[0].offsetY), 0.01f)
+        // The parts of a file move back to the middle together.
+        val mesh = meshOf(part("lid", x = 100f), part("box", x = 121f, y = 4f, range = 1))
+        val aside = PartPlacement.defaultPoses(mesh, plate, plate).map { it.nudged(-20f, 30f) }
+        val left = Plate(mesh, PartCopies.closeUp(mesh.parts, aside, setOf(0, 1), plate, plate))
+        assertEquals(21f, left.poses[1].offsetX - left.poses[0].offsetX, 0.01f)
+        assertInTheMiddle(left)
+    }
+
+    @Test
+    fun aPartThatGrowsKeepsClearOfTheOtherModel() {
+        val two = Plate(meshOf(part("cube")), listOf(ModelTransform())).withModel(part("clip", file = 1))!!
+        val printed = setOf(0, 1)
+        val pushed = PartCopies.withPose(two.mesh.parts, two.poses, 0, two.poses[0].scaled(3f), printed, false, plate, plate)!!
+        assertStandsFree(two.mesh.parts, pushed)
+        val aside = PartCopies.withPose(two.mesh.parts, two.poses, 0, two.poses[0].scaled(3f), printed, true, plate, plate)!!
+        assertEquals("placed by hand, so the clip stays", two.poses[1], aside[1])
+        assertStandsFree(two.mesh.parts, aside)
+    }
+
+    @Test
+    fun resetLeavesAPartOfSeveralFilesWhereItStands() {
+        val parts = listOf(part("lid", x = 100f), part("box", x = 121f, range = 1), part("clip", file = 1))
+        val here = ModelTransform(rotZ = 30f, offsetX = 40f, offsetY = -7f)
+        val reset = PartCopies.resetPose(parts, parts.map { here }, 0, setOf(0, 1, 2), plate, plate)
+        assertEquals(ModelTransform(offsetX = 40f, offsetY = -7f), reset)
     }
 }

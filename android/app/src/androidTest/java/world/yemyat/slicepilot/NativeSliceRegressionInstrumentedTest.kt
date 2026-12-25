@@ -3,6 +3,8 @@ package world.yemyat.slicepilot
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -176,6 +178,98 @@ class NativeSliceRegressionInstrumentedTest {
         }
     }
 
+    /** The rows go by the order of the files: the parts of the first one, those of the next one, and all copies behind them. */
+    @Test
+    fun modelsOfTwoFilesArePrintedOnOnePlate() {
+        val wide = floatArrayOf(-15f, -5f, 0f, 15f, 5f, 1f)
+        val narrow = floatArrayOf(-5f, -15f, 0f, 5f, 15f, 1f)
+        // With one filament a 3MF is read by its triangles only, with two in full.
+        for (filaments in listOf(listOf(FILAMENT), TWO_FILAMENTS)) {
+            setPoses(
+                CUBE to ModelTransform(offsetX = -80f),
+                CUBE to ModelTransform(offsetX = -30f),
+                CUBE to null,
+                CUBE to ModelTransform(offsetX = 20f),
+                CUBE.copy(copyOf = 1) to ModelTransform(offsetX = 70f),
+            )
+            val first = writeBoxesStl("first.stl", ascii = false, floatArrayOf(0f, 0f, 0f, 20f, 20f, 1f))
+            val added = write3mf("added.3mf", BAMBU_STUDIO, listOf(wide, narrow), listOf(0 to UPRIGHT, 0 to UPRIGHT, 1 to UPRIGHT))
+            val walls = outerWallX(slice(first, "", filaments = filaments, added = listOf(added)))
+            assertEquals("${filaments.size} filaments: widths of the pieces", listOf(20, 30, 10, 30), widths(walls, 70f, 128f, 168f))
+        }
+    }
+
+    /** Every file counts its filaments from 1, so the same number is another spool in each of them, painted or not. */
+    @Test
+    fun everyFileKeepsItsOwnColours() {
+        setPoses(*Array(5) { CUBE to ModelTransform(offsetX = -80f + 40f * it) })
+        val gcode =
+            slice(
+                writeTwoColours("sign.3mf"),
+                "",
+                filaments = List(3) { FILAMENT },
+                added = listOf(writeTwoColours("badge.3mf", withPaintedBox = true)),
+                fileFilaments = listOf(intArrayOf(0, 1), intArrayOf(2, 0)),
+                multiColour = true,
+            )
+        assertEquals("tools on each piece", listOf(setOf(0), setOf(1), setOf(2), setOf(0), setOf(0)), wallTools(gcode, 68f, 108f, 148f, 188f))
+    }
+
+    /** The single transform places one model as a whole: two files without a place for each would print inside each other. */
+    @Test
+    fun filesWithoutAPlaceForEachPartFailTheSlice() {
+        for (rows in 0..1) {
+            if (rows > 0) setPoses(CUBE to ModelTransform())
+            val (error, _) = runSlice(writeCubeStl("one.stl", ascii = false), "", added = listOf(writeCubeStl("two.stl", ascii = false)))
+            assertTrue("$rows rows, unexpected error: '$error'", error.contains("can't be placed"))
+        }
+    }
+
+    /** A file can ask for one object after the other, which ends where another model leaves the toolhead no room. */
+    @Test
+    fun oneObjectAfterTheOtherOnlyWhereTheToolheadGetsAround() {
+        // Taller than the nozzle: that alone would still fit next to a finished object.
+        val box = floatArrayOf(-5f, -5f, 0f, 5f, 5f, 8f)
+        for ((offset, inTurn) in listOf(60f to true, 10f to false)) {
+            setPoses(CUBE to ModelTransform(offsetX = -offset), CUBE to ModelTransform(offsetX = offset))
+            val first = write3mf("in_turn.3mf", BAMBU_STUDIO, listOf(box), listOf(0 to UPRIGHT), print = mapOf("print_sequence" to "by object"))
+            val walls = outerWallX(slice(first, "", added = listOf(writeBoxesStl("next.stl", ascii = false, box))))
+            val switches = walls.map { it < 128f }.zipWithNext().count { (from, to) -> from != to }
+            assertTrue("$offset mm from the middle: $switches switches between the pieces", if (inTurn) switches == 1 else switches >= 30)
+        }
+    }
+
+    /** What a file asks for its own objects gives way to the prime tower, and to the nozzle that is in the printer. */
+    @Test
+    fun layersOfAnAddedFileGoWithTheRestOfThePlate() {
+        val box = floatArrayOf(-5f, -5f, 0f, 5f, 5f, 1f)
+        val cases = listOf(true to mapOf("layer_height" to "0.12"), false to mapOf("layer_height" to "0.56"))
+        for ((multiColour, settings) in cases) {
+            setPoses(*Array(3) { CUBE to ModelTransform(offsetX = -40f + 40f * it) })
+            val print = if (multiColour) emptyMap() else mapOf("nozzle_diameter" to JSONArray(listOf("0.8")))
+            val added = write3mf("own_layers.3mf", BAMBU_STUDIO, listOf(box), listOf(0 to UPRIGHT), listOf(settings), print)
+            val gcode =
+                slice(
+                    writeTwoColours("sign.3mf"),
+                    "",
+                    filaments = TWO_FILAMENTS,
+                    added = listOf(added),
+                    fileFilaments = List(if (multiColour) 2 else 0) { intArrayOf(0, 1) },
+                    multiColour = multiColour,
+                )
+            val heights = Regex("^;Z:([\\d.]+)", RegexOption.MULTILINE).findAll(gcode).map { it.groupValues[1].toFloat() }.toSortedSet()
+            assertEquals("$settings: layers", listOf(0.2f, 0.4f, 0.6f, 0.8f, 1f), heights.toList())
+            if (multiColour) assertEquals("filaments in the prime tower", setOf(0, 1), primeTowerTools(gcode).second)
+        }
+    }
+
+    /** A second filament can be there for the supports alone. With the colours off, the model does not use it. */
+    @Test
+    fun withColoursOffTheModelIsPrintedInOneFilament() {
+        setPoses(CUBE to ModelTransform(offsetX = -20f), CUBE to ModelTransform(offsetX = 20f))
+        assertEquals(listOf(setOf(0), setOf(0)), wallTools(slice(writeTwoColours("sign.3mf"), "", filaments = TWO_FILAMENTS), 128f))
+    }
+
     /** A null pose leaves the part out. */
     private fun setPoses(vararg parts: Pair<MeshPart, ModelTransform?>) =
         NativeLib.nativeSetPartPoses(
@@ -195,21 +289,31 @@ class NativeSliceRegressionInstrumentedTest {
             if (piece.isEmpty()) 0 else (piece.max() - piece.min() + LINE_WIDTH).roundToInt()
         }
 
+    /** The tools that print the outer walls of the pieces standing between [borders]. */
+    private fun wallTools(gcode: String, vararg borders: Float): List<Set<Int>> {
+        val walls = outerWalls(gcode)
+        return (listOf(0f) + borders.toList() + 256f).zipWithNext { from, to -> walls.filter { it.first in from..to }.map { it.second }.toSet() }
+    }
+
     /** X of every move that prints an outer wall. */
-    private fun outerWallX(gcode: String): List<Float> {
+    private fun outerWallX(gcode: String): List<Float> = outerWalls(gcode).map { it.first }
+
+    /** X and tool of every move that prints an outer wall. */
+    private fun outerWalls(gcode: String): List<Pair<Float, Int>> {
         val move = Regex("""^G1 X([\d.]+) Y\S+ E\.?\d""")
         var wall = false
+        var tool = 0
         return gcode
             .lineSequence()
             .mapNotNull { line ->
                 if (line.startsWith(";TYPE:") || line.startsWith("; FEATURE:")) wall = line.endsWith("Outer wall")
-                if (wall) move.find(line)?.groupValues?.get(1)?.toFloat() else null
+                TOOL_CHANGE.find(line)?.let { tool = it.groupValues[1].toInt() }
+                if (wall) move.find(line)?.let { it.groupValues[1].toFloat() to tool } else null
             }.toList()
     }
 
     /** Tools that print the prime tower's wall (its leftmost line on each layer), and all tools used in the tower. */
     private fun primeTowerTools(gcode: String): Pair<Set<Int>, Set<Int>> {
-        val toolChange = Regex("""^T(\d{1,2})(?:\s|$)""")
         val xWord = Regex(""" X(-?[\d.]+)""")
         val extrudes = Regex(""" E\.?\d""")
         var tool = 0
@@ -222,7 +326,7 @@ class NativeSliceRegressionInstrumentedTest {
             when {
                 line.startsWith(";TYPE:") || line.startsWith("; FEATURE:") -> inTower = line.endsWith("rime tower")
                 line.startsWith(";LAYER_CHANGE") || line.startsWith("; CHANGE_LAYER") -> layer++
-                line.startsWith("T") -> toolChange.find(line)?.let { tool = it.groupValues[1].toInt() }
+                line.startsWith("T") -> TOOL_CHANGE.find(line)?.let { tool = it.groupValues[1].toInt() }
                 line.startsWith("G1 ") || line.startsWith("G2 ") || line.startsWith("G3 ") -> {
                     val to = xWord.find(line)?.groupValues?.get(1)?.toFloat() ?: x
                     if (inTower && extrudes.containsMatchIn(line) && (" X" in line || " Y" in line)) {
@@ -243,8 +347,11 @@ class NativeSliceRegressionInstrumentedTest {
         printer: String = PRINTER,
         filaments: List<String> = listOf(FILAMENT),
         process: String = PROCESS,
+        added: List<File> = emptyList(),
+        fileFilaments: List<IntArray> = emptyList(),
+        multiColour: Boolean = false,
     ): String {
-        val (error, gcode) = runSlice(model, overrides, printer, filaments, process)
+        val (error, gcode) = runSlice(model, overrides, printer, filaments, process, added, fileFilaments, multiColour)
         assertEquals("", error)
         assertTrue("no G-code written", gcode.isNotEmpty())
         return gcode
@@ -257,6 +364,9 @@ class NativeSliceRegressionInstrumentedTest {
         printer: String = PRINTER,
         filaments: List<String> = listOf(FILAMENT),
         process: String = PROCESS,
+        added: List<File> = emptyList(),
+        fileFilaments: List<IntArray> = emptyList(),
+        multiColour: Boolean = false,
     ): Pair<String, String> {
         val out = File(context.cacheDir, model.nameWithoutExtension + ".gcode")
         try {
@@ -267,18 +377,19 @@ class NativeSliceRegressionInstrumentedTest {
                     filaments.toTypedArray(),
                     process,
                     overrides,
-                    false,
+                    multiColour,
                     out.absolutePath,
                     object : NativeLib.SliceCallback {
                         override fun onProgress(step: Int, text: String, percent: Int) = Unit
                     },
+                    added.map { it.absolutePath }.toTypedArray(),
+                    fileFilaments.toTypedArray(),
                 )
             assertTrue("launch failed: ${NativeLib.nativeGetError()}", ok)
             while (NativeLib.nativeIsRunning()) Thread.sleep(100)
             return NativeLib.nativeGetError() to (if (out.exists()) out.readText() else "")
         } finally {
-            model.delete()
-            out.delete()
+            (added + model + out).forEach { it.delete() }
         }
     }
 
@@ -302,22 +413,55 @@ class NativeSliceRegressionInstrumentedTest {
         return v to t
     }
 
-    /** Every box is an object of the file, and every one of [items] places one: which box, and how it is turned. */
-    private fun write3mf(name: String, application: String, boxes: List<FloatArray>, items: List<Pair<Int, String>>): File {
+    /** A box in the file's first filament, one in its second, and one in the first that is painted all over in the second. */
+    private fun writeTwoColours(name: String, withPaintedBox: Boolean = false): File {
+        val extruders = if (withPaintedBox) listOf("1", "2", "1") else listOf("1", "2")
+        return write3mf(
+            name,
+            BAMBU_STUDIO,
+            extruders.map { floatArrayOf(-5f, -5f, 0f, 5f, 5f, 1f) },
+            extruders.indices.map { it to UPRIGHT },
+            extruders.map { mapOf("extruder" to it) },
+            painted = if (withPaintedBox) 2 else null,
+        )
+    }
+
+    /**
+     * Every box is an object of the file, and every one of [items] places one: which box, and how it is turned.
+     * [settings] are those of each object, [print] those of the whole print; the object [painted] is painted in filament 2.
+     */
+    private fun write3mf(
+        name: String,
+        application: String,
+        boxes: List<FloatArray>,
+        items: List<Pair<Int, String>>,
+        settings: List<Map<String, String>> = emptyList(),
+        print: Map<String, Any> = emptyMap(),
+        painted: Int? = null,
+    ): File {
         val objects = boxes.withIndex().joinToString("") { (i, box) ->
             val (v, t) = boxMesh(box)
             """<object id="${i + 1}" type="model"><mesh><vertices>""" +
                 v.joinToString("") { """<vertex x="${it[0]}" y="${it[1]}" z="${it[2]}"/>""" } + "</vertices><triangles>" +
-                t.joinToString("") { """<triangle v1="${it[0]}" v2="${it[1]}" v3="${it[2]}"/>""" } + "</triangles></mesh></object>"
+                t.joinToString("") { """<triangle v1="${it[0]}" v2="${it[1]}" v3="${it[2]}"${if (i == painted) " paint_color=\"8\"" else ""}/>""" } +
+                "</triangles></mesh></object>"
         }
         val build = items.withIndex().joinToString("") { (i, item) -> """<item objectid="${item.first + 1}" transform="${item.second} ${50 + 50 * i} 100 0"/>""" }
         val header = """<?xml version="1.0" encoding="UTF-8"?>"""
         val entries =
-            mapOf(
+            mutableMapOf(
                 "[Content_Types].xml" to """$header<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>""",
                 "_rels/.rels" to """$header<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>""",
                 "3D/3dmodel.model" to """$header<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">$application</metadata><resources>$objects</resources><build>$build</build></model>""",
             )
+        if (settings.isNotEmpty()) {
+            entries["Metadata/model_settings.config"] =
+                settings.withIndex().joinToString("", "$header<config>", "</config>") { (i, own) ->
+                    val metadata = own.entries.joinToString("") { (key, value) -> """<metadata key="$key" value="$value"/>""" }
+                    """<object id="${i + 1}">$metadata<part id="${i + 1}" subtype="normal_part"/></object>"""
+                }
+        }
+        if (print.isNotEmpty()) entries["Metadata/project_settings.config"] = JSONObject(print).toString()
         val file = File(context.cacheDir, name)
         ZipOutputStream(file.outputStream()).use { zip ->
             for ((entry, text) in entries) {
@@ -359,6 +503,7 @@ class NativeSliceRegressionInstrumentedTest {
         const val FILAMENT = "Generic PLA @Elegoo Centauri"
         const val PROCESS = "0.20mm Standard @Elegoo CC2 0.4 nozzle"
         const val LINE_WIDTH = 0.42f
+        val TOOL_CHANGE = Regex("""^T(\d{1,2})(?:\s|$)""")
 
         /** With more than one filament the engine reads a 3MF in full, not only its triangles. */
         val TWO_FILAMENTS = listOf(FILAMENT, FILAMENT)

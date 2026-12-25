@@ -22,13 +22,16 @@ import androidx.compose.animation.togetherWith
 import androidx.core.view.ViewCompat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -440,12 +443,16 @@ class MainActivity : ComponentActivity() {
         val accessCodePrompt by vm.accessCodePrompt.collectAsStateWithLifecycle()
         val pairingAttempt by vm.pairingAttempt.collectAsStateWithLifecycle()
         val discardOnExitModel by vm.discardOnExitModel.collectAsStateWithLifecycle()
-        androidx.activity.compose.BackHandler(enabled = screen != Screen.Home) { vm.goBack() }
+        val plateFiles by vm.plateFiles.collectAsStateWithLifecycle()
+        val addingToPlate by vm.addingToPlate.collectAsStateWithLifecycle()
+        androidx.activity.compose.BackHandler(enabled = screen != Screen.Home || addingToPlate) { vm.goBack() }
         var showConnect by remember { mutableStateOf(false) }
         var showAddPrinter by remember { mutableStateOf(false) }
         var showBambuCloudWebSignIn by remember { mutableStateOf(false) }
         var showQrScanner by remember { mutableStateOf(false) }
         var expandedSource by remember { mutableStateOf<world.yemyat.slicepilot.repo.ModelSource?>(null) }
+        // Outlives Home, like the search text: looking for one more model goes back and forth to the plate.
+        var searchedSourceId by rememberSaveable { mutableStateOf<String?>(null) }
         // The PIN is the only thing worth typing; the machine line keeps the pcode or serial a scan
         // read, so the dialog can show which printer pairing would claim. Kept here because the
         // scanner lives outside the dialog and writes into it.
@@ -471,7 +478,7 @@ class MainActivity : ComponentActivity() {
         val favorites =
             remember {
                 world.yemyat.slicepilot.repo
-                    .FavoritesStore(applicationContext)
+                    .FavoritesStore(applicationContext, beforeDelete = vm::keepWhatLibraryDeletes)
             }
         val browser =
             remember {
@@ -619,9 +626,15 @@ class MainActivity : ComponentActivity() {
                     // Each screen draws its own status-bar padding; taking the inset here
                     // too would stack a second status bar of space above every tab.
                     contentWindowInsets = WindowInsets(0),
-                    bottomBar = { if (!useRail) AppTabBar(vm) },
+                    bottomBar = {
+                        Column {
+                            AddToPlateBar(vm, aboveTabs = !useRail)
+                            if (!useRail) AppTabBar(vm)
+                        }
+                    },
                 ) { frame ->
-                    Box(Modifier.padding(frame).fillMaxSize()) {
+                    // The bars keep clear of the system bar, so a screen above one of them has no need to.
+                    Box(Modifier.padding(frame).consumeWindowInsets(frame).fillMaxSize()) {
                         AnimatedContent(
                             targetState = screen,
                             transitionSpec = {
@@ -641,6 +654,8 @@ class MainActivity : ComponentActivity() {
                                         onOpenConnect = { showConnect = true },
                                         onSeeMore = { expandedSource = it },
                                         browser = browser,
+                                        selectedSourceId = searchedSourceId,
+                                        onSelectSource = { searchedSourceId = it },
                                         showLocalModelFab = !useRail,
                                     )
                                 }
@@ -757,6 +772,20 @@ class MainActivity : ComponentActivity() {
 
         if (pendingModelPath != null) {
             val busy = slicing || screen == Screen.Printing
+            val load =
+                @Composable {
+                    androidx.compose.material3.TextButton(onClick = { vm.confirmPendingModel() }) {
+                        androidx.compose.material3.Text(stringResource(if (busy) R.string.sys_cancel_and_load else R.string.sys_load))
+                    }
+                }
+            val keepCurrent =
+                @Composable {
+                    androidx.compose.material3.TextButton(onClick = { vm.dismissPendingModel() }) {
+                        androidx.compose.material3.Text(stringResource(R.string.sys_keep_current))
+                    }
+                }
+            // Three answers have no room next to each other.
+            val stacked = plateFiles.isNotEmpty() && vm.canAddToPlate
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { vm.dismissPendingModel() },
                 title = { androidx.compose.material3.Text(stringResource(R.string.sys_load_new_model_title)) },
@@ -770,31 +799,45 @@ class MainActivity : ComponentActivity() {
                     )
                 },
                 confirmButton = {
-                    androidx.compose.material3.TextButton(onClick = { vm.confirmPendingModel() }) {
-                        androidx.compose.material3.Text(stringResource(if (busy) R.string.sys_cancel_and_load else R.string.sys_load))
+                    if (stacked) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            androidx.compose.material3.TextButton(onClick = { vm.addPendingModel() }) {
+                                androidx.compose.material3.Text(stringResource(R.string.br_add_to_plate))
+                            }
+                            load()
+                            keepCurrent()
+                        }
+                    } else {
+                        load()
                     }
                 },
-                dismissButton = {
-                    androidx.compose.material3.TextButton(onClick = { vm.dismissPendingModel() }) {
-                        androidx.compose.material3.Text(stringResource(R.string.sys_keep_current))
-                    }
-                },
+                dismissButton = keepCurrent.takeUnless { stacked },
             )
         }
 
         // Backing out of print setup ends the model's flow, so it asks before throwing the
         // model away (AppViewModel.leavePrintSetup); "Keep editing" leaves the page as it was.
         discardOnExitModel?.let { model ->
-            val name = File(model).name
+            val several = plateFiles.size > 1
+            val name = if (several) plateFiles.joinToString(", ") { it.name } else File(model).name
+            val sliced = vm.gcodePath != null
             val body =
-                if (vm.gcodePath != null) {
-                    stringResource(R.string.sys_discard_sliced_body, name)
-                } else {
-                    stringResource(R.string.sys_discard_unsliced_body, name)
-                }
+                stringResource(
+                    when {
+                        several && sliced -> R.string.sys_discard_models_sliced_body
+                        several -> R.string.sys_discard_models_unsliced_body
+                        sliced -> R.string.sys_discard_sliced_body
+                        else -> R.string.sys_discard_unsliced_body
+                    },
+                    name,
+                )
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { vm.dismissDiscardPrompt() },
-                title = { androidx.compose.material3.Text(stringResource(R.string.sys_discard_model_title)) },
+                title = {
+                    androidx.compose.material3.Text(
+                        stringResource(if (several) R.string.sys_discard_models_title else R.string.sys_discard_model_title),
+                    )
+                },
                 text = { androidx.compose.material3.Text(body) },
                 confirmButton = {
                     androidx.compose.material3.TextButton(onClick = { vm.confirmDiscardModel() }) {

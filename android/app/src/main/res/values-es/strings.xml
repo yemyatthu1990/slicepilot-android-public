@@ -423,6 +423,9 @@
     <string name="br_personalize_single">Personaliza el texto, la fuente o las dimensiones antes de laminar. Los archivos predeterminados siguen disponibles en Archivos.</string>
     <string name="br_show_less">Mostrar menos</string>
     <string name="br_tap_to_slice">Toca para laminar</string>
+    <string name="br_add_to_plate">Añadir a la placa</string>
+    <string name="br_pick_model_to_add">Elige un modelo para añadir a la placa</string>
+    <string name="br_back_to_plate">Volver a la placa</string>
     <string name="br_remove_from_my_models">Quitar de Mis modelos</string>
     <string name="br_keep_in_my_models">Guardar en Mis modelos</string>
     <string name="br_enter_2fa_code">Introduce el código 2FA</string>
@@ -856,6 +859,10 @@
     <string name="ps_add_copy">Añadir una copia</string>
     <string name="ps_remove_copy">Quitar una copia</string>
     <string name="ps_no_room_for_copy">No queda sitio para otra copia</string>
+    <string name="ps_add_model">Añadir otro modelo</string>
+    <string name="ps_adding_model">Añadiendo %1$s…</string>
+    <string name="ps_adding_model_pct">Añadiendo %1$s… %2$d %%</string>
+    <string name="ps_remove_model">Quitar %1$s de la placa</string>
     <string name="ps_mirror_axis">Reflejar %1$s</string>
     <string name="ps_move_up">Mover arriba</string>
     <string name="ps_move_down">Mover abajo</string>
@@ -894,6 +901,9 @@
     <string name="sys_discard_sliced_body">%1$s está laminado pero no impreso: al descartarlo pierdes ese G-code. Tendrías que elegir el archivo de nuevo para imprimirlo.</string>
     <string name="sys_discard_unsliced_body">%1$s aún no está laminado. Tendrías que elegir el archivo de nuevo para imprimirlo.</string>
     <string name="sys_discard_model_title">¿Descartar este modelo?</string>
+    <string name="sys_discard_models_sliced_body">%1$s están laminados pero no impresos: al descartarlos pierdes ese G-code. Tendrías que elegir los archivos de nuevo para imprimirlos.</string>
+    <string name="sys_discard_models_unsliced_body">%1$s aún no están laminados. Tendrías que elegir los archivos de nuevo para imprimirlos.</string>
+    <string name="sys_discard_models_title">¿Descartar estos modelos?</string>
     <string name="sys_keep_editing">Seguir editando</string>
     <string name="sys_bambu_signin_banner">Inicia sesión en tu cuenta de Bambu Lab para conectar tus impresoras.</string>
     <string name="sys_the_printer">la impresora</string>
@@ -1147,6 +1157,9 @@
     <string name="ui_new_in_this_update">Novedades de esta actualización</string>
     <string name="ui_everything_added_since">Todo lo añadido desde tu última versión</string>
     <string name="vm_unsupported_file_format">Formato de archivo no compatible: %1$s</string>
+    <string name="vm_model_not_added">No se pudo añadir %1$s. La placa no ha cambiado.</string>
+    <string name="vm_no_room_for_model">%1$s no cabe junto al resto, así que se omite por ahora</string>
+    <string name="vm_too_many_parts">Una placa admite como máximo %1$d piezas. No se ha añadido nada.</string>
     <string name="vm_print_started_on">Impresión iniciada en %1$s</string>
     <string name="vm_speed_silent">Silencioso</string>
     <string name="vm_speed_standard">Estándar</string>
@@ -1225,6 +1238,10 @@
     <plurals name="cz_n_colours">
         <item quantity="one">%d color</item>
         <item quantity="other">%d colores</item>
+    </plurals>
+    <plurals name="ps_models_count">
+        <item quantity="one">%1$d modelo</item>
+        <item quantity="other">%1$d modelos</item>
     </plurals>
     <plurals name="ps_plates_count_suffix">
         <item quantity="one">· %1$d placa</item>

@@ -12,11 +12,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -34,6 +36,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/SlicePilotPlate.hpp"
 #include "libslic3r/SlicePilotPrinterSupport.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -412,14 +415,19 @@ void attach_text_volumes_for_object(ModelObject *obj,
     }
 }
 
-// Give every copy the user made on the plate an object of its own, behind the ones the file holds, so
+// How many of the posed pieces come out of the files on the plate. The others are copies of them.
+size_t own_pieces(const std::vector<PartPose> &poses) {
+    return static_cast<size_t>(
+        std::count_if(poses.begin(), poses.end(), [](const PartPose &p) { return p.copy_of < 0; }));
+}
+
+// Give every copy the user made on the plate an object of its own, behind the ones the files hold, so
 // from here on a copy is a piece like any other (`add_copies` in slice_jni.cpp). The clone shares its
 // source's mesh, and Print slices objects that are posed alike once and reuses the layers.
 // Throws when the rows do not describe this model: the poses would be ignored then, and the print would
 // quietly hold one piece where the plate on screen shows several.
 void add_copies(Model &model, const std::vector<PartPose> &poses) {
-    const size_t own = static_cast<size_t>(
-        std::count_if(poses.begin(), poses.end(), [](const PartPose &p) { return p.copy_of < 0; }));
+    const size_t own = own_pieces(poses);
     if (own == poses.size()) return;
     bool matches = own == model.objects.size();
     for (size_t i = 0; i < poses.size() && matches; ++i)
@@ -1221,40 +1229,63 @@ void normalize_multi_filament(DynamicPrintConfig &config, size_t n_active, size_
     config.set_key_value("flush_volumes_matrix", new ConfigOptionFloats(resolved));
 }
 
-void run_slice_worker(std::string model_path, DynamicPrintConfig config, std::string overrides_ini,
+// Read one model file of the plate and the settings embedded in it, moving the progress from `from` to `to` percent.
+Model load_plate_file(const std::string &model_path, DynamicPrintConfig &embedded, int from, int to) {
+    ConfigSubstitutionContext subs(ForwardCompatibilitySubstitutionRule::EnableSilent);
+    auto on_import = [from, to](int stage, int current, int total, bool &cancel_flag) {
+        if (g_state.cancel_requested.load(std::memory_order_relaxed)) {
+            cancel_flag = true;
+            return;
+        }
+        int base = 0, span = 0;  // of 12
+        switch (stage) {
+            case IMPORT_STAGE_OPEN:            base = 0;  span = 1; break;
+            case IMPORT_STAGE_READ_FILES:      base = 1;  span = 2; break;
+            case IMPORT_STAGE_EXTRACT:         base = 3;  span = 4; break;
+            case IMPORT_STAGE_LOADING_OBJECTS: base = 7;  span = 4; break;
+            case IMPORT_STAGE_LOADING_PLATES:  base = 11; span = 1; break;
+            default: return;
+        }
+        const int done = total > 0 ? base + span * std::min(current, total) / total : base;
+        report_progress(0, "Loading model", from + (to - from) * done / 12);
+    };
+    return Model::read_from_file(
+        model_path, &embedded, &subs,
+        LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel | LoadStrategy::LoadConfig,
+        nullptr, nullptr, nullptr, nullptr, on_import);
+}
+
+void run_slice_worker(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig config, std::string overrides_ini,
                       std::string out_path, size_t bundle_filaments, bool multi_colour) {
     try {
+        constexpr int kLoadFrom = 2, kLoadTo = 14;  // percent
         report_progress(0, "Loading model", 0);
-        DynamicPrintConfig embedded;
-        ConfigSubstitutionContext subs(ForwardCompatibilitySubstitutionRule::EnableSilent);
         Model model;
-
-        auto on_import = [](int stage, int current, int total, bool &cancel_flag) {
-            if (g_state.cancel_requested.load(std::memory_order_relaxed)) {
-                cancel_flag = true;
-                return;
+        for (size_t i = 0; i < files.size(); ++i) {
+            const int span = kLoadTo - kLoadFrom;
+            DynamicPrintConfig embedded;
+            Model file = load_plate_file(files[i].path, embedded,
+                                         kLoadFrom + span * static_cast<int>(i) / static_cast<int>(files.size()),
+                                         kLoadFrom + span * static_cast<int>(i + 1) / static_cast<int>(files.size()));
+            if (g_state.cancel_requested.load(std::memory_order_acquire)) {
+                throw CanceledException();
             }
-            int base = 2, span = 0;
-            switch (stage) {
-                case IMPORT_STAGE_OPEN:            base = 2;  span = 1; break;
-                case IMPORT_STAGE_READ_FILES:      base = 3;  span = 2; break;
-                case IMPORT_STAGE_EXTRACT:         base = 5;  span = 4; break;
-                case IMPORT_STAGE_LOADING_OBJECTS: base = 9;  span = 4; break;
-                case IMPORT_STAGE_LOADING_PLATES:  base = 13; span = 1; break;
-                default: return;
+            slicepilot_renumber_filaments(file, files[i].filaments);
+            if (i == 0) {
+                merge_embedded_print_settings(config, embedded, multi_colour);
+                model = std::move(file);
+                continue;
             }
-            const int pct = total > 0 ? base + span * std::min(current, total) / total : base;
-            report_progress(0, "Loading model", pct);
-        };
-        model = Model::read_from_file(
-            model_path, &embedded, &subs,
-            LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel | LoadStrategy::LoadConfig,
-            nullptr, nullptr, nullptr, nullptr, on_import);
-        if (g_state.cancel_requested.load(std::memory_order_acquire)) {
-            throw CanceledException();
+            // An added model keeps what its parts bring along, the print settings are the first file's.
+            const auto *nozzles = config.option<ConfigOptionFloats>("nozzle_diameter");
+            if (nozzles && !nozzles->values.empty() &&
+                slicepilot_file_nozzle(embedded).differs_from(*std::min_element(nozzles->values.begin(), nozzles->values.end())))
+                slicepilot_forget_nozzle_settings(file);
+            for (const ModelObject *obj : file.objects) model.add_object(*obj);
+            SLICE_LOGI("Added %s: %zu objects on the plate", files[i].path.c_str(), model.objects.size());
         }
-
-        merge_embedded_print_settings(config, embedded, multi_colour);
+        // Without colours one filament prints everything. A second one is there for the supports, or for a second nozzle.
+        if (!multi_colour && bundle_filaments > 1) slicepilot_use_first_filament(model);
         if (!overrides_ini.empty()) {
             config.load_from_ini_string(overrides_ini, ForwardCompatibilitySubstitutionRule::EnableSilent);
             DynamicPrintConfig parsed_overrides;
@@ -1280,6 +1311,12 @@ void run_slice_worker(std::string model_path, DynamicPrintConfig config, std::st
             std::lock_guard<std::mutex> lock(g_state.mutex);
             text_modifiers = g_text_modifiers;
             part_poses = g_part_poses;
+        }
+        // The single transform poses one model as a whole, which is no way to place several.
+        if (files.size() > 1 && own_pieces(part_poses) != model.objects.size()) {
+            SLICE_LOGE("Plate of %zu files does not match its poses: %zu of %zu rows for %zu objects",
+                       files.size(), own_pieces(part_poses), part_poses.size(), model.objects.size());
+            throw std::runtime_error("The models on this plate can't be placed. Remove the added ones and slice again.");
         }
         add_copies(model, part_poses);
         const size_t n_objects_before_poses = model.objects.size();
@@ -1359,6 +1396,10 @@ void run_slice_worker(std::string model_path, DynamicPrintConfig config, std::st
             }
             ScopedApplyCancelCallback apply_cancel_guard(g_state.print_raw);
             g_state.print_raw->apply(model, config);
+            if (slicepilot_settle_plate(*g_state.print_raw, model, config)) {
+                SLICE_LOGI("Changed the print order or the layers of single objects, they do not work on this plate");
+                g_state.print_raw->apply(model, config);
+            }
         }
         g_state.print_raw->process();
         ensure_generated_wipe_tower_on_bed(g_state.print_raw, config, model);
@@ -1399,7 +1440,7 @@ void run_slice_worker(std::string model_path, DynamicPrintConfig config, std::st
     g_state.running = false;
 }
 
-bool launch_slice(const std::string &model_path, DynamicPrintConfig config,
+bool launch_slice(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig config,
                   const std::string &overrides_ini, const std::string &out_path,
                   size_t bundle_filaments, bool multi_colour,
                   SliceProgressFn onProgress, void *context) {
@@ -1421,10 +1462,24 @@ bool launch_slice(const std::string &model_path, DynamicPrintConfig config,
     if (old.joinable()) old.join();
     {
         std::lock_guard<std::mutex> lock(g_state.mutex);
-        g_state.worker = std::thread(run_slice_worker, model_path, std::move(config),
+        g_state.worker = std::thread(run_slice_worker, std::move(files), std::move(config),
                                      overrides_ini, out_path, bundle_filaments, multi_colour);
     }
     return true;
+}
+
+// The lines of a string parameter that stands for a list; blank ones do not count.
+std::vector<std::string> split_lines(const std::string &text) {
+    std::vector<std::string> out;
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        const size_t nl = text.find('\n', pos);
+        const size_t stop = nl == std::string::npos ? text.size() : nl;
+        if (stop > pos) out.push_back(text.substr(pos, stop - pos));
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    return out;
 }
 
 }  // namespace
@@ -1643,7 +1698,7 @@ bool slice(const std::string &modelPath,
            SliceProgressFn onProgress,
            void *context) {
     DynamicPrintConfig config = DynamicPrintAndCLIConfig::full_print_config();
-    return launch_slice(modelPath, std::move(config), iniConfig, outPath, 1, false, onProgress, context);
+    return launch_slice({{modelPath, {}}}, std::move(config), iniConfig, outPath, 1, false, onProgress, context);
 }
 
 bool sliceWithPreset(const std::string &modelPath,
@@ -1657,7 +1712,7 @@ bool sliceWithPreset(const std::string &modelPath,
                               "", "", outPath, onProgress, context);
 }
 
-bool sliceWithFilaments(const std::string &modelPath,
+bool sliceWithFilaments(std::vector<SlicePilotPlateFile> files,
                         const std::string &printerName,
                         const std::vector<std::string> &filamentNames,
                         const std::string &processName,
@@ -1720,7 +1775,7 @@ bool sliceWithFilaments(const std::string &modelPath,
             return false;
         }
     }
-    return launch_slice(modelPath, std::move(config), overridesIni, outPath,
+    return launch_slice(std::move(files), std::move(config), overridesIni, outPath,
                         active_presets, multiColour, onProgress, context);
 }
 
@@ -1730,19 +1785,19 @@ bool sliceWithFilamentList(const std::string &modelPath,
                            const std::string &processName,
                            const std::string &overridesIni,
                            bool multiColour,
+                           const std::string &addedModelsNl,
+                           const std::string &fileFilamentsNl,
                            const std::string &outPath,
                            SliceProgressFn onProgress,
                            void *context) {
-    std::vector<std::string> names;
-    size_t pos = 0;
-    while (pos <= filamentNamesNl.size()) {
-        const size_t nl = filamentNamesNl.find('\n', pos);
-        const size_t stop = nl == std::string::npos ? filamentNamesNl.size() : nl;
-        if (stop > pos) names.push_back(filamentNamesNl.substr(pos, stop - pos));
-        if (nl == std::string::npos) break;
-        pos = nl + 1;
+    std::vector<SlicePilotPlateFile> files = {{modelPath, {}}};
+    for (std::string &path : split_lines(addedModelsNl)) files.push_back({std::move(path), {}});
+    const std::vector<std::string> filaments = split_lines(fileFilamentsNl);
+    for (size_t i = 0; i < filaments.size() && i < files.size(); ++i) {
+        std::istringstream numbers(filaments[i]);
+        for (std::string number; std::getline(numbers, number, ',');) files[i].filaments.push_back(std::atoi(number.c_str()));
     }
-    return sliceWithFilaments(modelPath, printerName, names, processName, overridesIni,
+    return sliceWithFilaments(std::move(files), printerName, split_lines(filamentNamesNl), processName, overridesIni,
                               multiColour, outPath, onProgress, context);
 }
 
@@ -1757,27 +1812,15 @@ bool sliceWithOverrides(const std::string &modelPath,
                         void *context) {
     std::vector<std::string> names = {filamentName};
     if (!supportFilamentName.empty()) names.push_back(supportFilamentName);
-    return sliceWithFilaments(modelPath, printerName, names, processName, overridesIni,
+    return sliceWithFilaments({{modelPath, {}}}, printerName, names, processName, overridesIni,
                               names.size() > 1, outPath, onProgress, context);
 }
 
 std::vector<float> computeFlushMatrix(const std::string &printerName,
                                       const std::string &filamentNamesNl,
                                       const std::string &coloursNl) {
-    auto split = [](const std::string &s) {
-        std::vector<std::string> out;
-        size_t pos = 0;
-        while (pos <= s.size()) {
-            const size_t nl = s.find('\n', pos);
-            const size_t stop = nl == std::string::npos ? s.size() : nl;
-            if (stop > pos) out.push_back(s.substr(pos, stop - pos));
-            if (nl == std::string::npos) break;
-            pos = nl + 1;
-        }
-        return out;
-    };
-    const std::vector<std::string> filaments = split(filamentNamesNl);
-    std::vector<std::string> hexes = split(coloursNl);
+    const std::vector<std::string> filaments = split_lines(filamentNamesNl);
+    std::vector<std::string> hexes = split_lines(coloursNl);
     const size_t n = hexes.size();
     if (n < 2 || filaments.empty()) return {};
 
@@ -1832,15 +1875,7 @@ std::vector<float> checkPrimeTowerFit(const std::string &printerName,
                                       float modelOffsetX,
                                       float modelOffsetY,
                                       bool allowModelShift) {
-    std::vector<std::string> requested;
-    size_t pos = 0;
-    while (pos <= filamentNamesNl.size()) {
-        const size_t nl = filamentNamesNl.find('\n', pos);
-        const size_t stop = nl == std::string::npos ? filamentNamesNl.size() : nl;
-        if (stop > pos) requested.push_back(filamentNamesNl.substr(pos, stop - pos));
-        if (nl == std::string::npos) break;
-        pos = nl + 1;
-    }
+    const std::vector<std::string> requested = split_lines(filamentNamesNl);
     if (!multiColour || requested.size() < 2 || modelW <= 0.0f || modelD <= 0.0f) {
         return {0.f, 0.f, 0.f, 0.f, 0.f};
     }

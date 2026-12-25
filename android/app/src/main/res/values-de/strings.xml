@@ -423,6 +423,9 @@
     <string name="br_personalize_single">Text, Schriftart oder Maße vor dem Slicen anpassen. Die Standarddateien bleiben unter Dateien verfügbar.</string>
     <string name="br_show_less">Weniger zeigen</string>
     <string name="br_tap_to_slice">Zum Slicen tippen</string>
+    <string name="br_add_to_plate">Auf die Platte</string>
+    <string name="br_pick_model_to_add">Wähle ein Modell für die Platte</string>
+    <string name="br_back_to_plate">Zurück zur Platte</string>
     <string name="br_remove_from_my_models">Aus Meine Modelle entfernen</string>
     <string name="br_keep_in_my_models">In Meine Modelle aufnehmen</string>
     <string name="br_enter_2fa_code">2FA-Code eingeben</string>
@@ -856,6 +859,10 @@
     <string name="ps_add_copy">Kopie hinzufügen</string>
     <string name="ps_remove_copy">Kopie entfernen</string>
     <string name="ps_no_room_for_copy">Kein Platz für eine weitere Kopie</string>
+    <string name="ps_add_model">Weiteres Modell hinzufügen</string>
+    <string name="ps_adding_model">%1$s wird hinzugefügt…</string>
+    <string name="ps_adding_model_pct">%1$s wird hinzugefügt… %2$d %%</string>
+    <string name="ps_remove_model">%1$s von der Platte entfernen</string>
     <string name="ps_mirror_axis">Spiegeln %1$s</string>
     <string name="ps_move_up">Nach oben</string>
     <string name="ps_move_down">Nach unten</string>
@@ -894,6 +901,9 @@
     <string name="sys_discard_sliced_body">%1$s ist gesliced, aber nicht gedruckt – beim Verwerfen geht dieser G-code verloren. Zum Drucken müsstest du die Datei erneut auswählen.</string>
     <string name="sys_discard_unsliced_body">%1$s ist noch nicht gesliced. Zum Drucken müsstest du die Datei erneut auswählen.</string>
     <string name="sys_discard_model_title">Dieses Modell verwerfen?</string>
+    <string name="sys_discard_models_sliced_body">%1$s sind gesliced, aber nicht gedruckt – beim Verwerfen geht dieser G-code verloren. Zum Drucken müsstest du die Dateien erneut auswählen.</string>
+    <string name="sys_discard_models_unsliced_body">%1$s sind noch nicht gesliced. Zum Drucken müsstest du die Dateien erneut auswählen.</string>
+    <string name="sys_discard_models_title">Diese Modelle verwerfen?</string>
     <string name="sys_keep_editing">Weiter bearbeiten</string>
     <string name="sys_bambu_signin_banner">Melde dich bei deinem Bambu Lab-Konto an, um deine Drucker zu verbinden.</string>
     <string name="sys_the_printer">dem Drucker</string>
@@ -1147,6 +1157,9 @@
     <string name="ui_new_in_this_update">Neu in diesem Update</string>
     <string name="ui_everything_added_since">Alles Neue seit deiner letzten Version</string>
     <string name="vm_unsupported_file_format">Nicht unterstütztes Dateiformat: %1$s</string>
+    <string name="vm_model_not_added">%1$s konnte nicht hinzugefügt werden. Die Platte ist unverändert.</string>
+    <string name="vm_no_room_for_model">%1$s passt nicht neben den Rest und wird vorerst übersprungen</string>
+    <string name="vm_too_many_parts">Auf eine Platte passen höchstens %1$d Teile. Es wurde nichts hinzugefügt.</string>
     <string name="vm_print_started_on">Druck auf %1$s gestartet</string>
     <string name="vm_speed_silent">Leise</string>
     <string name="vm_speed_standard">Standard</string>
@@ -1225,6 +1238,10 @@
     <plurals name="cz_n_colours">
         <item quantity="one">%d Farbe</item>
         <item quantity="other">%d Farben</item>
+    </plurals>
+    <plurals name="ps_models_count">
+        <item quantity="one">%1$d Modell</item>
+        <item quantity="other">%1$d Modelle</item>
     </plurals>
     <plurals name="ps_plates_count_suffix">
         <item quantity="one">· %1$d Platte</item>

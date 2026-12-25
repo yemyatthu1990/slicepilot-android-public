@@ -286,8 +286,13 @@ public enum SliceEngine {
     /// One filament preset per model colour, as Android's `nativeSliceWithOverrides(filamentNames,
     /// multiColour)`: a multi-colour print needs every colour in the engine's preset bundle, or it
     /// slices with one filament whatever the colour map says.
+    ///
+    /// `addedModels` are the other files on the plate (their paths must not contain a line break), and
+    /// `fileFilaments` tells for each file where its own filaments are in `filamentNames`, from 0.
     public static func sliceWithFilaments(
         modelPath: String,
+        addedModels: [String] = [],
+        fileFilaments: [[Int]] = [],
         printerName: String,
         filamentNames: [String],
         processName: String,
@@ -311,6 +316,9 @@ public enum SliceEngine {
             progressLock.unlock()
         }
         let names = filamentNames.filter { !$0.isEmpty }.joined(separator: "\n")
+        let added = addedModels.joined(separator: "\n").withCString { std.string($0) }
+        let numbers = fileFilaments.map { $0.map(String.init).joined(separator: ",") }.joined(separator: "\n")
+            .withCString { std.string($0) }
         return modelPath.withCString { mp in
             printerName.withCString { pn in
                 names.withCString { fnStr in
@@ -324,6 +332,8 @@ public enum SliceEngine {
                                     std.string(pr),
                                     std.string(ov),
                                     multiColour,
+                                    added,
+                                    numbers,
                                     std.string(op),
                                     fn,
                                     ctxPtr

@@ -84,12 +84,17 @@ bool sliceWithOverrides(const std::string &modelPath,
 
 /// Multi-filament slice (`NativeLib.nativeSliceWithOverrides` on Android): one filament preset
 /// per model colour (newline-separated), and `multiColour` for an AMS/Canvas colour print.
+/// `addedModelsNl` are the paths of the other models on the plate; they bring their parts, the print
+/// settings are the first one's. `fileFilamentsNl` has a line for each model with the place, from 0, of
+/// every filament it lists among the presets ("0,1"); empty when the numbers in the files are right.
 bool sliceWithFilamentList(const std::string &modelPath,
                            const std::string &printerName,
                            const std::string &filamentNamesNl,
                            const std::string &processName,
                            const std::string &overridesIni,
                            bool multiColour,
+                           const std::string &addedModelsNl,
+                           const std::string &fileFilamentsNl,
                            const std::string &outPath,
                            SliceProgressFn onProgress,
                            void *context);
@@ -129,9 +134,9 @@ void setModelTransform(float rotX,
                        float offsetY);
 
 void setPartPoses(const float *poses, int rowCount);
-/// Thirteen floats per piece, the file's own first and then the copies made on the plate:
+/// Thirteen floats per piece, those of the files first and then the copies made on the plate:
 /// [rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, scaleX, scaleY, scaleZ, print, copyOf],
-/// where copyOf is the row of the file's piece a copy repeats, or -1.
+/// where copyOf is the row of the piece a copy repeats, or -1.
 void setPartPosesWithScale(const float *poses, int rowCount);
 /// Whether the next slice may slide the whole model aside for the prime tower
 /// (`nativeSetAllowModelShift`): true only for a layout nobody placed by hand.

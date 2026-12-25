@@ -41,6 +41,7 @@ import world.yemyat.slicepilot.repo.ModelSource
 import world.yemyat.slicepilot.ui.components.SharedAndroidView
 import world.yemyat.slicepilot.ui.theme.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import world.yemyat.slicepilot.R
 
@@ -59,6 +60,8 @@ fun HomeScreen(
     onOpenConnect: () -> Unit,
     onSeeMore: (ModelSource) -> Unit,
     browser: ModelBrowser,
+    selectedSourceId: String?,
+    onSelectSource: (String?) -> Unit,
     showLocalModelFab: Boolean = true,
 ) {
     val modelLoading by vm.modelLoading.collectAsStateWithLifecycle()
@@ -71,6 +74,8 @@ fun HomeScreen(
     val selectedPrinter by vm.selectedPrinterState.collectAsStateWithLifecycle()
     val modelPath = vm.modelPath
     val hasModel = modelPath != null
+    val plateFiles by vm.plateFiles.collectAsStateWithLifecycle()
+    val addingToPlate by vm.addingToPlate.collectAsStateWithLifecycle()
     val printerReady = selectedPrinter != null
     val demoMode by vm.demoModeState.collectAsStateWithLifecycle()
     // A print that still needs this model: its own banner owns the screen, so the model row
@@ -218,7 +223,8 @@ fun HomeScreen(
                 }
             }
 
-            if (hasModel) {
+            // While one more model is looked for, the way back to the plate is the bar above the tabs.
+            if (hasModel && !addingToPlate) {
                 // Home used to stop at a name and a "Replace" button: the model was on screen
                 // but useless, because nothing there led back to the page that prints it (the
                 // 3D render and every setting live in the Print setup / Slice flow). The row now
@@ -228,7 +234,7 @@ fun HomeScreen(
                 item {
                     Box(contentWidth) {
                         LoadedModelRow(
-                            modelPath = modelPath.orEmpty(),
+                            files = plateFiles.map { java.io.File(it.path) }.ifEmpty { listOf(java.io.File(modelPath.orEmpty())) },
                             onOpen = {
                                 if (printLive) vm.openPrintMonitor() else vm.openPrintSetup()
                             },
@@ -302,6 +308,8 @@ fun HomeScreen(
                 Box(contentWidth) {
                     ModelFindFeed(
                         browser = browser,
+                        selectedSourceId = selectedSourceId,
+                        onSelectSource = onSelectSource,
                         onSeeMore = onSeeMore,
                         layoutSpec = layoutSpec,
                     )
@@ -385,15 +393,16 @@ private fun PrinterStatusPill(
 
 /**
  * The loaded model as one compact row, shaped like a Files entry: name and size, tap to open
- * whatever the model is in (print setup, or the live print), or discard it.
+ * whatever the model is in (print setup, or the live print), or discard it. Several models that
+ * share a plate are one row too.
  */
 @Composable
 private fun LoadedModelRow(
-    modelPath: String,
+    files: List<java.io.File>,
     onOpen: () -> Unit,
     onDiscard: (() -> Unit)?,
 ) {
-    val file = java.io.File(modelPath)
+    val file = files.singleOrNull()
     val shape = RoundedCornerShape(Radius.md)
     Row(
         modifier =
@@ -409,17 +418,17 @@ private fun LoadedModelRow(
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                file.name,
+                file?.name ?: pluralStringResource(R.plurals.ps_models_count, files.size, files.size),
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                if (file.exists()) {
-                    "%.1f MB".format(file.length() / 1024.0 / 1024.0)
-                } else {
-                    stringResource(R.string.br_file_missing)
+                when {
+                    file == null -> files.joinToString(", ") { it.name }
+                    file.exists() -> "%.1f MB".format(file.length() / 1024.0 / 1024.0)
+                    else -> stringResource(R.string.br_file_missing)
                 },
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

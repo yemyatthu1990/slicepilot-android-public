@@ -1,6 +1,7 @@
 " or " = " ou ";
 "%@ (+%lld more)" = "%@ (+%lld autres)";
 "%@ (port %lld)" = "%@ (port %lld)";
+"%@ doesn't fit next to the rest, so it's skipped for now" = "%1$@ ne tient pas à côté du reste et est ignoré pour l'instant";
 "%@ doesn't fit on the build plate in that pose" = "%1$@ ne tient pas sur le plateau dans cette position";
 "%@ filament profile" = "Profil de filament %1$@";
 "%@ or %@" = "%@ ou %@";
@@ -13,6 +14,7 @@
 "%lld colours" = "%lld couleurs";
 "%lld flush pairs edited" = "Paires de purge modifiées : %lld";
 "%lld min" = "%lld min";
+"%lld models" = "%1$lld modèles";
 "%lld of %lld active" = "%1$lld sur %2$lld actives";
 "%lld of %lld will print" = "%1$lld sur %2$lld seront imprimées";
 "%lld overrides · %@" = "Modifications : %1$lld · %2$@";
@@ -35,6 +37,7 @@
 "6-digit code" = "Code à 6 chiffres";
 "< 1 min" = "< 1 min";
 "< 1m left" = "< 1 min restante";
+"A plate holds %lld parts at most. Nothing was added." = "Un plateau contient au maximum %1$lld pièces. Rien n'a été ajouté.";
 "A sign-in code was emailed to your address." = "Un code de connexion a été envoyé à votre adresse e-mail.";
 "AMS filament map" = "Correspondance filaments AMS";
 "API key" = "Clé API";
@@ -48,11 +51,14 @@
 "Add Elegoo printer" = "Ajouter une imprimante Elegoo";
 "Add a copy" = "Ajouter une copie";
 "Add another" = "Ajouter un autre";
+"Add another model" = "Ajouter un autre modèle";
 "Add printer" = "Ajouter une imprimante";
 "Add printer (PIN / QR)" = "Ajouter une imprimante (PIN / QR)";
 "Add text" = "Ajouter du texte";
+"Add to plate" = "Ajouter au plateau";
 "Added a Sign in via browser option for Printables, so you can sign in through your browser with email, 2FA, Apple, Google, or SSO just like MakerWorld." = "Nouvelle option de connexion à Printables via le navigateur : e-mail, 2FA, Apple, Google ou SSO, comme pour MakerWorld.";
 "Added live progress updates while slicing large multi-colour models instead of pausing at 5%, and improved prime tower sizing and automatic placement inside the printable area." = "La progression s'affiche en direct lors du tranchage de grands modèles multicolores au lieu de rester bloquée à 5 %, et la taille ainsi que le placement automatique de la tour de purge dans la zone imprimable sont améliorés.";
+"Adding %@…" = "Ajout de %1$@…";
 "Adhesion" = "Adhérence";
 "Adhesion & seam" = "Adhérence et couture";
 "Advanced settings" = "Paramètres avancés";
@@ -93,6 +99,7 @@
 "Aux fan" = "Ventilateur aux.";
 "Back" = "Retour";
 "Back to home" = "Retour à l'accueil";
+"Back to plate" = "Retour au plateau";
 "Back to sign-in" = "Retour à la connexion";
 "Bad MakerWorld file reference." = "Référence de fichier MakerWorld incorrecte.";
 "Bad Nexprint file reference." = "Référence de fichier Nexprint incorrecte.";
@@ -239,6 +246,7 @@
 "Could not request Bambu upload slot (HTTP %lld)" = "Impossible de demander un emplacement d'envoi Bambu (HTTP %lld)";
 "Could not start local sign-in callback listener." = "Impossible de démarrer l'écoute locale du retour de connexion.";
 "Could not start slicer" = "Impossible de démarrer le trancheur";
+"Couldn't add %@. The plate is unchanged." = "Impossible d'ajouter %1$@. Le plateau reste inchangé.";
 "Couldn't authenticate with PrusaLink at %@:%lld. Check IP and password/API key." = "Impossible de s'authentifier auprès de PrusaLink à %@:%lld. Vérifiez l'IP et le mot de passe/la clé API.";
 "Couldn't compute the volumes for these filaments." = "Impossible de calculer les volumes pour ces filaments.";
 "Couldn't connect to Bambu Lab on %@:%lld (%@)." = "Impossible de se connecter à Bambu Lab sur %@:%lld (%@).";
@@ -293,6 +301,7 @@
 "Detecting overhangs" = "Détection des surplombs";
 "Device list failed." = "Échec du chargement de la liste des appareils.";
 "Discard" = "Ignorer";
+"Discard these models?" = "Ignorer ces modèles ?";
 "Disconnect" = "Déconnecter";
 "Dismiss" = "Fermer";
 "Done" = "Terminé";
@@ -465,6 +474,8 @@
 "Join our Discord" = "Rejoindre notre Discord";
 "Just slice it" = "Trancher seulement";
 "Keep" = "Garder";
+"Keep current" = "Garder l'actuel";
+"Keep editing" = "Continuer l'édition";
 "Keep in My models" = "Garder dans Mes modèles";
 "Keep printing" = "Continuer l'impression";
 "Keep slicing" = "Continuer le tranchage";
@@ -496,9 +507,11 @@
 "Live camera" = "Caméra en direct";
 "Live camera is not supported over Bambu Cloud. Use LAN Developer Mode for camera streaming." = "La caméra en direct n'est pas prise en charge via Bambu Cloud. Utilisez le mode développeur LAN pour la diffusion.";
 "Live print status" = "Statut d'impression en direct";
+"Load" = "Charger";
 "Load directly into SlicePilot to slice & print" = "Charger directement dans SlicePilot pour trancher et imprimer";
 "Load model" = "Charger le modèle";
 "Load more comments" = "Charger plus de commentaires";
+"Load new model?" = "Charger un nouveau modèle ?";
 "Loaded filament" = "Filament chargé";
 "Loading %@…" = "Chargement de %@…";
 "Loading G-code preview…" = "Chargement de l'aperçu G-code…";
@@ -510,6 +523,7 @@
 "Loading more comments…" = "Chargement d'autres commentaires…";
 "Loading more…" = "Chargement…";
 "Loading popular models…" = "Chargement des modèles populaires…";
+"Loading this model will leave the current screen. Continue?" = "Charger ce modèle quittera l'écran actuel. Continuer ?";
 "Loading…" = "Chargement…";
 "Local" = "Local";
 "Local Network" = "Réseau local";
@@ -699,6 +713,7 @@
 "Photo just taken" = "Photo prise à l'instant";
 "Photos" = "Photos";
 "Pick Your Filament Profile" = "Choisissez votre profil de filament";
+"Pick a model to add to the plate" = "Choisissez un modèle à ajouter au plateau";
 "Pick a model to slice" = "Choisissez un modèle à trancher";
 "Pick a multi-colour model or a support spool to edit pairs" = "Choisissez un modèle multicolore ou une bobine de support pour modifier les paires";
 "Pick font" = "Choisir une police";
@@ -806,6 +821,7 @@
 "Remember" = "Mémoriser";
 "Remove" = "Retirer";
 "Remove %@" = "Supprimer %@";
+"Remove %@ from the plate" = "Retirer %1$@ du plateau";
 "Remove \"%@\" from your saved presets?" = "Retirer « %1$@ » de vos préréglages enregistrés ?";
 "Remove a copy" = "Retirer une copie";
 "Remove from My models" = "Retirer de Mes modèles";
@@ -1141,6 +1157,7 @@
 "Yellow" = "Jaune";
 "Yes" = "Oui";
 "You can customize this design in MakerWorld's web editor and load the generated model straight back into SlicePilot." = "Personnalisez ce modèle dans l'éditeur web MakerWorld et chargez-le dans SlicePilot.";
+"You'd have to pick the files again to print them." = "Vous devrez choisir à nouveau les fichiers pour les imprimer.";
 "Your Cults3D sign-in expired. Sign in again to download." = "Votre connexion Cults3D a expiré. Reconnectez-vous pour télécharger.";
 "Your Printables sign-in expired - sign in again to download." = "Votre connexion Printables a expiré — reconnectez-vous pour télécharger.";
 "\"%@\" will be deleted from the app." = "« %@ » sera supprimée de l'app.";

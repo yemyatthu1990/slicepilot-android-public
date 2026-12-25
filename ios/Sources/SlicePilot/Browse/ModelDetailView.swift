@@ -17,14 +17,17 @@ import SliceKit
 /// needs are closures here, because the rest of `AppViewModel` (cloud sign-in, model loading) is
 /// ported per-screen and this screen must not have to wait for it:
 ///
-/// * `onRequestLoadModel` is Kotlin's `vm.requestLoadModel(path)` — in the port that is
-///   `HomeViewModel.selectModel(at:)`, which is what `RootView` passes.
+/// * `onRequestLoadModel` is Kotlin's `vm.requestLoadModel(path, toPlate)` — in the port that is
+///   `RootView.openModel(_:toPlate:)`. What a file is for is settled when it is tapped: a download can take
+///   longer than the user stays here, and must then neither replace the plate nor be left out of it.
 /// * `nexprintSignedIn` / `onNexprintSignIn` are Kotlin's `vm.cloudLoggedIn` / `vm.nativeLogin`.
 ///   The cloud account lives in `cloud-auth` on Android and has no iOS counterpart yet, so the
 ///   default says so out loud instead of pretending a sign-in succeeded.
 struct ModelDetailView: View {
     @ObservedObject var browser: ModelBrowser
-    var onRequestLoadModel: (String) -> Void = { _ in }
+    /// The model joins the plate instead of being opened on its own.
+    var addingToPlate = false
+    var onRequestLoadModel: (String, Bool) -> Void = { _, _ in }
     var nexprintSignedIn: Bool = false
     var nexprintGoogleAvailable: Bool = false
     var onNexprintSignIn: (String, String, @escaping (String?) -> Void) -> Void = { _, _, result in
@@ -82,10 +85,11 @@ struct ModelDetailView: View {
                 cultsSigningIn: browser.state.cultsSigningIn,
                 cultsEmail: browser.state.cultsEmail,
                 onBack: { browser.closeDetail() },
+                addingToPlate: addingToPlate,
                 onDownload: { file in
                     browser.download(file) { path in
                         if let path {
-                            onRequestLoadModel(path)
+                            onRequestLoadModel(path, addingToPlate)
                             browser.closeDetail()
                         }
                     }
@@ -134,9 +138,10 @@ struct ModelDetailView: View {
                         coverImageUrl: detail.images.first ?? detail.listing.thumbnailUrl,
                         initialInfo: pInfo,
                         browser: browser,
+                        addingToPlate: addingToPlate,
                         onLoadModel: { path in
                             customizing = false
-                            onRequestLoadModel(path)
+                            onRequestLoadModel(path, addingToPlate)
                             browser.closeDetail()
                         },
                         onDismiss: { customizing = false }
@@ -163,7 +168,7 @@ struct ModelDetailView: View {
                         onFile: { file in
                             browser.openWebDownload(file) { path in
                                 showCultsPage = false
-                                onRequestLoadModel(path)
+                                onRequestLoadModel(path, addingToPlate)
                                 browser.closeDetail()
                             }
                         },
@@ -302,6 +307,7 @@ private struct ModelDetailScreen: View {
     let cultsSigningIn: Bool
     let cultsEmail: String
     let onBack: () -> Void
+    let addingToPlate: Bool
     let onDownload: (ModelFile) -> Void
     let onBambuSignIn: (String, String, @escaping () -> Void) -> Void
     let onBambuGoogleSignIn: (@escaping () -> Void) -> Void
@@ -439,6 +445,7 @@ private struct ModelDetailScreen: View {
                     favoritedKeys: favoritedKeys,
                     fileKey: fileKey,
                     error: error,
+                    addingToPlate: addingToPlate,
                     onPick: onDownload,
                     onFavorite: onFavorite,
                     onUnfavorite: onUnfavorite,
@@ -728,7 +735,11 @@ private struct ModelDetailScreen: View {
                 // is the pair `BrandButton` models as `loading` + `icon`, so the port passes those
                 // two rather than a custom icon slot.
                 BrandButton(
-                    text: downloading ? String(localized: "Downloading \(progress)%") : (detail.parametric != nil ? String(localized: "Download") : String(localized: "Download & slice")),
+                    text: {
+                        if downloading { return String(localized: "Downloading \(progress)%") }
+                        if detail.parametric != nil { return String(localized: "Download") }
+                        return addingToPlate ? String(localized: "Add to plate") : String(localized: "Download & slice")
+                    }(),
                     onClick: startDownloadFlow,
                     icon: downloading ? nil : "arrow.down.circle",
                     loading: downloading,
@@ -830,6 +841,7 @@ private struct DownloadPickerDialog: View {
     let favoritedKeys: Set<String>
     let fileKey: (ModelFile) -> String
     let error: String?
+    let addingToPlate: Bool
     let onPick: (ModelFile) -> Void
     let onFavorite: (ModelFile) -> Void
     let onUnfavorite: (String) -> Void
@@ -903,7 +915,7 @@ private struct DownloadPickerDialog: View {
 
     private var header: some View {
         HStack(spacing: Space.sm) {
-            Text("Download & slice")
+            Text(addingToPlate ? "Add to plate" : "Download & slice")
                 .font(.system(size: 18, weight: .bold))
                 .foregroundStyle(colors.onSurface)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -932,10 +944,13 @@ private struct DownloadPickerDialog: View {
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(colors.onSurface)
                     .lineLimit(2)
-                Text(file.sizeBytes.map { "\(displayDecimal(Double($0) / 1024 / 1024, digits: 1)) MB" }
-                    ?? String(localized: "Tap to slice"))
-                    .styled(Typography.bodySmall)
-                    .foregroundStyle(colors.onSurfaceVariant)
+                let size = file.sizeBytes.map { "\(displayDecimal(Double($0) / 1024 / 1024, digits: 1)) MB" }
+                // For the plate, the title already says what a tap does.
+                if size != nil || !addingToPlate {
+                    Text(size ?? String(localized: "Tap to slice"))
+                        .styled(Typography.bodySmall)
+                        .foregroundStyle(colors.onSurfaceVariant)
+                }
                 if isDownloading {
                     ProgressView(value: Double(progress), total: 100)
                         .tint(Color.BrandCyan)

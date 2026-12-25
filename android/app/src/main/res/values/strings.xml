@@ -423,6 +423,9 @@
     <string name="br_personalize_single">Personalize text, font, or dimensions before slicing. Default files are still available under Files.</string>
     <string name="br_show_less">Show less</string>
     <string name="br_tap_to_slice">Tap to slice</string>
+    <string name="br_add_to_plate">Add to plate</string>
+    <string name="br_pick_model_to_add">Pick a model to add to the plate</string>
+    <string name="br_back_to_plate">Back to plate</string>
     <string name="br_remove_from_my_models">Remove from My models</string>
     <string name="br_keep_in_my_models">Keep in My models</string>
     <string name="br_enter_2fa_code">Enter 2FA code</string>
@@ -856,6 +859,10 @@
     <string name="ps_add_copy">Add a copy</string>
     <string name="ps_remove_copy">Remove a copy</string>
     <string name="ps_no_room_for_copy">No room for another copy</string>
+    <string name="ps_add_model">Add another model</string>
+    <string name="ps_adding_model">Adding %1$s…</string>
+    <string name="ps_adding_model_pct">Adding %1$s… %2$d%%</string>
+    <string name="ps_remove_model">Remove %1$s from the plate</string>
     <string name="ps_mirror_axis">Mirror %1$s</string>
     <string name="ps_move_up">Move up</string>
     <string name="ps_move_down">Move down</string>
@@ -894,6 +901,9 @@
     <string name="sys_discard_sliced_body">%1$s is sliced but not printed — discarding it loses that g-code. You\'d have to pick the file again to print it.</string>
     <string name="sys_discard_unsliced_body">%1$s is not sliced yet. You\'d have to pick the file again to print it.</string>
     <string name="sys_discard_model_title">Discard this model?</string>
+    <string name="sys_discard_models_sliced_body">%1$s are sliced but not printed — discarding them loses that g-code. You\'d have to pick the files again to print them.</string>
+    <string name="sys_discard_models_unsliced_body">%1$s are not sliced yet. You\'d have to pick the files again to print them.</string>
+    <string name="sys_discard_models_title">Discard these models?</string>
     <string name="sys_keep_editing">Keep editing</string>
     <string name="sys_bambu_signin_banner">Sign in to your Bambu Lab account to connect your printers.</string>
     <string name="sys_the_printer">the printer</string>
@@ -1147,6 +1157,9 @@
     <string name="ui_new_in_this_update">New in this update</string>
     <string name="ui_everything_added_since">Everything added since your last version</string>
     <string name="vm_unsupported_file_format">Unsupported file format: %1$s</string>
+    <string name="vm_model_not_added">Couldn\'t add %1$s. The plate is unchanged.</string>
+    <string name="vm_no_room_for_model">%1$s doesn\'t fit next to the rest, so it\'s skipped for now</string>
+    <string name="vm_too_many_parts">A plate holds %1$d parts at most. Nothing was added.</string>
     <string name="vm_print_started_on">Print started on %1$s</string>
     <string name="vm_speed_silent">Silent</string>
     <string name="vm_speed_standard">Standard</string>
@@ -1225,6 +1238,10 @@
     <plurals name="cz_n_colours">
         <item quantity="one">%d colour</item>
         <item quantity="other">%d colours</item>
+    </plurals>
+    <plurals name="ps_models_count">
+        <item quantity="one">%1$d model</item>
+        <item quantity="other">%1$d models</item>
     </plurals>
     <plurals name="ps_plates_count_suffix">
         <item quantity="one">· %1$d plate</item>

@@ -423,6 +423,9 @@
     <string name="br_personalize_single">Измените текст, шрифт или размеры перед нарезкой. Исходные файлы по-прежнему доступны в разделе «Файлы».</string>
     <string name="br_show_less">Свернуть</string>
     <string name="br_tap_to_slice">Нажмите, чтобы нарезать</string>
+    <string name="br_add_to_plate">Добавить на стол</string>
+    <string name="br_pick_model_to_add">Выберите модель, чтобы добавить на стол</string>
+    <string name="br_back_to_plate">Вернуться к столу</string>
     <string name="br_remove_from_my_models">Удалить из «Мои модели»</string>
     <string name="br_keep_in_my_models">Сохранить в «Мои модели»</string>
     <string name="br_enter_2fa_code">Введите код 2FA</string>
@@ -856,6 +859,10 @@
     <string name="ps_add_copy">Добавить копию</string>
     <string name="ps_remove_copy">Убрать копию</string>
     <string name="ps_no_room_for_copy">Нет места для ещё одной копии</string>
+    <string name="ps_add_model">Добавить ещё одну модель</string>
+    <string name="ps_adding_model">Добавляется %1$s…</string>
+    <string name="ps_adding_model_pct">Добавляется %1$s… %2$d%%</string>
+    <string name="ps_remove_model">Убрать %1$s со стола</string>
     <string name="ps_mirror_axis">Отразить %1$s</string>
     <string name="ps_move_up">Сдвинуть вверх</string>
     <string name="ps_move_down">Сдвинуть вниз</string>
@@ -894,6 +901,9 @@
     <string name="sys_discard_sliced_body">%1$s нарезан, но не напечатан — G-code будет потерян. Чтобы напечатать, придётся выбрать файл заново.</string>
     <string name="sys_discard_unsliced_body">%1$s ещё не нарезан. Чтобы напечатать, придётся выбрать файл заново.</string>
     <string name="sys_discard_model_title">Отбросить эту модель?</string>
+    <string name="sys_discard_models_sliced_body">%1$s нарезаны, но не напечатаны — G-code будет потерян. Чтобы напечатать, придётся выбрать файлы заново.</string>
+    <string name="sys_discard_models_unsliced_body">%1$s ещё не нарезаны. Чтобы напечатать, придётся выбрать файлы заново.</string>
+    <string name="sys_discard_models_title">Отбросить эти модели?</string>
     <string name="sys_keep_editing">Продолжить правку</string>
     <string name="sys_bambu_signin_banner">Войдите в аккаунт Bambu Lab, чтобы подключить принтеры.</string>
     <string name="sys_the_printer">принтера</string>
@@ -1147,6 +1157,9 @@
     <string name="ui_new_in_this_update">Новое в этом обновлении</string>
     <string name="ui_everything_added_since">Всё, что добавлено с вашей прошлой версии</string>
     <string name="vm_unsupported_file_format">Неподдерживаемый формат файла: %1$s</string>
+    <string name="vm_model_not_added">Не удалось добавить %1$s. На столе ничего не изменилось.</string>
+    <string name="vm_no_room_for_model">%1$s не помещается рядом с остальными, поэтому пока пропускается</string>
+    <string name="vm_too_many_parts">На столе может быть не больше %1$d деталей. Ничего не добавлено.</string>
     <string name="vm_print_started_on">Печать запущена на %1$s</string>
     <string name="vm_speed_silent">Тихий</string>
     <string name="vm_speed_standard">Стандарт</string>
@@ -1231,6 +1244,12 @@
         <item quantity="few">%d цвета</item>
         <item quantity="many">%d цветов</item>
         <item quantity="other">%d цвета</item>
+    </plurals>
+    <plurals name="ps_models_count">
+        <item quantity="one">%1$d модель</item>
+        <item quantity="few">%1$d модели</item>
+        <item quantity="many">%1$d моделей</item>
+        <item quantity="other">%1$d модели</item>
     </plurals>
     <plurals name="ps_plates_count_suffix">
         <item quantity="one">· %1$d стол</item>

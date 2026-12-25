@@ -138,6 +138,35 @@ final class PrintSetupViewModel: ObservableObject {
     /// Plate index requested when reopening a multi-plate `.3mf` via `openNextPlateAfterPrint()`.
     private var pendingInitialPlateIndex: Int? = nil
 
+    // MARK: - Several models on one plate (AppViewModel.kt "Several models on one plate")
+
+    /// The files on the plate, in the order they joined. The first one is `modelPath`, and its print
+    /// settings are the ones in force.
+    @Published private(set) var plateFiles: [PlateFile] = []
+    /// True while the user is out looking for another model for the plate: the next one picked, from
+    /// wherever, joins what is on it.
+    @Published var addingToPlate = false
+    /// The name of the model that is being read right now, to join the plate.
+    @Published private(set) var addingModel: String?
+    /// Models joining or leaving the plate. They take turns, each working on what the one before left.
+    private var plateTasks: [Task<Void, Never>] = []
+    /// Files on their way to the plate, which nothing may overwrite either (see `keepForPlate`).
+    private var joiningPaths: [String] = []
+    /// The build plates and print settings of the first file being read.
+    private var readTask: Task<Void, Never>?
+    /// Models that came in while `sliceOnScreen`.
+    private var waitingModels: [URL] = []
+    /// True while a slice of the plate is on screen; false closes it. A model that comes in meanwhile waits:
+    /// the G-code, and the spools it prints from, belong to the plate as it was sliced.
+    @Published var sliceOnScreen = false {
+        didSet {
+            guard !sliceOnScreen else { return }
+            let waiting = waitingModels
+            waitingModels = []
+            for file in waiting { readAddedModel(file) }
+        }
+    }
+
     // MARK: - 3D text stamps (AppViewModel.kt:365-384)
 
     /// Active text engraving/embossing stamps anchored to the loaded model.
@@ -267,17 +296,18 @@ final class PrintSetupViewModel: ObservableObject {
         home.$parsedMesh
             .sink { [weak self] nextMesh in
                 guard let self else { return }
+                self.stopAddingModels()
                 self.clearTextStamps()
                 self.meshGeneration += 1
                 self.mesh = nextMesh
+                self.plateFiles = nextMesh.map { [PlateFile(path: self.home.modelPath ?? "", mesh: $0)] } ?? []
                 self.modelTransform = ModelTransform()
                 self.amsSlotOverrides = [:]
                 self.partsSkipped = []
                 self.selectedPart = 0
                 self.modelPlates = []
                 self.selectedPlateIndex = nil
-                let vol = Self.printVolume(for: self.config.printer ?? "")
-                    ?? PrintVolume(width: 256, depth: 256, height: 256)
+                let vol = self.plateVolume
                 self.partsUserPlaced = false
                 if let nextMesh, nextMesh.partsForRendering.count > 1 {
                     self.partPoses = PartPlacement.defaultPoses(nextMesh, plateW: vol.width, plateH: vol.depth)
@@ -292,25 +322,26 @@ final class PrintSetupViewModel: ObservableObject {
                     return
                 }
                 let expectedParts = nextMesh.parts.count
-                Task.detached(priority: .userInitiated) {
-                    let plates = expectedParts > 1
-                        ? ThreeMFPlateReader.read(url: fileURL, expectedPartCount: expectedParts)
-                        : []
-                    let projSettings = ProjectSettingsReader.read(url: fileURL)
-                    await MainActor.run { [weak self] in
-                        guard let self, self.home.modelPath == path else { return }
-                        self.modelPlates = plates
-                        if plates.count > 1 {
-                            let initialIdx = self.pendingInitialPlateIndex.flatMap { plates.indices.contains($0) ? $0 : nil } ?? 0
-                            self.pendingInitialPlateIndex = nil
-                            self.selectModelPlate(initialIdx, plateW: vol.width, plateH: vol.depth)
-                        } else {
-                            self.pendingInitialPlateIndex = nil
-                            self.selectedPlateIndex = nil
-                        }
-                        if let projSettings {
-                            self.applyProjectPrintSettings(projSettings)
-                        }
+                self.readTask = Task { [weak self] in
+                    let (plates, projSettings) = await Task.detached(priority: .userInitiated) {
+                        (
+                            expectedParts > 1 ? ThreeMFPlateReader.read(url: fileURL, expectedPartCount: expectedParts) : [],
+                            ProjectSettingsReader.read(url: fileURL)
+                        )
+                    }.value
+                    guard let self, !Task.isCancelled else { return }
+                    self.modelPlates = plates
+                    self.plateFiles[0].plates = plates
+                    if plates.count > 1 {
+                        let initialIdx = self.pendingInitialPlateIndex.flatMap { plates.indices.contains($0) ? $0 : nil } ?? 0
+                        self.pendingInitialPlateIndex = nil
+                        self.selectModelPlate(initialIdx, plateW: vol.width, plateH: vol.depth)
+                    } else {
+                        self.pendingInitialPlateIndex = nil
+                        self.selectedPlateIndex = nil
+                    }
+                    if let projSettings {
+                        self.applyProjectPrintSettings(projSettings)
                     }
                 }
             }
@@ -319,6 +350,7 @@ final class PrintSetupViewModel: ObservableObject {
             .sink { [weak self] json in
                 guard let self else { return }
                 self.updateModelFilamentInfo(json: json, triExtruders: self.home.parsedMesh?.triExtruders)
+                if !self.plateFiles.isEmpty { self.plateFiles[0].filaments = self.modelFilamentInfo }
             }
             .store(in: &cancellables)
         home.printer.$selectedPrinter
@@ -333,6 +365,7 @@ final class PrintSetupViewModel: ObservableObject {
         customPresetStore.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
+        Self.emptyPlateFolder(keeping: nextPlateAfterPrint?.modelPath)
     }
 
     // MARK: - The five rows
@@ -947,7 +980,7 @@ final class PrintSetupViewModel: ObservableObject {
         let existing = partPoses.flatMap { $0.count == mesh.parts.count ? $0 : nil }
         let active = printedParts(mesh)
         partsUserPlaced = false
-        if let existing, mesh.parts.contains(where: { $0.copyOf != nil }) {
+        if let existing, mesh.parts.fromSeveralFiles || mesh.parts.contains(where: { $0.copyOf != nil }) {
             partPoses = PartCopies.blockPoses(mesh.parts, existing, included: active, plateW: plateW, plateH: plateH)
                 ?? PartPlacement.centerPartsOnPlate(mesh.parts, includedIndices: active, plateW: plateW, plateH: plateH, currentPoses: existing)
         } else if !active.isEmpty && active.count < mesh.parts.count {
@@ -1003,8 +1036,7 @@ final class PrintSetupViewModel: ObservableObject {
         pendingInitialPlateIndex = next.nextPlateIndex
         clearNextPlate()
         if home.modelPath == next.modelPath, modelPlates.indices.contains(next.nextPlateIndex) {
-            let vol = Self.printVolume(for: config.printer ?? "")
-                ?? PrintVolume(width: 256, depth: 256, height: 256)
+            let vol = plateVolume
             pendingInitialPlateIndex = nil
             selectModelPlate(next.nextPlateIndex, plateW: vol.width, plateH: vol.depth)
         } else {
@@ -1070,14 +1102,19 @@ final class PrintSetupViewModel: ObservableObject {
         ))
     }
 
+    /// The printer's build volume, as print setup shows it.
+    private var plateVolume: PrintVolume {
+        Self.printVolume(for: config.printer ?? "") ?? PrintVolume(width: 256, depth: 256, height: 256)
+    }
+
     /// The pieces this print puts on the plate, by index.
     private func printedParts(_ mesh: MeshData) -> Set<Int> {
         Set(mesh.parts.indices.filter { !partsSkipped.contains($0) })
     }
 
     /// `layoutWithPose` - the plate with piece `index` in `pose`, for the pose sheet to check before
-    /// `setPartPose` makes it so. Nil for an unknown piece, or when copies the app laid out would no
-    /// longer fit next to each other (see `PartCopies.posing`).
+    /// `setPartPose` makes it so. Nil for an unknown piece, or when the copies and models the app laid out
+    /// would no longer fit next to each other (see `PartCopies.posing`).
     func layoutWithPose(_ index: Int, _ pose: ModelTransform, plateW: Float, plateH: Float) -> [ModelTransform]? {
         guard let mesh, let poses = partPoses, poses.count == mesh.parts.count, poses.indices.contains(index)
         else { return nil }
@@ -1087,10 +1124,10 @@ final class PrintSetupViewModel: ObservableObject {
         )
     }
 
-    /// True while the plate holds nothing but one part and its copies, where the app put them.
-    var copiesLaidOutByApp: Bool {
+    /// True while the plate holds nothing but loose pieces (`PartCopies.areLoose`), where the app put them.
+    var laidOutByApp: Bool {
         guard let mesh, !partsUserPlaced else { return false }
-        return PartCopies.isOneFamily(mesh.parts, printed: printedParts(mesh))
+        return PartCopies.areLoose(mesh.parts, printed: printedParts(mesh))
     }
 
     /// `setPartPose` - pose one piece.
@@ -1138,7 +1175,7 @@ final class PrintSetupViewModel: ObservableObject {
         let source = PartCopies.source(of: copy, in: next.parts)
         modelPlates = modelPlates.enumerated().map { i, plate in
             let joins = selectedPlateIndex.map { $0 == i } ?? plate.partIndices.contains(source)
-            return joins ? ThreeMFPlate(id: plate.id, name: plate.name, partIndices: plate.partIndices.union([copy])) : plate
+            return joins ? plate.holding(plate.partIndices.union([copy])) : plate
         }
         if wasOnePiece { moveTextStamps(to: 0) }
         copyTextStamps(from: index, to: copy)
@@ -1180,24 +1217,16 @@ final class PrintSetupViewModel: ObservableObject {
         partsSkipped = Set(partsSkipped.compactMap { PartCopies.index($0, afterRemoving: index) })
         self.mesh = next
         let printed = printedParts(next)
-        if !partsUserPlaced, PartCopies.isOneFamily(next.parts, printed: printed),
+        if !partsUserPlaced, PartCopies.areLoose(next.parts, printed: printed),
            let block = PartCopies.blockPoses(next.parts, left, included: printed, plateW: plateW, plateH: plateH) {
             left = block
         }
         partPoses = left
         selectPart(PartCopies.index(selected, afterRemoving: index) ?? 0)
         modelPlates = modelPlates.map { plate in
-            ThreeMFPlate(
-                id: plate.id,
-                name: plate.name,
-                partIndices: Set(plate.partIndices.compactMap { PartCopies.index($0, afterRemoving: index) })
-            )
+            plate.holding(Set(plate.partIndices.compactMap { PartCopies.index($0, afterRemoving: index) }))
         }
-        textStamps = textStamps.map { stamp in
-            var moved = stamp
-            moved.partIndex = PartCopies.index(stamp.partIndex, afterRemoving: index) ?? 0
-            return moved
-        }
+        renumberTextStamps { PartCopies.index($0, afterRemoving: index) }
     }
 
     /// `selectPart(_:)` (AppViewModel.kt:458)
@@ -1246,6 +1275,340 @@ final class PrintSetupViewModel: ObservableObject {
     /// `defaultPoses(mesh, plateW, plateH)` (`model/MeshPart.kt`)
     static func defaultPoses(for mesh: MeshData, plateW: Float, plateH: Float) -> [ModelTransform] {
         PartPlacement.defaultPoses(mesh, plateW: plateW, plateH: plateH)
+    }
+
+    // MARK: - Models joining and leaving the plate
+
+    /// There is a plate for another model to join.
+    var canAddToPlate: Bool { !plateFiles.isEmpty }
+
+    /// The model all of the plate is from, or nil when several share it.
+    var soleModelPath: String? { plateFiles.count > 1 ? nil : modelPath }
+
+    /// The names of all the models this print puts on the plate, in about the length of one.
+    var plateTitle: String? {
+        guard plateFiles.count > 1 else { return modelPath.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } }
+        let printed = mesh.map { mesh in Set(printedParts(mesh).map { mesh.parts[$0].file }) } ?? []
+        let titles = plateFiles.indices.filter { printed.isEmpty || printed.contains($0) }.map { plateFiles[$0].title }
+        var title = Self.deduplicate(titles).joined(separator: "_").prefix(Self.maxPlateTitle)
+        while title.last == "_" || title.last?.isWhitespace == true { title.removeLast() }
+        return String(title)
+    }
+
+    private static let maxPlateTitle = 60
+    /// Triangles the preview draws for the whole plate, and what a model that joins a full one still gets.
+    private static let previewTriangles = 150_000
+    private static let minAddedTriangles = 30_000
+
+    /// Puts the model at `url` on the plate next to what is there, and selects it. The plate keeps its
+    /// layout, its print settings and all that was done to it: like in OrcaSlicer, a file that is added
+    /// brings its parts and their colours. When it can't be read the plate stays as it is.
+    func addModel(_ url: URL) {
+        let file = keepForPlate(url)
+        joiningPaths.append(file.path)
+        addingToPlate = false
+        if sliceOnScreen {
+            waitingModels.append(file)
+        } else {
+            readAddedModel(file)
+        }
+    }
+
+    /// The file at `url` can't be added. The plate stays as it is, and so does the search for another model.
+    func refuseModel(_ url: URL) {
+        FirebaseTelemetry.logEvent(
+            "model_add_failed",
+            parameters: ["format": url.pathExtension.lowercased(), "models": String(plateFiles.count)]
+        )
+        printerVM.cloudMessage = String(localized: "Couldn't add \(url.lastPathComponent). The plate is unchanged.")
+    }
+
+    private func readAddedModel(_ file: URL) {
+        let name = file.deletingPathExtension().lastPathComponent
+        if addingModel == nil { addingModel = name }
+        changePlate { [self] in
+            addingModel = name
+            let shown = (mesh?.indices.count ?? 0) / 3
+            let budget = max(Self.previewTriangles - shown, Self.minAddedTriangles)
+            let read = await Task.detached(priority: .userInitiated) { Self.readPlateFile(file, targetTriangles: budget) }.value
+            if Task.isCancelled { return }
+            if let read {
+                let fits = await joinPlate(read)
+                if Task.isCancelled { return }
+                if !fits {
+                    printerVM.cloudMessage = String(localized: "A plate holds \(PartCopies.maxParts) parts at most. Nothing was added.")
+                }
+            } else {
+                refuseModel(file)
+            }
+            joiningPaths.removeAll { $0 == file.path }
+            addingModel = nil
+        }
+    }
+
+    /// The model at `url` as it goes on a plate, or nil when there is nothing in it to print.
+    private nonisolated static func readPlateFile(_ url: URL, targetTriangles: Int) -> PlateFile? {
+        guard let mesh = SliceEngine.parsePreview(path: url.path, targetTriangles: targetTriangles) else { return nil }
+        guard url.pathExtension.lowercased() == "3mf" else { return PlateFile(path: url.path, mesh: mesh) }
+        return PlateFile(
+            path: url.path,
+            mesh: mesh,
+            filaments: MultiColourMapping.parseInspectJson(SliceEngine.inspectModel(at: url.path), triExtruders: mesh.triExtruders),
+            plates: mesh.parts.count > 1 ? ThreeMFPlateReader.read(url: url, expectedPartCount: mesh.parts.count) : []
+        )
+    }
+
+    private func changePlate(_ change: @escaping @MainActor () async -> Void) {
+        let before = plateTasks.last
+        plateTasks.append(Task {
+            await home.loading?.value
+            await readTask?.value
+            await before?.value
+            if !Task.isCancelled { await change() }
+        })
+    }
+
+    /// Another model took the place of everything on the plate, or it was discarded.
+    private func stopAddingModels() {
+        readTask?.cancel()
+        plateTasks.forEach { $0.cancel() }
+        plateTasks = []
+        waitingModels = []
+        joiningPaths = []
+        addingModel = nil
+        addingToPlate = false
+    }
+
+    /// Adds `file` to the plate. False, and nothing changes, when that makes more pieces than one print
+    /// can hold.
+    private func joinPlate(_ file: PlateFile) async -> Bool {
+        while let mesh, !Task.isCancelled {
+            let parts = mesh.partsForRendering
+            guard parts.count + file.mesh.partsForRendering.count <= PartCopies.maxParts else { return false }
+            let files = plateFiles + [file]
+            let (filaments, change) = await Task.detached(priority: .userInitiated) {
+                let filaments = PlateFilaments(files)
+                return (filaments, PlateMesh.rebuild(parts, files: filaments.sources(files)) { $0 })
+            }.value
+            if Task.isCancelled { break }
+            // A copy made or taken off in the meantime is not in there yet.
+            if self.mesh != mesh { continue }
+            placeAddedModel(file, before: mesh, filaments: filaments, change: change)
+            break
+        }
+        return true
+    }
+
+    /// `file` has joined the plate: `change` is the new plate, `before` the mesh it had.
+    private func placeAddedModel(_ file: PlateFile, before: MeshData, filaments: PlateFilaments, change: PlateMesh.Change) {
+        let plateW = plateVolume.width
+        let plateH = plateVolume.depth
+        let parts = change.mesh.parts
+        let own = parts.indices.filter { parts[$0].file == plateFiles.count }
+        // Of a file with several build plates the first one, as when it is opened on its own.
+        let firstPlate = file.plates.count > 1 ? file.plates.first { !$0.partIndices.isEmpty } : nil
+        let added = firstPlate.map { Set($0.partIndices.map { own[0] + $0 }) } ?? Set(own)
+        let skipped = Set(partsSkipped.compactMap(change.now))
+
+        let wasOnePiece = before.partsForRendering.count < 2
+        let handPlaced = !allowModelShift
+        let was = wasOnePiece ? [modelTransform] : partPoses.flatMap { $0.count == before.parts.count ? $0 : nil }
+        var standing = [ModelTransform](repeating: ModelTransform(), count: parts.count)
+        if let was {
+            for (i, pose) in was.enumerated() { if let now = change.now(i) { standing[now] = pose } }
+        } else {
+            let old = Set(parts.indices).subtracting(own).subtracting(skipped)
+            standing = PartPlacement.centerPartsOnPlate(parts, includedIndices: old, plateW: plateW, plateH: plateH)
+        }
+        let laidOut = PartPlacement.centerPartsOnPlate(
+            parts, includedIndices: added, plateW: plateW, plateH: plateH, currentPoses: standing
+        )
+        let printed = Set(parts.indices).subtracting(own).union(added).subtracting(skipped)
+        let placed = PartCopies.placingModel(
+            parts, laidOut, added: added, printed: printed, handPlaced: handPlaced, plateW: plateW, plateH: plateH
+        )
+        let layout = placed ?? laidOut
+
+        plateFiles.append(file)
+        mesh = change.mesh
+        meshGeneration += 1
+        partPoses = layout
+        partsSkipped = skipped.union(placed == nil ? Set(own) : Set(own).subtracting(added))
+        // Packed again for lack of a free spot: the layout is the app's from here on.
+        partsUserPlaced = handPlaced && was?.indices.compactMap(change.now).allSatisfy { layout[$0] == standing[$0] } == true
+        selectPart(added.min() ?? own[0])
+        let shownPlate = selectedPlateIndex ?? 0
+        modelPlates = modelPlates.enumerated().map { i, plate in
+            let kept = Set(plate.partIndices.compactMap(change.now))
+            return plate.holding(i == shownPlate ? kept.union(added) : kept)
+        }
+        modelFilamentInfo = filaments.info
+        if wasOnePiece { moveTextStamps(to: 0) } else { renumberTextStamps(change.now) }
+        if placed == nil {
+            printerVM.cloudMessage = String(localized: "\(file.title) doesn't fit next to the rest, so it's skipped for now")
+        }
+        FirebaseTelemetry.logEvent(
+            "model_added_to_plate",
+            parameters: [
+                "format": URL(fileURLWithPath: file.path).pathExtension.lowercased(),
+                "models": String(plateFiles.count),
+                "parts": String(parts.count),
+                "fits": String(placed != nil),
+                "multi_colour": String(filaments.info?.isMultiColour == true),
+            ]
+        )
+    }
+
+    /// Takes one of `plateFiles` off the plate again, with its copies and the text on them. When the first
+    /// one goes, the next takes its place and brings its print settings, as if it had been opened on its own.
+    func removeFromPlate(_ id: PlateFile.ID) {
+        changePlate { [self] in
+            while let mesh, plateFiles.count > 1, let index = plateFiles.firstIndex(where: { $0.id == id }) {
+                let parts = mesh.partsForRendering
+                let left = plateFiles.filter { $0.id != id }
+                let (filaments, change) = await Task.detached(priority: .userInitiated) {
+                    let filaments = PlateFilaments(left)
+                    return (
+                        filaments,
+                        PlateMesh.rebuild(parts, files: filaments.sources(left)) { PartCopies.index($0, afterRemoving: index) }
+                    )
+                }.value
+                if Task.isCancelled { return }
+                if self.mesh != mesh { continue }
+                closeUpPlate(without: index, filaments: filaments, change: change)
+                guard index == 0 else { return }
+                let first = URL(fileURLWithPath: plateFiles[0].path)
+                let settings = await Task.detached(priority: .userInitiated) { ProjectSettingsReader.read(url: first) }.value
+                if let settings, !Task.isCancelled { applyProjectPrintSettings(settings) }
+                return
+            }
+        }
+    }
+
+    /// File `index` has left the plate: `change` is the plate without it.
+    private func closeUpPlate(without index: Int, filaments: PlateFilaments, change: PlateMesh.Change) {
+        let parts = change.mesh.partsForRendering
+        for stamp in textStamps where change.now(stamp.partIndex) == nil { removeTextStamp(stamp.id) }
+        let poses = partPoses.flatMap { was -> [ModelTransform]? in
+            guard was.count == change.moved.count else { return nil }
+            var next = [ModelTransform](repeating: ModelTransform(), count: parts.count)
+            for (i, pose) in was.enumerated() { if let now = change.now(i) { next[now] = pose } }
+            return next
+        }
+        let selected = change.now(selectedPart)
+        let filamentNow = PlateFilaments(plateFiles).moved(to: filaments) { PartCopies.index($0, afterRemoving: index) }
+
+        plateFiles.remove(at: index)
+        home.modelPath = plateFiles[0].path
+        let firstPlates = plateFiles[0].plates
+        var skipped = Set(partsSkipped.compactMap(change.now))
+        if skipped.count == parts.count {
+            // Only what is gone was going to be printed.
+            let shown = firstPlates.count > 1 ? firstPlates.first { !$0.partIndices.isEmpty }?.partIndices : nil
+            skipped.subtract(shown ?? Set(parts.indices.filter { parts[$0].file == 0 }))
+        }
+        let printed = Set(parts.indices).subtracting(skipped)
+
+        mesh = change.mesh
+        meshGeneration += 1
+        if parts.count < 2 {
+            var pose = poses?.first ?? ModelTransform()
+            if !partsUserPlaced {
+                pose.offsetX = 0
+                pose.offsetY = 0
+            }
+            clearPartPoses()
+            modelTransform = pose
+            modelPlates = []
+            selectedPlateIndex = nil
+            moveTextStamps(to: -1)
+        } else {
+            if let poses, !partsUserPlaced {
+                partPoses = PartCopies.closingUp(
+                    parts, poses, printed: printed, plateW: plateVolume.width, plateH: plateVolume.depth
+                )
+            } else {
+                partPoses = poses
+            }
+            partsSkipped = skipped
+            selectPart(selected ?? printed.min() ?? 0)
+            if index == 0 {
+                let others = printed.filter { parts[$0].file != 0 || parts[$0].copyOf != nil }
+                let shown = firstPlates.firstIndex { printed.subtracting(others).isSubset(of: $0.partIndices) }
+                selectedPlateIndex = firstPlates.count > 1 ? shown : nil
+                modelPlates = firstPlates.enumerated().map { i, plate in
+                    i == (shown ?? 0) ? plate.holding(plate.partIndices.union(others)) : plate
+                }
+            } else {
+                modelPlates = modelPlates.map { $0.holding(Set($0.partIndices.compactMap(change.now))) }
+            }
+            renumberTextStamps(change.now)
+        }
+
+        modelFilamentInfo = filaments.info
+        amsSlotOverrides = Dictionary(
+            amsSlotOverrides.sorted { $0.key < $1.key }.compactMap { filament, slot in filamentNow[filament].map { ($0, slot) } },
+            uniquingKeysWith: { $1 }
+        )
+        textStamps = textStamps.map { stamp in
+            guard stamp.extruder > 0 else { return stamp }
+            var next = stamp
+            next.extruder = filamentNow[stamp.extruder - 1].map { $0 + 1 } ?? 0
+            return next
+        }
+        FirebaseTelemetry.logEvent(
+            "model_removed_from_plate",
+            parameters: ["models": String(plateFiles.count), "parts": String(parts.count)]
+        )
+    }
+
+    // MARK: - Where the models on the plate are kept
+
+    /// Every model on the plate has a numbered folder of its own in here.
+    private static let plateFolder = URL.cachesDirectory.appending(path: "plate", directoryHint: .isDirectory)
+
+    /// Clears out what earlier sessions left. Only the file whose next build plate is still to be printed
+    /// (`nextPlateAfterPrint`) is needed again.
+    private static func emptyPlateFolder(keeping path: String?) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: plateFolder.path)) ?? [] {
+            let folder = plateFolder.appending(path: name)
+            if path?.hasPrefix(folder.path + "/") != true { try? fm.removeItem(at: folder) }
+        }
+    }
+
+    /// Where the model at `url` is kept while it is on the plate. Imports and downloads land under their
+    /// own name in one folder each, where the next "cube.stl" takes the place of the one the slicer still
+    /// has to read. What the library keeps stays there.
+    func keepForPlate(_ url: URL) -> URL {
+        let stays = url.path.hasPrefix(Self.plateFolder.path + "/")
+            || home.browser.favoritesStore.entries.contains { $0.path == url.path }
+        return stays ? url : moveToPlateFolder(url)
+    }
+
+    private func moveToPlateFolder(_ file: URL) -> URL {
+        let inUse = plateFiles.map(\.path) + joiningPaths + [home.modelPath, nextPlateAfterPrint?.modelPath].compactMap { $0 }
+        // The slicer is handed the added models one per line.
+        let name = file.lastPathComponent.components(separatedBy: .newlines).joined(separator: " ")
+        var number = 0
+        var target = Self.plateFolder.appending(path: "0/\(name)")
+        while inUse.contains(target.path) {
+            number += 1
+            target = Self.plateFolder.appending(path: "\(number)/\(name)")
+        }
+        let fm = FileManager.default
+        try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? fm.removeItem(at: target)
+        return (try? fm.moveItem(at: file, to: target)) == nil ? file : target
+    }
+
+    /// The library is about to delete the model at `path`. One that is on the plate moves out first and
+    /// stays there.
+    func keepWhatLibraryDeletes(_ path: String) {
+        guard home.modelPath == path || plateFiles.contains(where: { $0.path == path }) else { return }
+        let kept = moveToPlateFolder(URL(fileURLWithPath: path)).path
+        if home.modelPath == path { home.modelPath = kept }
+        for i in plateFiles.indices where plateFiles[i].path == path { plateFiles[i].path = kept }
     }
 
     // MARK: - 3D text stamps (AppViewModel.kt:386-568)
@@ -1460,6 +1823,16 @@ final class PrintSetupViewModel: ObservableObject {
         textStamps.forEach { rebuildTextStampMesh($0, debounceMs: 0) }
     }
 
+    /// Keep every stamp on its piece after the pieces were counted anew. The text itself stays as it is: it
+    /// is wrapped onto the same triangles of the same piece.
+    private func renumberTextStamps(_ now: (Int) -> Int?) {
+        textStamps = textStamps.map { stamp in
+            var moved = stamp
+            moved.partIndex = now(stamp.partIndex) ?? 0
+            return moved
+        }
+    }
+
     /// Give piece `to` the text piece `from` carries. Each stamp can then be edited on its own.
     private func copyTextStamps(from: Int, to: Int) {
         for stamp in textStamps where stamp.partIndex == from {
@@ -1644,6 +2017,14 @@ final class PrintSetupViewModel: ObservableObject {
             return ([primary, support.profile], false)
         }
         return ([primary], false)
+    }
+
+    /// The files the slicer loads behind `modelPath`, in plate order.
+    var addedModels: [String] { plateFiles.dropFirst().map(\.path) }
+
+    /// Where each file's own filaments are among those of the print, for several files in several colours.
+    var fileFilaments: [[Int]] {
+        plateFiles.count > 1 && activeMultiColourAssignments().count > 1 ? PlateFilaments(plateFiles).places : []
     }
 
     func buildSliceOverridesIni(printerName: String) -> String {
@@ -1885,6 +2266,8 @@ final class PrintSetupViewModel: ObservableObject {
         let plan = sliceFilamentPlan(primary: filamentName)
         if SliceEngine.sliceWithFilaments(
             modelPath: modelPath,
+            addedModels: addedModels,
+            fileFilaments: fileFilaments,
             printerName: printerName,
             filamentNames: plan.names,
             processName: processName,

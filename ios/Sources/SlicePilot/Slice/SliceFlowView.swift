@@ -114,8 +114,13 @@ final class SliceFlowViewModel: ObservableObject {
         }
     }
 
+    /// `addedModels` are the files that share the plate with `modelPath`, `fileFilaments` where the filaments
+    /// of each file are in `filamentPlan`, and `plateTitle` names what all of them print.
     func startSlice(
         modelPath: String,
+        addedModels: [String],
+        fileFilaments: [[Int]],
+        plateTitle: String?,
         printerName: String,
         filamentPlan: (names: [String], multiColour: Bool),
         processName: String,
@@ -139,12 +144,16 @@ final class SliceFlowViewModel: ObservableObject {
         SliceEngine.setAllowModelShift(allowModelShift)
 
         let modelStem = URL(fileURLWithPath: modelPath).deletingPathExtension().lastPathComponent
+        let several = !addedModels.isEmpty
+        // The history names a slice of one model after the model, and one of several after this file.
         let outURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(modelStem)_slicepilot.gcode")
+            .appendingPathComponent(several ? "\(plateTitle ?? modelStem).gcode" : "\(modelStem)_slicepilot.gcode")
         try? FileManager.default.removeItem(at: outURL)
 
         let started = SliceEngine.sliceWithFilaments(
             modelPath: modelPath,
+            addedModels: addedModels,
+            fileFilaments: fileFilaments,
             printerName: printerName,
             filamentNames: filamentPlan.names,
             processName: processName,
@@ -197,7 +206,7 @@ final class SliceFlowViewModel: ObservableObject {
                 let finalPath: String
                 if let archivedPath = gcodeHistory?.record(
                     gcodeFile: outURL,
-                    modelPath: modelPath,
+                    modelPath: several ? nil : modelPath,
                     printer: printerName
                 ) {
                     finalPath = archivedPath
@@ -892,7 +901,7 @@ struct SliceFlowView: View {
     private func saveToHistory(gcodePath: String, stats: GcodeStats, toolpath: GcodeToolpath) {
         if let archivedPath = gcodeHistory.record(
             gcodeFile: URL(fileURLWithPath: gcodePath),
-            modelPath: setup.modelPath,
+            modelPath: setup.soleModelPath,
             printer: vm.previewPrinterProfile ?? setup.config.printer ?? setup.selectedPrinter?.model
         ) {
             // Point the preview phase at the archived path because `record()` moves tmp files in.

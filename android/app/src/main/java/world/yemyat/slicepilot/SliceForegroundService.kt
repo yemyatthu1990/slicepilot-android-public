@@ -92,6 +92,8 @@ class SliceForegroundService : Service() {
         // transform above places the whole model, as before pieces existed.
         const val EXTRA_PART_POSE_ROWS = "part_pose_rows"
         const val EXTRA_PART_POSE_COUNT = "part_pose_count"
+        const val EXTRA_ADDED_MODELS = "added_models"
+        const val EXTRA_FILE_FILAMENTS = "file_filaments"
         const val EXTRA_ALLOW_MODEL_SHIFT = "allow_model_shift"
 
         // Text engraving/embossing modifiers applied during slicing.
@@ -129,6 +131,9 @@ class SliceForegroundService : Service() {
             transform: SliceTransform,
             partPoseRows: FloatArray? = null,
             partPoseCount: Int = 0,
+            /** The other files on the plate, and which of the print's filaments each file means by its own. */
+            addedModels: List<String> = emptyList(),
+            fileFilaments: List<IntArray> = emptyList(),
             allowModelShift: Boolean = false,
             textModifiers: world.yemyat.slicepilot.model.PackedTextModifiers? = null,
         ) {
@@ -162,6 +167,8 @@ class SliceForegroundService : Service() {
                     putExtra(EXTRA_SCALE_Z, transform.scaleZ)
                     putExtra(EXTRA_PART_POSE_ROWS, partPoseRows)
                     putExtra(EXTRA_PART_POSE_COUNT, partPoseCount)
+                    putExtra(EXTRA_ADDED_MODELS, addedModels.toTypedArray())
+                    putExtra(EXTRA_FILE_FILAMENTS, fileFilaments.map { it.joinToString(",") }.toTypedArray())
                     putExtra(EXTRA_ALLOW_MODEL_SHIFT, allowModelShift)
                     if (textModifiers != null && textModifiers.count > 0) {
                         putExtra(EXTRA_TEXT_PART_INDICES, textModifiers.partIndices)
@@ -384,6 +391,13 @@ class SliceForegroundService : Service() {
         // single-transform placement of every file the app has no per-piece data for.
         val partPoseRows = intent.getFloatArrayExtra(EXTRA_PART_POSE_ROWS)
         val partPoseCount = intent.getIntExtra(EXTRA_PART_POSE_COUNT, 0)
+        val addedModels = intent.getStringArrayExtra(EXTRA_ADDED_MODELS) ?: emptyArray()
+        val fileFilaments =
+            intent
+                .getStringArrayExtra(EXTRA_FILE_FILAMENTS)
+                .orEmpty()
+                .map { file -> file.split(',').mapNotNull { it.toIntOrNull() }.toIntArray() }
+                .toTypedArray()
         val allowModelShift = intent.getBooleanExtra(EXTRA_ALLOW_MODEL_SHIFT, false)
         val textPartIndices = intent.getIntArrayExtra(EXTRA_TEXT_PART_INDICES)
         val textStrings = intent.getStringArrayExtra(EXTRA_TEXT_STRINGS)
@@ -481,6 +495,8 @@ class SliceForegroundService : Service() {
                                 showProgressNotification()
                             }
                         },
+                        addedModels,
+                        fileFilaments,
                     )
 
                 if (!ok) {
@@ -499,7 +515,8 @@ class SliceForegroundService : Service() {
                     return@launch
                 }
 
-                handleSuccess(jobId, outPath, startedAt, printer, filament, process, modelPath)
+                // Reopening a slice brings back one model, which would be half of a shared plate.
+                handleSuccess(jobId, outPath, startedAt, printer, filament, process, modelPath.takeIf { addedModels.isEmpty() })
             }
     }
 
@@ -601,7 +618,7 @@ class SliceForegroundService : Service() {
         printer: String,
         filament: String,
         process: String,
-        modelPath: String,
+        modelPath: String?,
     ) {
         _state.update {
             it.copy(

@@ -35,7 +35,11 @@ data class FavoriteModel(
  * cache — plus a JSON manifest with name/source/thumbnail/date for the
  * library screen.
  */
-class FavoritesStore(context: Context) {
+class FavoritesStore(
+    context: Context,
+    /** Called with the path of a model about to be deleted, so one that is in use can be moved out first. */
+    private val beforeDelete: (path: String) -> Unit = {},
+) {
 
     private val dir = File(context.filesDir, "favorites").apply { mkdirs() }
     private val thumbDir = File(dir, "thumbs").apply { mkdirs() }
@@ -109,13 +113,13 @@ class FavoritesStore(context: Context) {
         }
     }
 
-    /** [deleteFile] is false when the file is the currently loaded model —
-     *  deleting it out from under the slicer would empty the project. */
-    fun remove(id: String, deleteFile: Boolean = true) {
+    /** Takes a model out of the library and deletes its file. */
+    fun remove(id: String) {
         val entry = _entries.value.firstOrNull { it.id == id } ?: return
         _entries.value = _entries.value.filterNot { it.id == id }
         writeManifest()
-        if (deleteFile) runCatching { File(entry.path).delete() }
+        beforeDelete(entry.path)
+        runCatching { File(entry.path).delete() }
         entry.thumbPath?.let { runCatching { File(it).delete() } }
     }
 

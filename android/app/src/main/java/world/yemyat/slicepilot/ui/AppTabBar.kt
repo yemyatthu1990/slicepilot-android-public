@@ -1,10 +1,13 @@
 package world.yemyat.slicepilot.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -12,6 +15,7 @@ import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -23,15 +27,19 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.annotation.StringRes
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import world.yemyat.slicepilot.R
 import world.yemyat.slicepilot.ui.theme.LanternGold
@@ -93,6 +101,45 @@ fun AppTabBar(
                     label = { Text(stringResource(tab.labelRes)) },
                     colors = barColors,
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Shown at the bottom of every tab while the user looks for one more model for the plate
+ * ([AppViewModel.findModelToAdd]): what the next pick is for, and the way back without one.
+ */
+@Composable
+fun AddToPlateBar(
+    vm: AppViewModel,
+    /** False next to the navigation rail, where nothing below keeps clear of the system bar. */
+    aboveTabs: Boolean,
+) {
+    val adding by vm.addingToPlate.collectAsStateWithLifecycle()
+    val screen by vm.screen.collectAsStateWithLifecycle()
+    if (!adding || AppTab.forScreen(screen) == null) return
+    val scheme = MaterialTheme.colorScheme
+    Surface(color = scheme.secondaryContainer, contentColor = scheme.onSecondaryContainer) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .then(if (aboveTabs) Modifier else Modifier.navigationBarsPadding())
+                    .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                stringResource(R.string.br_pick_model_to_add),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = { vm.openPrintSetup() },
+                colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSecondaryContainer),
+            ) {
+                Text(stringResource(R.string.br_back_to_plate), fontWeight = FontWeight.Bold)
             }
         }
     }

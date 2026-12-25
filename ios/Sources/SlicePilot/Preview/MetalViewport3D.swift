@@ -1002,8 +1002,9 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
 
     private func frameCurrentMesh(aspect: Float? = nil, keepAngle: Bool = false) {
         guard let mesh else { return }
-        let plateCenter = SIMD3<Float>(volume.width * 0.5, volume.depth * 0.5, (mesh.maxZ - mesh.minZ) * 0.5)
-        let modelR = max(mesh.maxRadius, PartPlacement.reachMm(mesh, poses: poses, skipped: skipped), 18)
+        let shown = PartPlacement.framing(mesh, poses: poses, skipped: skipped)
+        let plateCenter = SIMD3<Float>(volume.width * 0.5, volume.depth * 0.5, shown.height * 0.5)
+        let modelR = max(shown.radius, 18)
         let resolvedAspect: Float = {
             if let aspect, aspect > 0.1 { return aspect }
             if let v = mtkView, v.drawableSize.width > 1, v.drawableSize.height > 1 {
@@ -2076,8 +2077,9 @@ private struct SoftwareModelViewport: View {
     }
 
     private func frameMesh() {
-        let plateCenter = SIMD3<Float>(volume.width * 0.5, volume.depth * 0.5, (mesh.maxZ - mesh.minZ) * 0.5)
-        let modelR = max(mesh.maxRadius, PartPlacement.reachMm(mesh, poses: poses, skipped: skipped))
+        let shown = PartPlacement.framing(mesh, poses: poses, skipped: skipped)
+        let plateCenter = SIMD3<Float>(volume.width * 0.5, volume.depth * 0.5, shown.height * 0.5)
+        let modelR = shown.radius
         camera.frame(center: plateCenter, radius: max(modelR * 1.15, min(volume.width, volume.depth) * 0.22))
     }
 }

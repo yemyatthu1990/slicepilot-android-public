@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -50,6 +52,8 @@ import world.yemyat.slicepilot.model.NextPlateAction
 import world.yemyat.slicepilot.model.NextPlateStore
 import world.yemyat.slicepilot.model.PackedTextModifiers
 import world.yemyat.slicepilot.model.PartCopies
+import world.yemyat.slicepilot.model.PartPlacement
+import world.yemyat.slicepilot.model.PlateMesh
 import world.yemyat.slicepilot.model.PrinterProfileMatcher
 import world.yemyat.slicepilot.model.ProjectPrintSettings
 import world.yemyat.slicepilot.model.ProjectSettingsReader
@@ -61,6 +65,7 @@ import world.yemyat.slicepilot.model.TextStamp
 import world.yemyat.slicepilot.model.TextStampMode
 import world.yemyat.slicepilot.model.ThreeMFPlate
 import world.yemyat.slicepilot.model.ThreeMFPlateReader
+import world.yemyat.slicepilot.model.fromSeveralFiles
 import world.yemyat.slicepilot.preview.SurfaceHit
 import world.yemyat.slicepilot.repo.CustomSlicePreset
 import world.yemyat.slicepilot.repo.CustomSlicePresetStore
@@ -68,12 +73,19 @@ import world.yemyat.slicepilot.repo.GcodeHistoryEntry
 import world.yemyat.slicepilot.repo.GcodeHistoryStore
 import world.yemyat.slicepilot.tracking.EventNotifier
 import java.io.File
+import java.io.IOException
 
 private const val DEMO_EMAIL = "demo@demo.com"
 private const val DEMO_PASSWORD = "demo"
 private const val DEMO_PRINTER_ID = "DEMO-CC2-001"
 private const val DEMO_MODEL_ASSET = "demo/test_cube.stl"
 private const val DEMO_MODEL_FILE = "test_cube.stl"
+
+/** What the preview keeps of a model that joins a plate already full of triangles. */
+private const val MIN_ADDED_TRIANGLES = 50_000
+
+/** Characters of the models' names that go into the name of a shared plate's G-code. */
+private const val MAX_PLATE_TITLE = 60
 
 class AppViewModel(
     private val cloud: ElegooCloudClient,
@@ -135,6 +147,19 @@ class AppViewModel(
 
     private val _mesh = MutableStateFlow<MeshData?>(null)
     val mesh: StateFlow<MeshData?> = _mesh.asStateFlow()
+
+    /**
+     * The files on the build plate, in the order the slicer loads them. The first one is
+     * [modelPath] and brings the print settings; the others were added to it ([addModel]). Empty
+     * until the first one has been read.
+     */
+    private val _plateFiles = MutableStateFlow<List<PlateFile>>(emptyList())
+    val plateFiles: StateFlow<List<PlateFile>> = _plateFiles.asStateFlow()
+
+    /** [modelPath] when nothing else is on the plate: a past slice can only bring one model back. */
+    private val soleModelPath: String?
+        get() = modelPath.takeIf { _plateFiles.value.size < 2 }
+
     private val _gcodePreview = MutableStateFlow<GcodePreview?>(null)
     val gcodePreview: StateFlow<GcodePreview?> = _gcodePreview.asStateFlow()
     private val _gcodeStats = MutableStateFlow<world.yemyat.slicepilot.model.GcodeStats?>(null)
@@ -178,7 +203,14 @@ class AppViewModel(
             ),
         )
         _modelError.value = ModelError(code, msg)
+        emptyPlate()
+    }
+
+    private fun emptyPlate() {
+        stopLoadingModel()
+        stopAddingModels()
         _mesh.value = null
+        _plateFiles.value = emptyList()
         _gcodePreview.value = null
         modelPath = null
         gcodePath = null
@@ -198,10 +230,7 @@ class AppViewModel(
             ),
         )
         _modelError.value = ModelError("E102", AppStrings.get(R.string.vm_unsupported_file_format, name))
-        _mesh.value = null
-        _gcodePreview.value = null
-        modelPath = null
-        gcodePath = null
+        emptyPlate()
     }
 
     private val _sliceProgress = MutableStateFlow(0f)
@@ -691,7 +720,7 @@ class AppViewModel(
         val existing = _partPoses.value?.takeIf { it.size == mesh.parts.size }
         val active = printedParts(mesh)
         _partPoses.value =
-            if (existing != null && mesh.parts.any { it.copyOf != null }) {
+            if (existing != null && (mesh.parts.any { it.copyOf != null } || mesh.parts.fromSeveralFiles)) {
                 PartCopies.blockPoses(mesh.parts, existing, active, plateW, plateH)
                     ?: world.yemyat.slicepilot.model.PartPlacement
                         .centerPartsOnPlate(mesh.parts, active, plateW, plateH, currentPoses = existing)
@@ -713,8 +742,8 @@ class AppViewModel(
 
     /**
      * The plate with piece [index] in [pose], for print setup to check before [setPartPose] makes
-     * it so. Null for an unknown piece, or when copies the app laid out would no longer fit next
-     * to each other (see [PartCopies.withPose]).
+     * it so. Null for an unknown piece, or when the copies and models the app laid out would no
+     * longer fit next to each other (see [PartCopies.withPose]).
      */
     fun layoutWithPose(
         index: Int,
@@ -727,9 +756,9 @@ class AppViewModel(
         return PartCopies.withPose(mesh.parts, poses, index, pose, printedParts(mesh), partsUserPlaced, plateW, plateH)
     }
 
-    /** True while the plate holds nothing but one part and its copies, where the app put them. */
-    val copiesLaidOutByApp: Boolean
-        get() = _mesh.value?.let { !partsUserPlaced && PartCopies.isOneFamily(it.parts, printedParts(it)) } ?: false
+    /** True while the plate holds nothing but loose pieces ([PartCopies.areLoose]), where the app put them. */
+    val laidOutByApp: Boolean
+        get() = _mesh.value?.let { !partsUserPlaced && PartCopies.areLoose(it.parts, printedParts(it)) } ?: false
 
     /** Pose one piece — rotate, mirror or move it on its own. Unknown index: nothing to do. */
     fun setPartPose(
@@ -829,7 +858,7 @@ class AppViewModel(
         _mesh.value = next
         val printed = printedParts(next)
         _partPoses.value =
-            if (!partsUserPlaced && PartCopies.isOneFamily(next.parts, printed)) {
+            if (!partsUserPlaced && PartCopies.areLoose(next.parts, printed)) {
                 PartCopies.blockPoses(next.parts, left, printed, plateW, plateH) ?: left
             } else {
                 left
@@ -849,6 +878,14 @@ class AppViewModel(
         val moved = _textStamps.value.map { it.copy(partIndex = partIndexFor(it)) }
         _textStamps.value = moved
         moved.forEach { rebuildTextStampMesh(it, debounceMs = 0L) }
+    }
+
+    /** Keep every stamp on its piece after the pieces were counted anew: [moved] has the index each has now. */
+    private fun renumberTextStamps(moved: List<Int?>) {
+        val stamps = _textStamps.value.map { it.copy(partIndex = moved.getOrNull(it.partIndex) ?: 0) }
+        _textStamps.value = stamps
+        // Still being wrapped onto the mesh from before: once more, on the one there is now.
+        stamps.filter { textMeshJobs[it.id]?.isActive == true }.forEach { rebuildTextStampMesh(it, debounceMs = 0L) }
     }
 
     /** Give piece [to] the text piece [from] carries. Each stamp can then be edited on its own. */
@@ -3879,7 +3916,7 @@ class AppViewModel(
 
         if (File(next.modelPath).isFile) {
             pendingInitialPlateIndex = next.nextPlateIndex
-            onModelPicked(next.modelPath)
+            onModelPicked(next.modelPath, toPlate = false)
         } else {
             _cloudMessage.value = AppStrings.get(R.string.vm_original_3mf_not_cached, next.nextPlateName)
             _screen.value = Screen.Home
@@ -4853,6 +4890,7 @@ class AppViewModel(
         if (_setupMaterial.value == null || opts.none { it.key == _setupMaterial.value }) {
             _setupMaterial.value = opts.firstOrNull()?.key
         }
+        _addingToPlate.value = false
         _screen.value = Screen.PrintSetup
     }
 
@@ -5471,13 +5509,30 @@ class AppViewModel(
         }
     }
 
-    fun requestLoadModel(path: String) {
-        if (_screen.value == Screen.Home) {
-            onModelPicked(path)
-        } else {
-            _pendingModelPath.value = path
+    /**
+     * A model that comes in from another app, or from a download that is done. On Home it is taken as
+     * it is; anywhere else the user is asked first - unless it was picked for the plate ([toPlate]),
+     * and the plate can still take it.
+     */
+    fun requestLoadModel(
+        path: String,
+        toPlate: Boolean = _addingToPlate.value,
+    ) {
+        // Files from other apps are copied, and reported from, a background thread.
+        viewModelScope.launch {
+            val screen = _screen.value
+            val browsing = screen == Screen.PrintSetup || AppTab.forScreen(screen) != null
+            when {
+                toPlate && browsing && canAddToPlate -> onModelPicked(path, toPlate = true)
+                screen == Screen.Home -> onModelPicked(path, toPlate = false)
+                else -> _pendingModelPath.value = path
+            }
         }
     }
+
+    /** There is a plate, and nothing is being made of it right now: another model can still join. */
+    val canAddToPlate: Boolean
+        get() = _plateFiles.value.isNotEmpty() && !_slicing.value && _screen.value != Screen.Printing
 
     fun confirmPendingModel() {
         val path = _pendingModelPath.value ?: return
@@ -5485,23 +5540,53 @@ class AppViewModel(
         if (_screen.value == Screen.Printing) {
             cancelPrint()
         }
-        onModelPicked(path)
+        onModelPicked(path, toPlate = false)
     }
 
     fun dismissPendingModel() {
         _pendingModelPath.value = null
     }
 
+    /** The model that came in from outside joins the plate instead of replacing what is on it. */
+    fun addPendingModel() {
+        val path = _pendingModelPath.value ?: return
+        _pendingModelPath.value = null
+        onModelPicked(path, toPlate = true)
+    }
+
     /**
-     * Pick a file as *the* model. A printer has to exist first: with none connected the pick
-     * stops at the [askPrinterForModel] dialog and nothing is loaded, because a model sitting
-     * on Home with a "Connect your printer" block under it — and no way to print it — is a
-     * dead end the user has to undo. Answering the ask selects it (see [onConnectForPrint]).
+     * True while the user is out looking for another model for the plate: the next one picked, from
+     * wherever, joins what is on it.
      */
-    fun onModelPicked(path: String) {
+    private val _addingToPlate = MutableStateFlow(false)
+    val addingToPlate: StateFlow<Boolean> = _addingToPlate.asStateFlow()
+
+    /** "Add another model": back to the model search, with the plate kept as it is. */
+    fun findModelToAdd() {
+        if (_plateFiles.value.isEmpty()) return
+        _addingToPlate.value = true
+        _screen.value = Screen.Home
+        EventNotifier.trackEvent("add_model_opened", mapOf("models" to _plateFiles.value.size))
+    }
+
+    /**
+     * Pick a file as *the* model, or as one more for the plate while [addingToPlate]. A printer has
+     * to exist first: with none connected the pick stops at the [askPrinterForModel] dialog and
+     * nothing is loaded, because a model sitting on Home with a "Connect your printer" block under
+     * it — and no way to print it — is a dead end the user has to undo. Answering the ask selects
+     * it (see [onConnectForPrint]).
+     *
+     * A download passes the [toPlate] it was started with: by the time it is done, the user may have
+     * gone back to the plate, and that is no reason to replace it.
+     */
+    fun onModelPicked(
+        path: String,
+        toPlate: Boolean = _addingToPlate.value,
+    ) {
         var file = File(path)
+        val adding = toPlate && _plateFiles.value.isNotEmpty()
         if (!file.exists()) {
-            reportUnsupportedFormat(file.name)
+            if (adding) refuseModel(file) else reportUnsupportedFormat(file.name)
             return
         }
 
@@ -5518,10 +5603,14 @@ class AppViewModel(
         }
 
         if (ext != "stl" && ext != "3mf") {
-            reportUnsupportedFormat(file.name)
+            if (adding) refuseModel(file) else reportUnsupportedFormat(file.name)
             return
         }
 
+        if (adding) {
+            addModel(file)
+            return
+        }
         if (selectedPrinter == null || _config.value.printer == null) {
             _askPrinterForModel.value = file.absolutePath
             return
@@ -5535,7 +5624,7 @@ class AppViewModel(
      * import is a small preview — feedback was "not clear if the file uploaded or not") and
      * the preview parse starts. Only called once a printer to print it on is settled on.
      */
-    private fun selectModel(file: File) {
+    private fun selectModel(picked: File) {
         abandonSlice()
         resetModelTransform()
         clearTextStamps()
@@ -5545,6 +5634,10 @@ class AppViewModel(
         _amsSlotOverrides.value = emptyMap()
         _multiColourEnabled.value = amsCapablePrinter()
         _screen.value = Screen.Home
+        val file = keepForPlate(picked)
+        loadJob?.cancel()
+        stopAddingModels()
+        _plateFiles.value = emptyList()
         val ext = file.extension.lowercase()
         EventNotifier.trackEvent(
             "model_selected",
@@ -5555,101 +5648,462 @@ class AppViewModel(
             ),
         )
         modelPath = file.absolutePath
-        viewModelScope.launch {
-            _modelLoading.value = true
-            _modelLoadProgress.value = null
-            try {
-                val t0 = android.os.SystemClock.elapsedRealtime()
-                val m =
-                    withContext(Dispatchers.Default) {
-                        // Native libslic3r readers + quadric decimation; Kotlin fallback.
-                        NativeLib.parsePreviewMesh(
-                            file.absolutePath,
-                            MeshDecimator.MAX_PREVIEW_TRIANGLES,
-                            onProgress = { _modelLoadProgress.value = it },
-                        ) ?: ModelParser.parse(file)
-                    }
-                android.util.Log.i(
-                    "ModelPreview",
-                    "parse ${file.name}: ${android.os.SystemClock.elapsedRealtime() - t0}ms " +
-                        "tris=${m.indices.size / 3} verts=${m.positions.size / 3}",
-                )
-                if (m.positions.isEmpty() || !m.hasFiniteBounds) {
-                    reportUnsupportedFormat(file.name)
-                } else {
-                    EventNotifier.trackEvent(
-                        "model_loaded",
-                        mapOf(
-                            "name" to file.name,
-                            "format" to ext,
-                            "size_bytes" to file.length(),
-                            "vertices" to (m.positions.size / 3),
-                            "triangles" to (m.indices.size / 3),
-                        ),
-                    )
-                    val plates =
-                        if (ext == "3mf" && m.parts.size > 1) {
-                            withContext(Dispatchers.Default) { ThreeMFPlateReader.read(file, m.parts.size) }
-                        } else {
-                            emptyList()
-                        }
-                    // Print setup keeps showing the previous model until this one is read, and
-                    // lays that out again. None of it is about the new model.
-                    clearPartPoses()
-                    _modelPlates.value = plates
-                    if (plates.size > 1) {
-                        val initialIdx = pendingInitialPlateIndex?.takeIf { it in plates.indices } ?: 0
-                        pendingInitialPlateIndex = null
-                        val activePlate = plates[initialIdx]
-                        _selectedPlateIndex.value = initialIdx
-                        _partsSkipped.value = m.parts.indices.filterTo(HashSet()) { it !in activePlate.partIndices }
-                        _selectedPart.value = activePlate.partIndices.minOrNull() ?: 0
-                        EventNotifier.trackEvent(
-                            "model_multi_plate_detected",
-                            mapOf("plates" to plates.size.toString(), "parts" to m.parts.size.toString()),
-                        )
+        loadJob =
+            viewModelScope.launch {
+                _modelLoading.value = true
+                _modelLoadProgress.value = null
+                try {
+                    val m = readMesh(file, MeshDecimator.MAX_PREVIEW_TRIANGLES) { _modelLoadProgress.value = it }
+                    if (m.positions.isEmpty() || !m.hasFiniteBounds) {
+                        reportUnsupportedFormat(file.name)
                     } else {
-                        pendingInitialPlateIndex = null
-                        _selectedPlateIndex.value = null
-                    }
-                    _mesh.value = m
-                    val settings = withContext(Dispatchers.Default) { ProjectSettingsReader.read(file) }
-                    applyProjectPrintSettings(settings)
-                    if (ext == "3mf" && NativeLib.isLoaded) {
-                        val inspected =
-                            withContext(Dispatchers.Default) {
-                                var parsed: ModelFilamentInfo? = null
-                                // Retry briefly if the file is still finishing flush to cache.
-                                repeat(3) { attempt ->
-                                    if (parsed != null) return@repeat
-                                    val raw = runCatching { NativeLib.nativeInspectModel(file.absolutePath) }.getOrNull()
-                                    parsed = MultiColourMapping.parseInspectJson(raw, m.triExtruders)
-                                    if (parsed == null && attempt < 2) delay(150L)
-                                }
-                                parsed
-                            }
-                        if (modelPath == file.absolutePath) {
-                            _modelFilamentInfo.value = inspected
-                            if (inspected?.isMultiColour == true) {
-                                _multiColourEnabled.value = amsCapablePrinter()
-                                EventNotifier.trackEvent(
-                                    "model_multi_colour_detected",
-                                    mapOf(
-                                        "filaments" to inspected.filaments.size,
-                                        "used" to inspected.usedFilaments.size,
-                                        "ams_capable" to amsCapablePrinter(),
-                                    ),
-                                )
-                            }
+                        EventNotifier.trackEvent(
+                            "model_loaded",
+                            mapOf(
+                                "name" to file.name,
+                                "format" to ext,
+                                "size_bytes" to file.length(),
+                                "vertices" to (m.positions.size / 3),
+                                "triangles" to (m.indices.size / 3),
+                            ),
+                        )
+                        val plates = readPlates(file, m)
+                        // Print setup keeps showing the previous model until this one is read, and
+                        // lays that out again. None of it is about the new model.
+                        clearPartPoses()
+                        _modelPlates.value = plates
+                        if (plates.size > 1) {
+                            val initialIdx = pendingInitialPlateIndex?.takeIf { it in plates.indices } ?: 0
+                            pendingInitialPlateIndex = null
+                            val activePlate = plates[initialIdx]
+                            _selectedPlateIndex.value = initialIdx
+                            _partsSkipped.value = m.parts.indices.filterTo(HashSet()) { it !in activePlate.partIndices }
+                            _selectedPart.value = activePlate.partIndices.minOrNull() ?: 0
+                            EventNotifier.trackEvent(
+                                "model_multi_plate_detected",
+                                mapOf("plates" to plates.size.toString(), "parts" to m.parts.size.toString()),
+                            )
+                        } else {
+                            pendingInitialPlateIndex = null
+                            _selectedPlateIndex.value = null
+                        }
+                        _plateFiles.value = listOf(PlateFile(file.absolutePath, m, plates = plates))
+                        _mesh.value = m
+                        val settings = withContext(Dispatchers.Default) { ProjectSettingsReader.read(file) }
+                        applyProjectPrintSettings(settings)
+                        val inspected = readFilaments(file, m)
+                        _plateFiles.value = _plateFiles.value.map { it.copy(filaments = inspected) }
+                        _modelFilamentInfo.value = inspected
+                        if (inspected?.isMultiColour == true) {
+                            _multiColourEnabled.value = amsCapablePrinter()
+                            EventNotifier.trackEvent(
+                                "model_multi_colour_detected",
+                                mapOf(
+                                    "filaments" to inspected.filaments.size,
+                                    "used" to inspected.usedFilaments.size,
+                                    "ams_capable" to amsCapablePrinter(),
+                                ),
+                            )
                         }
                     }
+                } catch (e: CancellationException) {
+                    // Another model took its place, or it was discarded: nothing here is about it any more.
+                    throw e
+                } catch (t: Throwable) {
+                    reportModelLoadError("parse", t)
                 }
-            } catch (t: Throwable) {
-                reportModelLoadError("parse", t)
+                _modelLoading.value = false
+                _modelLoadProgress.value = null
             }
-            _modelLoading.value = false
-            _modelLoadProgress.value = null
+    }
+
+    /** The model being read by [selectModel]. */
+    private var loadJob: Job? = null
+
+    private fun stopLoadingModel() {
+        loadJob?.cancel()
+        _modelLoading.value = false
+        _modelLoadProgress.value = null
+    }
+
+    /** The mesh of [file] for the preview, simplified to [maxTriangles]. */
+    private suspend fun readMesh(
+        file: File,
+        maxTriangles: Int,
+        onProgress: (Int) -> Unit,
+    ): MeshData {
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        val mesh =
+            withContext(Dispatchers.Default) {
+                // Native libslic3r readers + quadric decimation; Kotlin fallback.
+                NativeLib.parsePreviewMesh(
+                    file.absolutePath,
+                    maxTriangles,
+                    onProgress = { if (isActive) onProgress(it) },
+                ) ?: ModelParser.parse(file)
+            }
+        android.util.Log.i(
+            "ModelPreview",
+            "parse ${file.name}: ${android.os.SystemClock.elapsedRealtime() - t0}ms " +
+                "tris=${mesh.indices.size / 3} verts=${mesh.positions.size / 3}",
+        )
+        return mesh
+    }
+
+    /** The build plates [file] defines, empty for an STL and for a file with a single part. */
+    private suspend fun readPlates(
+        file: File,
+        mesh: MeshData,
+    ): List<ThreeMFPlate> {
+        if (!file.extension.equals("3mf", ignoreCase = true) || mesh.parts.size < 2) return emptyList()
+        return withContext(Dispatchers.Default) { ThreeMFPlateReader.read(file, mesh.parts.size) }
+    }
+
+    /** The filaments [file] lists and which of them it uses, or null when it says nothing about them. */
+    private suspend fun readFilaments(
+        file: File,
+        mesh: MeshData,
+    ): ModelFilamentInfo? {
+        if (!file.extension.equals("3mf", ignoreCase = true) || !NativeLib.isLoaded) return null
+        return withContext(Dispatchers.Default) {
+            var parsed: ModelFilamentInfo? = null
+            // Retry briefly if the file is still finishing flush to cache.
+            repeat(3) { attempt ->
+                if (parsed != null) return@repeat
+                val raw = runCatching { NativeLib.nativeInspectModel(file.absolutePath) }.getOrNull()
+                parsed = MultiColourMapping.parseInspectJson(raw, mesh.triExtruders)
+                if (parsed == null && attempt < 2) delay(150L)
+            }
+            parsed
         }
+    }
+
+    // ---- Several models on one plate ----
+
+    /** Another model on its way to the plate, for print setup to show. */
+    data class AddingModel(
+        val name: String,
+        /** 0..100 parse progress, null before the first update. */
+        val progress: Int? = null,
+    )
+
+    private val _addingModel = MutableStateFlow<AddingModel?>(null)
+    val addingModel: StateFlow<AddingModel?> = _addingModel.asStateFlow()
+
+    /** Models joining or leaving the plate. They take turns, each working on what the one before left. */
+    private var plateJobs = emptyList<Job>()
+
+    /** Files being read by [addModel], which nothing may overwrite either (see [keepForPlate]). */
+    private val joiningPaths = ArrayList<String>()
+
+    private fun stopAddingModels() {
+        plateJobs.forEach { it.cancel() }
+        plateJobs = emptyList()
+        joiningPaths.clear()
+        _addingModel.value = null
+        _addingToPlate.value = false
+    }
+
+    private fun changePlate(change: suspend () -> Unit) {
+        val running = plateJobs.filter { it.isActive }
+        val first = loadJob
+        plateJobs =
+            running +
+            viewModelScope.launch {
+                first?.join()
+                running.joinAll()
+                change()
+            }
+    }
+
+    /**
+     * Put [picked] on the plate next to what is there, and select it. The plate keeps its layout,
+     * its print settings and all that was done to it: like in OrcaSlicer, a file that is added
+     * brings its parts and their colours. When it can't be read the plate stays as it is.
+     */
+    private fun addModel(picked: File) {
+        val file = keepForPlate(picked)
+        joiningPaths += file.absolutePath
+        _addingToPlate.value = false
+        if (_addingModel.value == null) _addingModel.value = AddingModel(file.nameWithoutExtension)
+        openPrintSetup()
+        changePlate {
+            _addingModel.value = AddingModel(file.nameWithoutExtension)
+            try {
+                val shown = _mesh.value?.let { it.indices.size / 3 } ?: 0
+                val mesh =
+                    readMesh(file, (MeshDecimator.MAX_PREVIEW_TRIANGLES - shown).coerceAtLeast(MIN_ADDED_TRIANGLES)) {
+                        _addingModel.value = AddingModel(file.nameWithoutExtension, it)
+                    }
+                if (mesh.positions.isEmpty() || !mesh.hasFiniteBounds) throw IOException("nothing to print in it")
+                val added = PlateFile(file.absolutePath, mesh, readFilaments(file, mesh), readPlates(file, mesh))
+                if (!joinPlate(added)) {
+                    _cloudMessage.value = AppStrings.get(R.string.vm_too_many_parts, PartCopies.MAX_PARTS)
+                    deleteImported(file.absolutePath)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                refuseModel(file, t)
+            }
+            joiningPaths -= file.absolutePath
+            _addingModel.value = null
+        }
+    }
+
+    /** [file] can't be added. The plate stays as it is, and so does the search for another model. */
+    private fun refuseModel(
+        file: File,
+        reason: Throwable? = null,
+    ) {
+        val details = mapOf("format" to file.extension.lowercase(), "models" to _plateFiles.value.size)
+        if (reason != null) {
+            EventNotifier.trackError("model_add_failed", reason, details)
+        } else {
+            EventNotifier.trackEvent("model_add_rejected", details)
+        }
+        _cloudMessage.value = AppStrings.get(R.string.vm_model_not_added, file.name)
+        deleteImported(file.absolutePath)
+    }
+
+    /** Adds [file] to the plate. False, and nothing changes, when that makes more pieces than one print can hold. */
+    private suspend fun joinPlate(file: PlateFile): Boolean {
+        while (true) {
+            val mesh = _mesh.value ?: return true
+            val before = _plateFiles.value
+            if (mesh.partsForRendering.size + file.mesh.partsForRendering.size > PartCopies.MAX_PARTS) return false
+            val files = before + file
+            val filaments = PlateFilaments(files)
+            val change =
+                withContext(Dispatchers.Default) {
+                    PlateMesh.rebuild(mesh.partsForRendering, filaments.sources(files)) { it }
+                }
+            // A copy made or taken off in the meantime is not in there yet.
+            if (_mesh.value !== mesh || _plateFiles.value !== before) continue
+            placeAddedModel(mesh, files, filaments, change)
+            return true
+        }
+    }
+
+    /** The last of [files] has joined the plate: [change] is the new plate, [before] the mesh it had. */
+    private fun placeAddedModel(
+        before: MeshData,
+        files: List<PlateFile>,
+        filaments: PlateFilaments,
+        change: PlateMesh.Change,
+    ) {
+        val (plateW, plateH) = plateSize()
+        val parts = change.mesh.parts
+        val own = parts.indices.filter { parts[it].file == files.lastIndex }
+        // Of a file with several build plates the first one, as when it is opened on its own.
+        val firstPlate = files.last().plates.takeIf { it.size > 1 }?.firstOrNull { it.partIndices.isNotEmpty() }
+        val added = firstPlate?.partIndices?.mapTo(HashSet()) { own.first() + it } ?: own.toHashSet()
+        val skipped = _partsSkipped.value.mapNotNullTo(HashSet()) { change.moved.getOrNull(it) }
+
+        val wasOnePiece = before.partsForRendering.size < 2
+        val handPlaced = !allowModelShift()
+        val was =
+            if (wasOnePiece) {
+                listOf(_modelTransform.value.toPreviewTransform())
+            } else {
+                _partPoses.value?.takeIf { it.size == before.parts.size }
+            }
+        val standing =
+            if (was != null) {
+                val poses = MutableList(parts.size) { world.yemyat.slicepilot.preview.ModelTransform() }
+                was.forEachIndexed { i, pose -> change.moved[i]?.let { poses[it] = pose } }
+                poses
+            } else {
+                val old = parts.indices.filterTo(HashSet()) { it !in skipped && it !in own }
+                PartPlacement.centerPartsOnPlate(parts, old, plateW, plateH)
+            }
+        val laidOut = PartPlacement.centerPartsOnPlate(parts, added, plateW, plateH, currentPoses = standing)
+        val printed = parts.indices.filterTo(HashSet()) { it !in skipped && (it !in own || it in added) }
+        val placed = PartCopies.placeModel(parts, laidOut, added, printed, handPlaced, plateW, plateH)
+
+        val wasMultiColour = _modelFilamentInfo.value?.isMultiColour == true
+        forgetSlice()
+        _plateFiles.value = files
+        _mesh.value = change.mesh
+        _partPoses.value = placed ?: laidOut
+        _partsSkipped.value = skipped + if (placed != null) own - added else own
+        // Packed again for lack of a free spot: the layout is the app's from here on.
+        partsUserPlaced =
+            handPlaced && was != null && was.indices.all { i -> change.moved[i]?.let { _partPoses.value?.get(it) == was[i] } ?: true }
+        _selectedPart.value = added.min()
+        val activePlate = _selectedPlateIndex.value ?: 0
+        _modelPlates.value =
+            _modelPlates.value.mapIndexed { i, plate ->
+                val kept = plate.partIndices.mapNotNullTo(HashSet()) { change.moved.getOrNull(it) }
+                plate.copy(partIndices = if (i == activePlate) kept + added else kept)
+            }
+        _modelFilamentInfo.value = filaments.info
+        if (!wasMultiColour && filaments.info?.isMultiColour == true) _multiColourEnabled.value = amsCapablePrinter()
+        if (wasOnePiece) moveTextStamps { 0 } else renumberTextStamps(change.moved)
+        if (placed == null) {
+            _cloudMessage.value = AppStrings.get(R.string.vm_no_room_for_model, files.last().title)
+        }
+        EventNotifier.trackEvent(
+            "model_added_to_plate",
+            mapOf(
+                "format" to File(files.last().path).extension.lowercase(),
+                "models" to files.size,
+                "parts" to parts.size,
+                "fits" to (placed != null),
+                "multi_colour" to (filaments.info?.isMultiColour == true),
+            ),
+        )
+    }
+
+    /**
+     * Take one of [plateFiles] off the plate again, with its copies and the text on them. When the
+     * first one goes, the next takes its place and brings its print settings, as if it had been
+     * opened on its own.
+     */
+    fun removeFromPlate(file: Int) {
+        val gone = _plateFiles.value.takeIf { it.size > 1 }?.getOrNull(file) ?: return
+        changePlate {
+            while (true) {
+                val mesh = _mesh.value ?: break
+                val before = _plateFiles.value
+                val index = before.indexOf(gone)
+                if (index < 0 || before.size < 2) break
+                val left = before - gone
+                val filaments = PlateFilaments(left)
+                val change =
+                    withContext(Dispatchers.Default) {
+                        PlateMesh.rebuild(mesh.partsForRendering, filaments.sources(left)) { PartCopies.indexAfterRemoval(it, index) }
+                    }
+                if (_mesh.value !== mesh || _plateFiles.value !== before) continue
+                closeUpPlate(before, index, filaments, change)
+                if (index == 0) {
+                    val settings = withContext(Dispatchers.Default) { ProjectSettingsReader.read(File(left.first().path)) }
+                    applyProjectPrintSettings(settings)
+                }
+                break
+            }
+        }
+    }
+
+    /** Other models on the plate than the ones that were sliced. */
+    private fun forgetSlice() {
+        _gcodePreview.value = null
+        _gcodeStats.value = null
+        gcodePath = null
+    }
+
+    /** File [index] of [before] has left the plate: [change] is the plate without it. */
+    private fun closeUpPlate(
+        before: List<PlateFile>,
+        index: Int,
+        filaments: PlateFilaments,
+        change: PlateMesh.Change,
+    ) {
+        val (plateW, plateH) = plateSize()
+        val left = before.filterIndexed { i, _ -> i != index }
+        val parts = change.mesh.partsForRendering
+
+        fun moved(part: Int): Int? = change.moved.getOrNull(part)
+
+        _textStamps.value.filter { moved(it.partIndex) == null }.forEach { removeTextStamp(it.id) }
+        val poses =
+            _partPoses.value?.takeIf { it.size == change.moved.size }?.let { was ->
+                val next = MutableList(parts.size) { world.yemyat.slicepilot.preview.ModelTransform() }
+                was.forEachIndexed { i, pose -> moved(i)?.let { next[it] = pose } }
+                next
+            }
+        val selected = moved(_selectedPart.value)
+        val firstPlates = left.first().plates
+        val skipped = _partsSkipped.value.mapNotNullTo(HashSet()) { moved(it) }
+        if (skipped.size == parts.size) {
+            // Only what is gone was going to be printed.
+            val shown = firstPlates.takeIf { it.size > 1 }?.firstOrNull { it.partIndices.isNotEmpty() }?.partIndices
+            skipped -= shown ?: parts.indices.filter { parts[it].file == 0 }.toSet()
+        }
+        val printed = parts.indices.filterTo(HashSet()) { it !in skipped }
+
+        forgetSlice()
+        modelPath = left.first().path
+        _plateFiles.value = left
+        _mesh.value = change.mesh
+        if (parts.size < 2) {
+            val pose = poses?.single() ?: world.yemyat.slicepilot.preview.ModelTransform()
+            setModelTransform(if (partsUserPlaced) pose else pose.copy(offsetX = 0f, offsetY = 0f))
+            clearPartPoses()
+            clearModelPlates()
+            moveTextStamps { -1 }
+        } else {
+            _partPoses.value =
+                if (poses == null || partsUserPlaced) poses else PartCopies.closeUp(parts, poses, printed, plateW, plateH)
+            _partsSkipped.value = skipped
+            _selectedPart.value = selected ?: printed.min()
+            if (index == 0) {
+                val shown = firstPlates.indexOfFirst { plate -> printed.all { parts[it].file != 0 || parts[it].copyOf != null || it in plate.partIndices } }
+                _selectedPlateIndex.value = shown.takeIf { it >= 0 && firstPlates.size > 1 }
+                val others = printed.filter { parts[it].file != 0 || parts[it].copyOf != null }
+                _modelPlates.value =
+                    firstPlates.mapIndexed { i, plate ->
+                        if (i == shown.coerceAtLeast(0)) plate.copy(partIndices = plate.partIndices + others) else plate
+                    }
+            } else {
+                _modelPlates.value =
+                    _modelPlates.value.map { it.copy(partIndices = it.partIndices.mapNotNullTo(HashSet()) { part -> moved(part) }) }
+            }
+            renumberTextStamps(change.moved)
+        }
+
+        val filamentNow = PlateFilaments(before).movedTo(filaments) { PartCopies.indexAfterRemoval(it, index) }
+        _modelFilamentInfo.value = filaments.info
+        _amsSlotOverrides.value =
+            _amsSlotOverrides.value.mapNotNull { (filament, slot) -> filamentNow[filament]?.let { it to slot } }.toMap()
+        _textStamps.value =
+            _textStamps.value.map { if (it.extruder > 0) it.copy(extruder = (filamentNow[it.extruder - 1] ?: -1) + 1) else it }
+        val path = before[index].path
+        // Its next build plate may be waiting to be printed.
+        if (path != _nextPlateAfterPrint.value?.modelPath) deleteImported(path)
+        EventNotifier.trackEvent("model_removed_from_plate", mapOf("models" to left.size, "parts" to parts.size))
+    }
+
+    /** Width and depth of the printer's plate, as print setup shows it. */
+    private fun plateSize(): Pair<Float, Float> {
+        val volume = printVolumeForProfile(context, _config.value.printer.orEmpty())
+        return (volume?.first ?: 256f) to (volume?.second ?: 256f)
+    }
+
+    /**
+     * Where [picked] is kept while it is on the plate. Imports and downloads land under their own
+     * name in one folder each, where the next "cube.stl" takes the place of the one the slicer
+     * still has to read.
+     */
+    private fun keepForPlate(picked: File): File {
+        val path = picked.absolutePath
+        val kept = File(cacheDir, "plate")
+        if (!path.startsWith("${cacheDir.absolutePath}/") || path.startsWith("${kept.absolutePath}/") || isDemoModel(path)) return picked
+        return moveToPlateFolder(picked)
+    }
+
+    private fun moveToPlateFolder(file: File): File {
+        val inUse = _plateFiles.value.map { it.path } + joiningPaths + listOfNotNull(modelPath, _nextPlateAfterPrint.value?.modelPath)
+        val target =
+            generateSequence(0) { it + 1 }
+                .map { File(cacheDir, "plate/$it/${file.name}") }
+                .first { it.absolutePath !in inUse }
+        target.parentFile?.mkdirs()
+        return if (file.renameTo(target)) target else file
+    }
+
+    /** The library is about to delete the model at [path]. One that is on the plate moves out first and stays there. */
+    fun keepWhatLibraryDeletes(path: String) {
+        if (path != modelPath && _plateFiles.value.none { it.path == path }) return
+        val kept = moveToPlateFolder(File(path)).absolutePath
+        if (modelPath == path) modelPath = kept
+        _plateFiles.value = _plateFiles.value.map { if (it.path == path) it.copy(path = kept) else it }
+    }
+
+    /** Deletes an imported model that is not on the plate any more. The library's files and the demo cube stay. */
+    private fun deleteImported(path: String) {
+        if (isDemoModel(path) || ownedByLibrary(path) || _plateFiles.value.any { it.path == path }) return
+        runCatching { File(path).delete() }
     }
 
     @Volatile private var demoModelLoading = false
@@ -5681,19 +6135,22 @@ class AppViewModel(
     }
 
     /**
-     * Forget the working model. With [discardFiles] the imported copy (and any g-code cut from
-     * it) is deleted too, which is what "discard" has to mean: the cache used to keep every
-     * file the app ever opened, because nothing else ever removed one. Files the library owns
+     * Forget the working model, and whatever else is on the plate. With [discardFiles] the imported
+     * copies (and any g-code cut from them) are deleted too, which is what "discard" has to mean:
+     * the cache used to keep every file the app ever opened, because nothing else ever removed one. Files the library owns
      * ([world.yemyat.slicepilot.repo.FavoritesStore] adopts them instead of copying) and the
      * demo cube stay on disk.
      */
     fun clearModel(discardFiles: Boolean = false) {
-        val model = modelPath
+        val models = (listOfNotNull(modelPath) + _plateFiles.value.map { it.path } + joiningPaths).distinct()
         val gcode = gcodePath
+        stopLoadingModel()
+        stopAddingModels()
         _profileOnly.value = false
         slicedForProfile = null
         modelPath = null
         _mesh.value = null
+        _plateFiles.value = emptyList()
         _modelFilamentInfo.value = null
         clearModelPlates()
         _amsSlotOverrides.value = emptyMap()
@@ -5708,10 +6165,7 @@ class AppViewModel(
                 .remove("last_model_path")
                 .remove("last_gcode_path")
                 .apply()
-            model
-                ?.takeUnless { isDemoModel(it) }
-                ?.takeUnless { ownedByLibrary(it) }
-                ?.let { runCatching { File(it).delete() } }
+            models.forEach(::deleteImported)
             // The G-code history keeps its own copies, so a discard must not take the
             // slice with it; only a stray g-code still sitting in the cache goes.
             gcode
@@ -5814,8 +6268,8 @@ class AppViewModel(
         e.apply()
     }
 
-    private fun safeGcodeName(modelPath: String?): String {
-        val base = modelPath?.let { File(it).nameWithoutExtension }?.trim().orEmpty()
+    private fun safeGcodeName(title: String?): String {
+        val base = title?.trim().orEmpty()
         val cleaned =
             base
                 .ifBlank { "model" }
@@ -5826,7 +6280,16 @@ class AppViewModel(
     }
 
     val suggestedGcodeName: String
-        get() = safeGcodeName(modelPath)
+        get() = safeGcodeName(plateTitle())
+
+    /** The names of all the models this print puts on the plate, in about the length of one. */
+    private fun plateTitle(): String? {
+        val files = _plateFiles.value
+        if (files.size < 2) return modelPath?.let { File(it).nameWithoutExtension }
+        val printed = _mesh.value?.let { mesh -> printedParts(mesh).mapTo(HashSet()) { mesh.parts[it].file } }.orEmpty()
+        val titles = files.filterIndexed { i, _ -> printed.isEmpty() || i in printed }.map { it.title }
+        return titles.distinct().joinToString("_").take(MAX_PLATE_TITLE).trimEnd { it == '_' || it.isWhitespace() || it.isHighSurrogate() }
+    }
 
     fun startSlice(
         bedType: String? = null,
@@ -5856,6 +6319,7 @@ class AppViewModel(
                 support != null -> arrayOf(filament, support.profile)
                 else -> arrayOf(filament)
             }
+        val plateFiles = _plateFiles.value
         val out = File(cacheDir, suggestedGcodeName).absolutePath
         val jobId = (++sliceGeneration).toLong()
         activeSliceJobId = jobId
@@ -5879,6 +6343,7 @@ class AppViewModel(
                 "bed_type" to bedType.orEmpty(),
                 "auto_print" to autoPrint,
                 "output" to out,
+                "models" to plateFiles.size.coerceAtLeast(1),
             ),
         )
         val overrides =
@@ -6030,6 +6495,8 @@ class AppViewModel(
                     ),
                 partPoseRows = partPoseRows(),
                 partPoseCount = _partPoses.value?.size ?: 0,
+                addedModels = plateFiles.drop(1).map { it.path },
+                fileFilaments = if (plateFiles.size > 1 && multiColourActive) PlateFilaments(plateFiles).places else emptyList(),
                 allowModelShift = allowModelShift(),
                 textModifiers =
                     PackedTextModifiers.from(_textStamps.value) { fontId ->
@@ -6141,7 +6608,9 @@ class AppViewModel(
 
     fun goBack() {
         when (_screen.value) {
-            Screen.Home -> {}
+            Screen.Home -> {
+                if (_addingToPlate.value) openPrintSetup()
+            }
 
             Screen.Library -> {
                 _screen.value = Screen.Home
@@ -6206,7 +6675,7 @@ class AppViewModel(
         }
         openPreviewFromPaths(
             gcodePath ?: prefs.getString("last_gcode_path", null),
-            modelPath ?: prefs.getString("last_model_path", null),
+            if (modelPath != null) soleModelPath else prefs.getString("last_model_path", null),
             returnTo,
         )
     }
@@ -6227,11 +6696,10 @@ class AppViewModel(
         }
 
         this.gcodePath = gcodeFile.absolutePath
-        val modelFile = modelPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
-        if (modelFile != null) {
-            this.modelPath = modelFile.absolutePath
-        }
-        persistSliceResult(this.gcodePath, this.modelPath)
+        val slicedFrom = modelPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }?.absolutePath
+        // Never in place of the model that is loaded: the plate would show one file and slice another.
+        if (this.modelPath == null) this.modelPath = slicedFrom
+        persistSliceResult(this.gcodePath, slicedFrom ?: soleModelPath)
 
         viewModelScope.launch {
             _modelLoading.value = true
@@ -6354,7 +6822,7 @@ class AppViewModel(
                     val wasActiveJob = activeSliceJobId == s.jobId
                     if (wasActiveJob) activeSliceJobId = 0L
                     val finishedGcodePath = s.gcodePath
-                    val finishedModelPath = modelPath
+                    val finishedModelPath = soleModelPath
                     val autoPrint = s.autoPrint
                     // Ensure Preview always has a non-null GcodePreview so MainActivity never bounces
                     // Screen.Preview back to Home, and switch screens immediately without blocking on
@@ -7424,7 +7892,7 @@ class AppViewModel(
         if (wasDemo) {
             EventNotifier.trackEvent("demo_mode_disabled")
             if (modelPath == File(cacheDir, DEMO_MODEL_FILE).absolutePath) {
-                clearModel()
+                if (_plateFiles.value.size > 1) removeFromPlate(0) else clearModel()
             }
             if (_selectedPrinterId.value == DEMO_PRINTER_ID || _selectedPrinter.value?.cloudPrinter?.id == DEMO_PRINTER_ID) {
                 _selectedPrinter.value = null

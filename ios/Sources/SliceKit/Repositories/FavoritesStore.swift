@@ -34,6 +34,9 @@ public final class FavoritesStore: ObservableObject {
     /// Compose: `val entries: StateFlow<List<FavoriteModel>>`.
     @Published public private(set) var entries: [FavoriteModel]
 
+    /// Told the path of a kept file right before it is deleted, for whoever still needs it.
+    public var beforeDelete: ((String) -> Void)?
+
     public init(directory: URL = FavoritesStore.defaultDirectory) {
         let fm = FileManager.default
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -111,6 +114,7 @@ public final class FavoritesStore: ObservableObject {
         entries = entries.filter { $0.id != id }
         writeManifest()
         guard deleteFile else { return }
+        beforeDelete?(entry.path)
         try? FileManager.default.removeItem(atPath: entry.path)
         if let thumbPath = entry.thumbPath { try? FileManager.default.removeItem(atPath: thumbPath) }
     }

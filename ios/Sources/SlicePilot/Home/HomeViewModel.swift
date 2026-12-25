@@ -31,6 +31,9 @@ final class HomeViewModel: ObservableObject {
     @Published var parsedMesh: MeshData?
     @Published var inspectedFilamentJson: String?
 
+    /// The model in ``modelPath`` being read; what comes after it (more models for the plate) waits for this.
+    private(set) var loading: Task<Void, Never>?
+
     /// `AppViewModel.selectedPrinterState`, `AppViewModel.printStatus` and
     /// `AppViewModel.demoModeState` — Home reads the printer trio, but the printer group is owned by
     /// `PrinterViewModel` (see `printer`), so these are forwards rather than a second copy: Home's
@@ -143,6 +146,7 @@ final class HomeViewModel: ObservableObject {
     /// owned by the storage layer (Phase 2), so the port drops the state that refers to it and
     /// ends the print session; the deletion follows when the storage port owns the path.
     func discardModel() {
+        loading?.cancel()
         modelPath = nil
         modelLoading = false
         modelLoadProgress = nil
@@ -178,13 +182,9 @@ final class HomeViewModel: ObservableObject {
         route = .localFilePicker
     }
 
-    /// What the picker hands back. Kotlin stores the copied path in `modelPath` and starts the
-    /// native parse; with the engine still a stub (`SliceEngine.isLoaded == false`) the honest
-    /// result is the failure Kotlin would report, so the file becomes the model *and* the error
-    /// card appears rather than the UI pretending the load succeeded.
     /// Copies a security-scoped external URL (from `UIDocumentPicker` or `.onOpenURL`) into app
-    /// temporary storage, releasing the security-scoped handle immediately, then opens it.
-    func importExternalFile(from url: URL) {
+    /// temporary storage, releasing the security-scoped handle immediately.
+    func importExternalFile(from url: URL) throws -> URL {
         let accessing = url.startAccessingSecurityScopedResource()
         defer {
             if accessing { url.stopAccessingSecurityScopedResource() }
@@ -195,22 +195,19 @@ final class HomeViewModel: ObservableObject {
         let dest = importDir.appendingPathComponent(url.lastPathComponent)
         if url.path != dest.path {
             try? fm.removeItem(at: dest)
-            do {
-                try fm.copyItem(at: url, to: dest)
-            } catch {
-                reportModelLoadError(code: "import_failed", message: error.localizedDescription)
-                return
-            }
+            try fm.copyItem(at: url, to: dest)
         }
-        selectModel(at: dest)
+        return dest
     }
 
+    /// Makes the file at `url` the loaded model and reads it. G-code opens its preview instead.
     func selectModel(at url: URL) {
         let ext = url.pathExtension.lowercased()
         if ext == "gcode" || ext == "gco" || ext == "g" {
             onOpenGcodeFile?(url.path, nil)
             return
         }
+        loading?.cancel()
         modelPath = url.path
         modelError = nil
         parsedMesh = nil
@@ -221,19 +218,18 @@ final class HomeViewModel: ObservableObject {
         }
         modelLoading = true
         let path = url.path
-        Task.detached(priority: .userInitiated) {
-            let mesh = SliceEngine.parsePreview(path: path)
-            let inspect = SliceEngine.inspectModel(at: path)
-            await MainActor.run { [weak self] in
-                guard let self, self.modelPath == path else { return }
-                self.modelLoading = false
-                self.modelLoadProgress = nil
-                if let mesh {
-                    self.parsedMesh = mesh
-                    self.inspectedFilamentJson = inspect
-                } else {
-                    self.reportModelLoadError(code: "parse_failed", message: String(localized: "Could not parse model geometry"))
-                }
+        loading = Task { [weak self] in
+            let (mesh, inspect) = await Task.detached(priority: .userInitiated) {
+                (SliceEngine.parsePreview(path: path), SliceEngine.inspectModel(at: path))
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            self.modelLoading = false
+            self.modelLoadProgress = nil
+            if let mesh {
+                self.parsedMesh = mesh
+                self.inspectedFilamentJson = inspect
+            } else {
+                self.reportModelLoadError(code: "parse_failed", message: String(localized: "Could not parse model geometry"))
             }
         }
     }

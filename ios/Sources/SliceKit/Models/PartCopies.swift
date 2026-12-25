@@ -6,11 +6,11 @@
 
 import Foundation
 
-/// "Print two of these": copies of a part on the plate.
+/// "Print two of these": copies of a part on the plate, and where on the plate a copy or another model goes.
 ///
-/// A copy is one more ``MeshPart`` behind the parts the file holds, pointing at the same triangles.
+/// A copy is one more ``MeshPart`` behind the parts the files hold, pointing at the same triangles.
 /// Everything that works per part - pose, skip, text, colours, the slicer's pose table - then works per
-/// copy, and the mesh itself is never duplicated. The file's own parts stay first and keep their index,
+/// copy, and the mesh itself is never duplicated. The files' own parts stay first and keep their index,
 /// because that index is how the slicer matches them to its objects.
 public enum PartCopies {
     /// Pieces one print can hold: the slicer's pose table ends there (`kMaxPartPoses`).
@@ -57,7 +57,7 @@ public enum PartCopies {
     }
 
     /// "Cube", "Cube (2)", "Cube (3)": counted per source, so removing a copy leaves no gap.
-    private static func numbered(_ parts: [MeshPart]) -> [MeshPart] {
+    static func numbered(_ parts: [MeshPart]) -> [MeshPart] {
         var seen: [Int: Int] = [:]
         return parts.map { part in
             guard let source = part.copyOf else { return part }
@@ -71,19 +71,26 @@ public enum PartCopies {
 
     // MARK: - The layout
 
-    /// Several pieces are `printed` and all of them are the same part of the file.
-    public static func isOneFamily(_ parts: [MeshPart], printed: Set<Int>) -> Bool {
-        guard printed.count > 1, let first = printed.first else { return false }
-        let wanted = source(of: first, in: parts)
-        return printed.allSatisfy { source(of: $0, in: parts) == wanted }
+    /// Several pieces are `printed` and none of them has a place next to another: from each file it is one
+    /// part, and its copies. Such pieces can be laid out in any order; how the parts of one file stand to
+    /// each other can mean something, so those are kept together.
+    public static func areLoose(_ parts: [MeshPart], printed: Set<Int>) -> Bool {
+        printed.count > 1 && byFile(printed.sorted(), in: parts).allSatisfy { file in
+            file.allSatisfy { source(of: $0, in: parts) == source(of: file[0], in: parts) }
+        }
+    }
+
+    /// `indices` in one list per file they are from, in the order of the files.
+    static func byFile(_ indices: [Int], in parts: [MeshPart]) -> [[Int]] {
+        Dictionary(grouping: indices) { parts[$0].file }.sorted { $0.key < $1.key }.map(\.value)
     }
 
     /// Poses for all of `parts` once the copy at their end has joined the plate, or nil when there is no
     /// room for it. `poses` covers the parts that were there before, and the copy is turned and sized
     /// like part `like`.
     ///
-    /// A plate holding one part and its copies, none of them `handPlaced`, is laid out afresh as one
-    /// centred block. On any other plate the copy goes to the closest free spot next to `like` and
+    /// A plate of loose pieces (``areLoose(_:printed:)``), none of them `handPlaced`, is laid out afresh
+    /// as one centred block. On any other plate the copy goes to the closest free spot next to `like` and
     /// nothing else moves; everything is packed again only when there is no such spot.
     public static func placingNew(
         _ parts: [MeshPart],
@@ -96,7 +103,7 @@ public enum PartCopies {
     ) -> [ModelTransform]? {
         var pose = poses[like]
         let all = poses + [pose]
-        if handPlaced || !isOneFamily(parts, printed: printed) {
+        if handPlaced || !areLoose(parts, printed: printed) {
             let copy = parts.count - 1
             let standing = printed.sorted().filter { $0 != copy }.map { box(parts[$0], all[$0]) }
             if let spot = freeSpot(standing, box(parts[copy], pose), plateW: plateW, plateH: plateH) {
@@ -108,9 +115,71 @@ public enum PartCopies {
         return blockPoses(parts, all, included: printed, plateW: plateW, plateH: plateH)
     }
 
-    /// `poses` with part `index` in `pose`. A part that grows or turns never runs into a copy: in a block
-    /// nobody touched (`handPlaced` false) the others are pushed aside, anywhere else the part itself
-    /// steps aside. Nil when the plate has no room for that. Where a part is moved to is up to the user.
+    /// Poses for all of `parts` once another model has joined the plate, or nil when there is no room for
+    /// it. In `poses` the parts from before are where they stand, and the `added` ones are laid out among
+    /// themselves; they stay together like that.
+    ///
+    /// A plate nobody arranged by hand is laid out afresh: loose pieces (``areLoose(_:printed:)``) as one
+    /// block, and anything else with the new model where it makes for the most compact, centred layout. On
+    /// a `handPlaced` plate the model takes the free spot closest to the middle and nothing else moves.
+    /// Everything is packed piece by piece only when the model does not fit otherwise.
+    public static func placingModel(
+        _ parts: [MeshPart],
+        _ poses: [ModelTransform],
+        added: Set<Int>,
+        printed: Set<Int>,
+        handPlaced: Bool,
+        plateW: Float,
+        plateH: Float
+    ) -> [ModelTransform]? {
+        let shown = printed.sorted()
+        let standing = shown.filter { !added.contains($0) }.map { box(parts[$0], poses[$0]) }
+        guard !standing.isEmpty,
+              let model = around(shown.filter { added.contains($0) }.map { box(parts[$0], poses[$0]) })
+        else { return poses }
+        if handPlaced || !areLoose(parts, printed: printed) {
+            let spot = handPlaced
+                ? freeSpot(standing, model, plateW: plateW, plateH: plateH)
+                : compactSpot(standing, model, plateW: plateW, plateH: plateH)
+            if let spot {
+                let next = poses.enumerated().map { i, pose in
+                    added.contains(i) ? pose.nudged(spot.x - model.x, spot.y - model.y) : pose
+                }
+                return handPlaced ? next : centred(parts, next, printed: printed)
+            }
+        }
+        return blockPoses(parts, poses, included: printed, plateW: plateW, plateH: plateH)
+    }
+
+    /// `poses` after something left a plate nobody arranged by hand: loose pieces close up into a block
+    /// again, and anything else moves back to the middle as it is.
+    public static func closingUp(
+        _ parts: [MeshPart],
+        _ poses: [ModelTransform],
+        printed: Set<Int>,
+        plateW: Float,
+        plateH: Float
+    ) -> [ModelTransform] {
+        let block = areLoose(parts, printed: printed)
+            ? blockPoses(parts, poses, included: printed, plateW: plateW, plateH: plateH)
+            : nil
+        return block ?? centred(parts, poses, printed: printed)
+    }
+
+    /// `poses` with everything `printed` slid, as it is, to the middle of the plate.
+    private static func centred(
+        _ parts: [MeshPart],
+        _ poses: [ModelTransform],
+        printed: Set<Int>
+    ) -> [ModelTransform] {
+        guard let all = around(printed.map { box(parts[$0], poses[$0]) }) else { return poses }
+        return poses.enumerated().map { i, pose in printed.contains(i) ? pose.nudged(-all.x, -all.y) : pose }
+    }
+
+    /// `poses` with part `index` in `pose`. A part that grows or turns never runs into a copy or another
+    /// model: among loose pieces nobody touched (`handPlaced` false) the others are pushed aside, anywhere
+    /// else the part itself steps aside. Nil when the plate has no room for that. Where a part is moved to
+    /// is up to the user.
     public static func posing(
         _ parts: [MeshPart],
         _ poses: [ModelTransform],
@@ -129,8 +198,8 @@ public enum PartCopies {
         there.offsetY = pose.offsetY
         if pose == there || !printed.contains(index) { return next }
         let moved = pose.offsetX != was.offsetX || pose.offsetY != was.offsetY
-        if handPlaced || moved || !isOneFamily(parts, printed: printed) {
-            guard let clear = clearOfCopies(
+        if handPlaced || moved || !areLoose(parts, printed: printed) {
+            guard let clear = clearOfOthers(
                 parts, poses, index: index, was: was, pose: pose, printed: printed, plateW: plateW, plateH: plateH
             ) else { return nil }
             next[index] = clear
@@ -143,7 +212,7 @@ public enum PartCopies {
     }
 
     /// `poses` for a plate that gets part `index` back after it was left off: where it was, or next to that
-    /// when a copy stands there by now. Nil when there is no free spot for it.
+    /// when something stands there by now. Nil when there is no free spot for it.
     public static func bringingBack(
         _ parts: [MeshPart],
         _ poses: [ModelTransform],
@@ -152,7 +221,7 @@ public enum PartCopies {
         plateW: Float,
         plateH: Float
     ) -> [ModelTransform]? {
-        guard let pose = clearOfCopies(
+        guard let pose = clearOfOthers(
             parts, poses, index: index, was: nil, pose: poses[index], printed: printed, plateW: plateW, plateH: plateH
         ) else { return nil }
         var next = poses
@@ -161,10 +230,10 @@ public enum PartCopies {
     }
 
     /// `pose` for part `index`, or the closest free spot to it when it would run into something it stands
-    /// clear of at `was` (nil: it was not on the plate). Only where a copy is involved: how close the parts
-    /// of a file are to each other - or one inside the other - is the file's business. Nil when there is no
-    /// free spot.
-    private static func clearOfCopies(
+    /// clear of at `was` (nil: it was not on the plate). That goes for copies and for other files: how close
+    /// the parts of one file are to each other - or one inside the other - is the file's business. Nil when
+    /// there is no free spot.
+    private static func clearOfOthers(
         _ parts: [MeshPart],
         _ poses: [ModelTransform],
         index: Int,
@@ -178,7 +247,7 @@ public enum PartCopies {
         let wanted = box(parts[index], pose)
         let others = printed.sorted().filter { $0 != index }.map { ($0, box(parts[$0], poses[$0])) }
         let runsIntoOne = others.contains { other, standing in
-            (parts[index].copyOf != nil || parts[other].copyOf != nil)
+            (parts[index].copyOf != nil || parts[other].copyOf != nil || parts[index].file != parts[other].file)
                 && wanted.crowds(standing)
                 && before?.crowds(standing) != true
         }
@@ -191,8 +260,8 @@ public enum PartCopies {
     }
 
     /// What Reset means for part `index`. Only a part of a file with several parts has an authored place
-    /// to go back to, or next to when a copy stands there by now; a copy, or the one part of its file, stays
-    /// where it stands and loses its rotation, mirror and size.
+    /// to go back to, or next to when a copy stands there by now; a copy, the one part of its file, or a
+    /// part next to another file stays where it stands and loses its rotation, mirror and size.
     public static func resetPose(
         _ parts: [MeshPart],
         _ poses: [ModelTransform],
@@ -203,8 +272,9 @@ public enum PartCopies {
     ) -> ModelTransform {
         let was = poses[index]
         let here = ModelTransform(offsetX: was.offsetX, offsetY: was.offsetY)
-        guard parts[index].copyOf == nil, parts.filter({ $0.copyOf == nil }).count > 1 else { return here }
-        return clearOfCopies(
+        guard parts[index].copyOf == nil, parts.filter({ $0.copyOf == nil }).count > 1, !parts.fromSeveralFiles
+        else { return here }
+        return clearOfOthers(
             parts, poses, index: index, was: was, pose: parts[index].poseAt(plateW: plateW, plateH: plateH),
             printed: printed, plateW: plateW, plateH: plateH
         ) ?? here
@@ -255,9 +325,10 @@ public enum PartCopies {
         return block.enumerated().map { i, pose in flags[i] ? pose.nudged(-cx, -cy) : pose }
     }
 
-    /// `poses` with every copy in `included` moved to the closest free spot next to its source, for a
-    /// layout that only says where the file's own parts go (switching build plates).
-    public static func placeCopies(
+    /// `poses` for a layout that only says where the parts of the first file in `included` go (switching
+    /// build plates): every other file moves, as it is laid out, to the closest free spot, and every copy to
+    /// the closest one next to its source.
+    static func placingRest(
         _ parts: [MeshPart],
         _ poses: [ModelTransform],
         included: Set<Int>,
@@ -265,42 +336,51 @@ public enum PartCopies {
         plateH: Float
     ) -> [ModelTransform] {
         let shown = parts.indices.filter { included.contains($0) }
-        let own = shown.filter { parts[$0].copyOf == nil }
+        let files = byFile(shown.filter { parts[$0].copyOf == nil }, in: parts)
         let copies = shown.filter { parts[$0].copyOf != nil }
+        let first = files.first ?? []
         var out = poses
-        var standing = own.map { box(parts[$0], out[$0]) }
-        for copy in copies {
-            let source = out[source(of: copy, in: parts)]
-            var wanted = out[copy]
-            wanted.offsetX = source.offsetX
-            wanted.offsetY = source.offsetY
-            guard let spot = freeSpot(standing, box(parts[copy], wanted), plateW: plateW, plateH: plateH) else {
-                return blockPoses(parts, out, included: included, plateW: plateW, plateH: plateH)
-                    ?? linedUp(parts, out, own: own, copies: copies)
+        var standing = first.map { box(parts[$0], out[$0]) }
+
+        /// Moves `pieces` together to the free spot closest to where they are; false when there is none.
+        func settle(_ pieces: [Int]) -> Bool {
+            guard let wanted = around(pieces.map { box(parts[$0], out[$0]) }) else { return true }
+            guard let spot = freeSpot(standing, wanted, plateW: plateW, plateH: plateH) else { return false }
+            for i in pieces {
+                out[i] = out[i].nudged(spot.x - wanted.x, spot.y - wanted.y)
+                standing.append(box(parts[i], out[i]))
             }
-            out[copy].offsetX = spot.x
-            out[copy].offsetY = spot.y
-            standing.append(spot)
+            return true
         }
-        return out
+
+        func settleCopy(_ copy: Int) -> Bool {
+            let original = out[source(of: copy, in: parts)]
+            out[copy].offsetX = original.offsetX
+            out[copy].offsetY = original.offsetY
+            return settle([copy])
+        }
+
+        if files.dropFirst().allSatisfy({ settle($0) }), copies.allSatisfy({ settleCopy($0) }) { return out }
+        return blockPoses(parts, out, included: included, plateW: plateW, plateH: plateH)
+            ?? linedUp(parts, out, first: first, others: files.dropFirst().flatMap { $0 } + copies)
     }
 
-    /// More copies than this plate holds (a smaller printer was picked since): in a row to the right of
-    /// the file's parts, past the edge. Print setup then says "too big" instead of slicing copies that
-    /// stand inside one another.
+    /// More than this plate holds (a smaller printer was picked since): the `others` in a row to the right
+    /// of the `first` file's parts, past the edge. Print setup then says "too big" instead of slicing
+    /// pieces that stand inside one another.
     private static func linedUp(
         _ parts: [MeshPart],
         _ poses: [ModelTransform],
-        own: [Int],
-        copies: [Int]
+        first: [Int],
+        others: [Int]
     ) -> [ModelTransform] {
         var out = poses
-        var right = own.map { box(parts[$0], out[$0]) }.map { $0.x + $0.halfX }.max() ?? 0
-        for copy in copies {
-            let halfX = box(parts[copy], out[copy]).halfX
-            out[copy].offsetX = right + PartPlacement.packMarginMm + halfX
-            out[copy].offsetY = 0
-            right = out[copy].offsetX + halfX
+        var right = first.map { box(parts[$0], out[$0]) }.map { $0.x + $0.halfX }.max() ?? 0
+        for i in others {
+            let halfX = box(parts[i], out[i]).halfX
+            out[i].offsetX = right + PartPlacement.packMarginMm + halfX
+            out[i].offsetY = 0
+            right = out[i].offsetX + halfX
         }
         return out
     }
@@ -324,44 +404,82 @@ public enum PartCopies {
         return Box(x: pose.offsetX, y: pose.offsetY, halfX: ext[0], halfY: ext[1])
     }
 
+    /// The rectangle around all `boxes`, or nil when there are none.
+    private static func around(_ boxes: [Box]) -> Box? {
+        guard let left = boxes.map({ $0.x - $0.halfX }).min(), let right = boxes.map({ $0.x + $0.halfX }).max(),
+              let front = boxes.map({ $0.y - $0.halfY }).min(), let back = boxes.map({ $0.y + $0.halfY }).max()
+        else { return nil }
+        return Box(x: (left + right) / 2, y: (front + back) / 2, halfX: (right - left) / 2, halfY: (back - front) / 2)
+    }
+
+    /// In tenths of a millimetre, so rounding noise never decides between two spots.
+    private static func tenths(_ mm: Float) -> Int { Int((mm * 10).rounded()) }
+
     /// `wanted` moved to the closest place where it stands on the plate and keeps the packing margin to
-    /// everything already `standing` there, or nil when there is none. Only spots right against another
-    /// part are tried, so what is left free stays in one piece. Of equally close spots the one nearer the
-    /// middle of the plate wins, which grows repeated copies into a cluster rather than a line.
+    /// everything already `standing` there, or nil when there is none. Of equally close spots the one
+    /// nearer the middle of the plate wins, which grows repeated copies into a cluster rather than a line.
     private static func freeSpot(_ standing: [Box], _ wanted: Box, plateW: Float, plateH: Float) -> Box? {
-        let margin = PartPlacement.packMarginMm
         var best: Box?
         var bestNear = Int.max
         var bestMiddle = Int.max
-
-        func consider(_ x: Float, _ y: Float) {
-            // Compared in tenths of a millimetre, so rounding noise never decides between two spots.
-            let near = Int((hypotf(x - wanted.x, y - wanted.y) * 10).rounded())
-            let middle = Int((hypotf(x, y) * 10).rounded())
-            if near > bestNear || (near == bestNear && middle >= bestMiddle) { return }
-            guard abs(x) + wanted.halfX <= plateW / 2 + epsilonMm,
-                  abs(y) + wanted.halfY <= plateH / 2 + epsilonMm else { return }
-            let spot = Box(x: x, y: y, halfX: wanted.halfX, halfY: wanted.halfY)
-            if standing.contains(where: spot.crowds) { return }
+        forEachSpot(around: standing, for: wanted) { spot in
+            let near = tenths(hypotf(spot.x - wanted.x, spot.y - wanted.y))
+            let middle = tenths(hypotf(spot.x, spot.y))
+            guard near < bestNear || (near == bestNear && middle < bestMiddle),
+                  abs(spot.x) + spot.halfX <= plateW / 2 + epsilonMm,
+                  abs(spot.y) + spot.halfY <= plateH / 2 + epsilonMm,
+                  !standing.contains(where: spot.crowds)
+            else { return }
             best = spot
             bestNear = near
             bestMiddle = middle
         }
+        return best
+    }
 
-        consider(wanted.x, wanted.y)
-        for other in standing {
-            let dx = other.halfX + wanted.halfX + margin
-            let dy = other.halfY + wanted.halfY + margin
-            // Centred on the neighbour, or flush with either of its edges.
-            for side: Float in [0, -1, 1] {
-                let slideX = side * (other.halfX - wanted.halfX)
-                let slideY = side * (other.halfY - wanted.halfY)
-                consider(other.x + dx, other.y + slideY)
-                consider(other.x - dx, other.y + slideY)
-                consider(other.x + slideX, other.y + dy)
-                consider(other.x + slideX, other.y - dy)
-            }
+    /// Where next to `standing` a model of `wanted`'s size makes for the most compact layout, when that
+    /// layout can still slide as a whole: it has to be no larger than the plate, not on it. Of equally
+    /// compact spots the one nearer the middle of the layout wins.
+    private static func compactSpot(_ standing: [Box], _ wanted: Box, plateW: Float, plateH: Float) -> Box? {
+        guard let block = around(standing) else { return nil }
+        var best: Box?
+        var bestSize = Int.max
+        var bestMiddle = Int.max
+        forEachSpot(around: standing, for: wanted) { spot in
+            guard let both = around([block, spot]) else { return }
+            let size = tenths(max(both.halfX, both.halfY) * 2)
+            let middle = tenths(hypotf(spot.x - block.x, spot.y - block.y))
+            guard size < bestSize || (size == bestSize && middle < bestMiddle),
+                  both.halfX * 2 <= plateW + epsilonMm,
+                  both.halfY * 2 <= plateH + epsilonMm,
+                  !standing.contains(where: spot.crowds)
+            else { return }
+            best = spot
+            bestSize = size
+            bestMiddle = middle
         }
         return best
+    }
+
+    /// The spots worth trying for `wanted`: where it is, and right against each side of everything
+    /// `standing`, centred on that neighbour or flush with either of its edges. Nothing further away, so
+    /// what is left free stays in one piece.
+    private static func forEachSpot(around standing: [Box], for wanted: Box, _ consider: (Box) -> Void) {
+        func at(_ x: Float, _ y: Float) {
+            consider(Box(x: x, y: y, halfX: wanted.halfX, halfY: wanted.halfY))
+        }
+        at(wanted.x, wanted.y)
+        for box in standing {
+            let dx = box.halfX + wanted.halfX + PartPlacement.packMarginMm
+            let dy = box.halfY + wanted.halfY + PartPlacement.packMarginMm
+            for side: Float in [0, -1, 1] {
+                let slideX = side * (box.halfX - wanted.halfX)
+                let slideY = side * (box.halfY - wanted.halfY)
+                at(box.x + dx, box.y + slideY)
+                at(box.x - dx, box.y + slideY)
+                at(box.x + slideX, box.y + dy)
+                at(box.x + slideX, box.y - dy)
+            }
+        }
     }
 }

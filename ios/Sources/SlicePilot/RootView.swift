@@ -78,6 +78,7 @@ struct RootView: View {
                     vm: home,
                     animateBackground: animateAmbient && selection == .home
                 )
+                    .modifier(addToPlateBar)
                     .tabItem { Label(Tab.home.title, systemImage: Tab.home.symbol) }
                     .tag(Tab.home)
 
@@ -100,6 +101,7 @@ struct RootView: View {
                     onSelectNozzle: { printSetup.selectNozzle($0) },
                     onOpenConnect: { home.openConnect() }
                 )
+                .modifier(addToPlateBar)
                 .tabItem { Label(Tab.printer.title, systemImage: Tab.printer.symbol) }
                 .tag(Tab.printer)
 
@@ -108,6 +110,7 @@ struct RootView: View {
                     onFindModels: { selection = .home },
                     animateBackground: animateAmbient && selection == .files
                 )
+                    .modifier(addToPlateBar)
                     .tabItem { Label(Tab.files.title, systemImage: Tab.files.symbol) }
                     .tag(Tab.files)
             }
@@ -120,6 +123,7 @@ struct RootView: View {
                     source: source,
                     onBack: { expandedSource = nil }
                 )
+                .modifier(addToPlateBar)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity)
             }
@@ -128,7 +132,8 @@ struct RootView: View {
                 PrintSetupView(
                     vm: printSetup,
                     gcodeHistory: library.gcodeHistory,
-                    onBack: { showPrintSetup = false }
+                    onBack: { showPrintSetup = false },
+                    onAddModel: { findModelToAdd() }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity)
@@ -149,7 +154,8 @@ struct RootView: View {
             ModelDetailOverlayHost(
                 browser: home.browser,
                 printer: home.printer,
-                onRequestLoadModel: { path in openDownloadedModel(path: path) }
+                addingToPlate: printSetup.addingToPlate,
+                onRequestLoadModel: { path, toPlate in openModel(URL(fileURLWithPath: path), toPlate: toPlate) }
             )
         )
         .sheet(item: $home.route) { route in
@@ -224,9 +230,7 @@ struct RootView: View {
         .onChange(of: home.route) { _, next in
             if next == .printSetup {
                 home.route = nil
-                expandedSource = nil
-                ensureDefaultPrinterProfile()
-                showPrintSetup = true
+                openPrintSetup()
             } else if case let .browse(src) = next {
                 home.route = nil
                 expandedSource = src
@@ -235,11 +239,7 @@ struct RootView: View {
     }
 
     private func wireNavigationCallbacks() {
-        home.onOpenPrintSetup = {
-            expandedSource = nil
-            ensureDefaultPrinterProfile()
-            showPrintSetup = true
-        }
+        home.onOpenPrintSetup = { openPrintSetup() }
         home.onOpenSourceList = { source in
             expandedSource = source
         }
@@ -247,7 +247,10 @@ struct RootView: View {
             openGcodePreview(path: path, printerProfile: printerProfile, isArchived: library.gcodeHistory.owns(path))
         }
         library.onOpenModel = { path in
-            openDownloadedModel(path: path)
+            openModel(URL(fileURLWithPath: path), toPlate: printSetup.addingToPlate)
+        }
+        library.favorites.beforeDelete = { [printSetup] path in
+            MainActor.assumeIsolated { printSetup.keepWhatLibraryDeletes(path) }
         }
         library.onOpenGcode = { entry in
             openGcodePreview(path: entry.gcodePath, printerProfile: entry.printer, isArchived: true)
@@ -261,22 +264,87 @@ struct RootView: View {
 
     private func openExternalURL(_ url: URL) {
         let ext = url.pathExtension.lowercased()
-        if ext == "gcode" || ext == "gco" || ext == "g" {
-            home.importExternalFile(from: url)
-            return
+        let isGcode = ext == "gcode" || ext == "gco" || ext == "g"
+        do {
+            let file = try home.importExternalFile(from: url)
+            if isGcode {
+                home.selectModel(at: file)
+            } else {
+                openModel(file, toPlate: printSetup.addingToPlate)
+            }
+        } catch {
+            if !isGcode, printSetup.canAddToPlate, showPrintSetup || printSetup.addingToPlate {
+                printSetup.refuseModel(url)
+                return
+            }
+            home.reportModelLoadError(code: "import_failed", message: error.localizedDescription)
+            if !isGcode { openPrintSetup() }
         }
+    }
+
+    /// Opens the STL/3MF at `file` in print setup: next to what is on the plate when it was picked for that,
+    /// or else in its place. Whoever is looking at a plate right now is asked which one it is to be.
+    private func openModel(_ file: URL, toPlate: Bool) {
+        if toPlate, printSetup.canAddToPlate {
+            openPrintSetup()
+            printSetup.addModel(file)
+        } else if showPrintSetup, printSetup.canAddToPlate {
+            askWhereToOpen(file)
+        } else {
+            loadModel(file)
+        }
+    }
+
+    private func loadModel(_ file: URL) {
+        openPrintSetup()
+        home.selectModel(at: printSetup.keepForPlate(file))
+    }
+
+    /// Print setup, on a valid printer profile.
+    private func openPrintSetup() {
         expandedSource = nil
+        printSetup.addingToPlate = false
         ensureDefaultPrinterProfile()
-        home.importExternalFile(from: url)
         showPrintSetup = true
     }
 
-    /// Ensure a valid printer profile is active, load a downloaded STL/3MF, and open Print setup.
-    private func openDownloadedModel(path: String) {
+    /// Print setup may have the pose editor, a slice or a print on top, where an `.alert` of this view would
+    /// not show. The slice closes with the answer: it is of the plate as it was.
+    private func askWhereToOpen(_ file: URL) {
+        let alert = UIAlertController(
+            title: String(localized: "Load new model?"),
+            message: String(localized: "Loading this model will leave the current screen. Continue?"),
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: String(localized: "Add to plate"), style: .default) { _ in
+            printSetup.sliceOnScreen = false
+            openModel(file, toPlate: true)
+        })
+        alert.addAction(UIAlertAction(title: String(localized: "Load"), style: .default) { _ in
+            printSetup.sliceOnScreen = false
+            loadModel(file)
+        })
+        alert.addAction(UIAlertAction(title: String(localized: "Keep current"), style: .cancel))
+        var top = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?
+            .rootViewController
+        while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
+        top?.present(alert, animated: true)
+    }
+
+    /// Back to the lists, from where the next model picked joins the plate.
+    private func findModelToAdd() {
+        FirebaseTelemetry.logEvent("add_model_opened", parameters: ["models": String(printSetup.plateFiles.count)])
+        printSetup.addingToPlate = true
         expandedSource = nil
-        ensureDefaultPrinterProfile()
-        home.selectModel(at: URL(fileURLWithPath: path))
-        showPrintSetup = true
+        selection = .home
+        showPrintSetup = false
+    }
+
+    private var addToPlateBar: AddToPlateBar {
+        AddToPlateBar(shown: printSetup.addingToPlate, onBack: { openPrintSetup() })
     }
 
     private func dismissWhatsNew() {
@@ -352,6 +420,41 @@ struct RootView: View {
             printSetup.setSetupPrinter(cc2)
             home.slicerProfile = cc2
         }
+    }
+}
+
+/// At the bottom of every list while the user looks for one more model for the plate: what the next pick is
+/// for, and the way back without one (`AppTabBar.kt AddToPlateBar`).
+private struct AddToPlateBar: ViewModifier {
+    let shown: Bool
+    let onBack: () -> Void
+
+    @Environment(\.appColorScheme) private var colors
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if shown {
+                HStack(spacing: Space.sm) {
+                    Text("Pick a model to add to the plate")
+                        .styled(Typography.bodyMedium)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button(action: onBack) {
+                        Text("Back to plate")
+                            .font(.system(size: 14, weight: .bold))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .foregroundStyle(colors.onSecondaryContainer)
+                .padding(.horizontal, Space.md)
+                .background(colors.secondaryContainer, in: RoundedRectangle(cornerRadius: Radius.sm, style: .circular))
+                .padding(.horizontal, Space.md)
+                .padding(.vertical, Space.xs)
+            }
+        }
+        .background(colors.background)
     }
 }
 
@@ -466,7 +569,8 @@ private struct GlobalDownloadBannerHost: View {
 private struct ModelDetailOverlayHost: View {
     @ObservedObject var browser: ModelBrowser
     @ObservedObject var printer: PrinterViewModel
-    var onRequestLoadModel: (String) -> Void
+    let addingToPlate: Bool
+    var onRequestLoadModel: (String, Bool) -> Void
 
     private var presented: Binding<Bool> {
         Binding(
@@ -482,6 +586,7 @@ private struct ModelDetailOverlayHost: View {
             .fullScreenCover(isPresented: presented) {
                 ModelDetailView(
                     browser: browser,
+                    addingToPlate: addingToPlate,
                     onRequestLoadModel: onRequestLoadModel,
                     nexprintSignedIn: printer.cloudLoggedIn,
                     nexprintGoogleAvailable: printer.socialSignInAvailable,

@@ -201,6 +201,12 @@ object NativeLib {
         allowModelShift: Boolean,
     ): FloatArray?
 
+    /**
+     * [addedModels] are the files the user put on the plate next to [modelPath]; their parts follow its parts in the
+     * pose rows, file by file. Every file has a filament list of its own, so with more than one on the plate
+     * [fileFilaments] says for each, [modelPath] first, which of the print's filaments each of its filaments is
+     * (both counted from 0).
+     */
     external fun nativeSliceWithOverrides(
         modelPath: String,
         printerName: String,
@@ -210,6 +216,8 @@ object NativeLib {
         multiColour: Boolean,
         outPath: String,
         callback: SliceCallback,
+        addedModels: Array<String> = emptyArray(),
+        fileFilaments: Array<IntArray> = emptyArray(),
     ): Boolean
 
     external fun nativeSetModelTransform(

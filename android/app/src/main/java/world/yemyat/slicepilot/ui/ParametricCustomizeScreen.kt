@@ -235,6 +235,8 @@ fun ParametricCustomizeScreen(
     coverImageUrl: String? = null,
     parametric: ParametricInfo,
     customizer: MakerworldCustomizer,
+    /** The model made here joins the plate instead of being opened on its own. */
+    addingToPlate: Boolean = false,
     onBack: () -> Unit,
     onModel: (String) -> Unit,
     onSession: (access: String, refresh: String, uid: String) -> Unit = { _, _, _ -> },
@@ -681,6 +683,7 @@ fun ParametricCustomizeScreen(
                             text =
                                 when {
                                     busy -> status.ifBlank { stringResource(R.string.cz_generating) }
+                                    addingToPlate -> stringResource(R.string.br_add_to_plate)
                                     previewIsCurrent -> stringResource(R.string.cz_use_preview_and_slice)
                                     else -> stringResource(R.string.cz_generate_and_slice)
                                 },

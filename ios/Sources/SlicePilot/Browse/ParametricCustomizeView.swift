@@ -59,6 +59,8 @@ struct ParametricCustomizeView: View {
     var coverImageUrl: String? = nil
     let initialInfo: ParametricInfo
     let browser: ModelBrowser
+    /// The model made here joins the plate instead of being opened on its own.
+    let addingToPlate: Bool
     let onLoadModel: (String) -> Void
     let onDismiss: () -> Void
 
@@ -117,6 +119,7 @@ struct ParametricCustomizeView: View {
         coverImageUrl: String? = nil,
         initialInfo: ParametricInfo,
         browser: ModelBrowser,
+        addingToPlate: Bool,
         onLoadModel: @escaping (String) -> Void,
         onDismiss: @escaping () -> Void
     ) {
@@ -124,6 +127,7 @@ struct ParametricCustomizeView: View {
         self.coverImageUrl = coverImageUrl
         self.initialInfo = initialInfo
         self.browser = browser
+        self.addingToPlate = addingToPlate
         self.onLoadModel = onLoadModel
         self.onDismiss = onDismiss
         _activeInfo = State(initialValue: initialInfo)
@@ -305,6 +309,7 @@ struct ParametricCustomizeView: View {
                         BrandButton(
                             text: {
                                 if generating { return statusText.isEmpty ? String(localized: "Generating…") : statusText }
+                                if addingToPlate { return String(localized: "Add to plate") }
                                 return previewIsCurrent ? String(localized: "Use preview & slice") : String(localized: "Generate & slice")
                             }(),
                             onClick: {
