@@ -2166,51 +2166,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         lock.close();
 
-        if (!m_is_bbl_3mf && !_is_published_3mf()) {
-            // if the 3mf was not produced by OrcaSlicer and there is more than one instance,
-            // split the object in as many objects as instances
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", found 3mf from other vendor, split as instance");
-            for (const IdToModelObjectMap::value_type& object : m_objects) {
-                if (object.second >= int(m_model->objects.size())) {
-                    add_error("3rd 3mf, invalid object, id: "+std::to_string(object.first.second));
-                    return false;
-                }
-                ModelObject* model_object = m_model->objects[object.second];
-                if (model_object->instances.size() > 1) {
-                    IdToCurrentObjectMap::const_iterator current_object = m_current_objects.find(object.first);
-                    if (current_object == m_current_objects.end()) {
-                        add_error("3rd 3mf, can not find object, id " + std::to_string(object.first.second));
-                        return false;
-                    }
-                    std::vector<Component> object_id_list;
-                    if (!_generate_current_object_list(object_id_list, object.first, m_current_objects))
-                        return false;
-
-                    ObjectMetadata::VolumeMetadataList volumes;
-                    ObjectMetadata::VolumeMetadataList* volumes_ptr = nullptr;
-
-                    for (int k = 0; k < object_id_list.size(); k++)
-                    {
-                        Id object_id = object_id_list[k].object_id;
-                        volumes.emplace_back(object_id.second);
-                    }
-
-                    // select as volumes
-                    volumes_ptr = &volumes;
-
-                    // for each instance after the 1st, create a new model object containing only that instance
-                    // and copy into it the geometry
-                    while (model_object->instances.size() > 1) {
-                        ModelObject* new_model_object = m_model->add_object(*model_object);
-                        new_model_object->clear_instances();
-                        new_model_object->add_instance(*model_object->instances.back());
-                        model_object->delete_last_instance();
-                        if (!_generate_volumes_new(*new_model_object, object_id_list, *volumes_ptr, config_substitutions))
-                            return false;
-                    }
-                }
-            }
-        }
+        // SlicePilot: upstream splits the instances of other vendors' files into objects here, before the
+        // objects have their names, colours and settings. We split them for every file, further down.
 
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", process group colors, size %1%\n")%m_group_id_to_color.size();
         std::map<int, int> color_group_id_to_extruder_id_map;
@@ -2527,6 +2484,26 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 inst->loaded_id = map_it->second.second;
                 map_it++;
             }
+        }
+
+        // SlicePilot: one object per build item, in the order of the file. The app lists a part for every item,
+        // and poses, skips and copies the parts by that index.
+        if (m_instances.size() > m_model->objects.size()) {
+            ModelObjectPtrs objects;
+            for (const Instance &item : m_instances) {
+                ModelObject *object = item.instance->get_object();
+                if (item.instance != object->instances.front()) {
+                    object = m_model->add_object(*object);
+                    object->clear_instances();
+                    object->add_instance(*item.instance)->loaded_id = item.instance->loaded_id;
+                }
+                objects.push_back(object);
+            }
+            for (ModelObject *object : objects)
+                while (object->instances.size() > 1)
+                    object->delete_last_instance();
+            m_model->objects = std::move(objects);
+            m_instances.clear();
         }
 
         if ((plate_id > 0) && (plate_id <= m_plater_data.size())) {

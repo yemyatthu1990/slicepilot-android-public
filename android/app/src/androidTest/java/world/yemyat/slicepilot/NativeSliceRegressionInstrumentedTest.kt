@@ -13,6 +13,9 @@ import world.yemyat.slicepilot.model.MeshPart
 import world.yemyat.slicepilot.preview.ModelTransform
 import world.yemyat.slicepilot.ui.buildSupportFilamentOverrides
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlin.math.roundToInt
 
 /**
  * Slices through the real engine for native crashes seen in production. A regression here
@@ -98,11 +101,41 @@ class NativeSliceRegressionInstrumentedTest {
         assertTrue("unexpected error: '$error'", error.contains("can't be copied"))
     }
 
-    private fun setPoses(vararg parts: Pair<MeshPart, ModelTransform>) =
+    /**
+     * A file can place one object several times. The app lists every placement as a part of its own, so the
+     * engine needs an object for each, in the same order: here the second one is left out and the third copied.
+     */
+    @Test
+    fun objectPlacedTwiceInTheFileIsTwoParts() {
+        val wide = floatArrayOf(-15f, -5f, 0f, 15f, 5f, 1f)
+        val narrow = floatArrayOf(-5f, -15f, 0f, 5f, 15f, 1f)
+        // The 3MF reader treats files of its own family differently from all others.
+        for (application in listOf(BAMBU_STUDIO, "PrusaSlicer-2.9.0")) {
+            setPoses(
+                CUBE to ModelTransform(offsetX = -60f),
+                CUBE to null,
+                CUBE to ModelTransform(),
+                CUBE.copy(copyOf = 2) to ModelTransform(offsetX = 60f),
+            )
+            val model = write3mf("placed_twice.3mf", application, listOf(wide, narrow), listOf(0 to UPRIGHT, 0 to UPRIGHT, 1 to UPRIGHT))
+            val walls = outerWallX(slice(model, "", filaments = TWO_FILAMENTS))
+            assertEquals("$application: widths of the pieces", listOf(30, 10, 10), widths(walls, 98f, 158f))
+        }
+    }
+
+    /** A null pose leaves the part out. */
+    private fun setPoses(vararg parts: Pair<MeshPart, ModelTransform?>) =
         NativeLib.nativeSetPartPoses(
-            parts.map { (part, pose) -> part.poseRow(pose, print = true) }.reduce(FloatArray::plus),
+            parts.map { (part, pose) -> part.poseRow(pose ?: ModelTransform(), print = pose != null) }.reduce(FloatArray::plus),
             parts.size,
         )
+
+    /** How wide the pieces are that stand between [borders], from the X of their outer walls. */
+    private fun widths(walls: List<Float>, vararg borders: Float): List<Int> =
+        (listOf(0f) + borders.toList() + 256f).zipWithNext { from, to ->
+            val piece = walls.filter { it in from..to }
+            if (piece.isEmpty()) 0 else (piece.max() - piece.min() + LINE_WIDTH).roundToInt()
+        }
 
     /** X of every move that prints an outer wall. */
     private fun outerWallX(gcode: String): List<Float> {
@@ -193,8 +226,8 @@ class NativeSliceRegressionInstrumentedTest {
 
     private fun writeCubeStl(name: String, ascii: Boolean): File = writeBoxesStl(name, ascii, floatArrayOf(0f, 0f, 0f, 20f, 20f, 20f))
 
-    /** Each box is x0, y0, z0, x1, y1, z1. */
-    private fun writeBoxesStl(name: String, ascii: Boolean, vararg boxes: FloatArray): File {
+    /** Vertices and triangles of [boxes]; each box is x0, y0, z0, x1, y1, z1. */
+    private fun boxMesh(vararg boxes: FloatArray): Pair<List<FloatArray>, List<IntArray>> {
         val v = boxes.flatMap { box ->
             val (x0, y0, z0) = box
             val (x1, y1, z1) = box.drop(3)
@@ -208,6 +241,37 @@ class NativeSliceRegressionInstrumentedTest {
                 1 to 2 to 6, 1 to 6 to 5, 2 to 3 to 7, 2 to 7 to 6, 3 to 0 to 4, 3 to 4 to 7)
                 .map { (ab, c) -> intArrayOf(ab.first + 8 * box, ab.second + 8 * box, c + 8 * box) }
         }
+        return v to t
+    }
+
+    /** Every box is an object of the file, and every one of [items] places one: which box, and how it is turned. */
+    private fun write3mf(name: String, application: String, boxes: List<FloatArray>, items: List<Pair<Int, String>>): File {
+        val objects = boxes.withIndex().joinToString("") { (i, box) ->
+            val (v, t) = boxMesh(box)
+            """<object id="${i + 1}" type="model"><mesh><vertices>""" +
+                v.joinToString("") { """<vertex x="${it[0]}" y="${it[1]}" z="${it[2]}"/>""" } + "</vertices><triangles>" +
+                t.joinToString("") { """<triangle v1="${it[0]}" v2="${it[1]}" v3="${it[2]}"/>""" } + "</triangles></mesh></object>"
+        }
+        val build = items.withIndex().joinToString("") { (i, item) -> """<item objectid="${item.first + 1}" transform="${item.second} ${50 + 50 * i} 100 0"/>""" }
+        val header = """<?xml version="1.0" encoding="UTF-8"?>"""
+        val entries =
+            mapOf(
+                "[Content_Types].xml" to """$header<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>""",
+                "_rels/.rels" to """$header<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>""",
+                "3D/3dmodel.model" to """$header<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Application">$application</metadata><resources>$objects</resources><build>$build</build></model>""",
+            )
+        val file = File(context.cacheDir, name)
+        ZipOutputStream(file.outputStream()).use { zip ->
+            for ((entry, text) in entries) {
+                zip.putNextEntry(ZipEntry(entry))
+                zip.write(text.toByteArray())
+            }
+        }
+        return file
+    }
+
+    private fun writeBoxesStl(name: String, ascii: Boolean, vararg boxes: FloatArray): File {
+        val (v, t) = boxMesh(*boxes)
         val file = File(context.cacheDir, name)
         if (ascii) {
             file.writeText(buildString {
@@ -236,6 +300,12 @@ class NativeSliceRegressionInstrumentedTest {
         const val PRINTER = "Elegoo Centauri Carbon 2 0.4 nozzle"
         const val FILAMENT = "Generic PLA @Elegoo Centauri"
         const val PROCESS = "0.20mm Standard @Elegoo CC2 0.4 nozzle"
+        const val LINE_WIDTH = 0.42f
+
+        /** With more than one filament the engine reads a 3MF in full, not only its triangles. */
+        val TWO_FILAMENTS = listOf(FILAMENT, FILAMENT)
+        const val BAMBU_STUDIO = "BambuStudio-01.10.00.00"
+        const val UPRIGHT = "1 0 0 0 1 0 0 0 1"
 
         /** The one piece of [writeCubeStl]. */
         val CUBE = MeshPart("Cube", 0, 8, 0, 36, 0f, 0f, 0f, 20f, 20f, 20f)
