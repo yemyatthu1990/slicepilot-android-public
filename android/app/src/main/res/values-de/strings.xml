@@ -914,6 +914,8 @@
     <string name="sys_parsing_preview">G-code-Vorschau wird gelesen %1$d %%</string>
     <string name="sys_parsing_stats">G-code-Statistik wird gelesen</string>
     <string name="sys_slicing_model">Modell wird gesliced</string>
+    <string name="sys_sending_to">Sende an %1$s</string>
+    <string name="sys_send_app_closed">Abgebrochen, weil die App geschlossen wurde. Erst am Drucker nachsehen, dann erneut versuchen.</string>
     <string name="sys_printing_on">Druck auf %1$s</string>
     <string name="sys_print_paused_body">Pausiert · %1$d %% · Rest: %2$s</string>
     <string name="sys_print_printing_body">Druckt %1$d %% · Schicht %2$d/%3$d · Rest: %4$s</string>

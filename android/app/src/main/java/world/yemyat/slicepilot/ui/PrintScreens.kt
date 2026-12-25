@@ -184,7 +184,7 @@ private fun PrintStartScreen(
     onBack: () -> Unit,
 ) {
     val fileName = vm.suggestedGcodeName
-    // The printer can take many minutes to fetch the file, and a sleeping phone loses the cloud.
+    // Sending works with the screen off too, see PrintForegroundService, but some phones stop even that to save power.
     val view = LocalView.current
     val sending = !sim.complete && !sim.failed
     DisposableEffect(view, sending) {

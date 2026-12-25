@@ -14,9 +14,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -136,6 +136,7 @@ internal class PrintNotificationTracker(
  * session even in a fresh process via [AppViewModel.openPrintMonitor].
  *
  * The print job runs on the printer; this service never gates it, only observes and controls.
+ * Before that, while the print is on its way to the printer, it keeps the upload going: see [startSending].
  */
 class PrintForegroundService : Service() {
 
@@ -145,6 +146,7 @@ class PrintForegroundService : Service() {
 
     /** Control actions tapped on the notification; the AppViewModel acts on them. */
     companion object {
+        const val ACTION_SENDING = "world.yemyat.slicepilot.print.SENDING"
         const val ACTION_START = "world.yemyat.slicepilot.print.START"
         const val ACTION_UPDATE = "world.yemyat.slicepilot.print.UPDATE"
         const val ACTION_FINISH = "world.yemyat.slicepilot.print.FINISH"
@@ -160,6 +162,8 @@ class PrintForegroundService : Service() {
         private const val PROGRESS_CHANNEL_ID = "print_progress"
         private const val PROGRESS_NOTIFICATION_ID = 4301
         private const val RESULT_NOTIFICATION_ID = 4302
+        private const val SEND_FAILED_NOTIFICATION_ID = 4303
+        private const val SENDING_UPDATE_MS = 500L
         private const val WAKELOCK_TAG = "SlicePilot:Print"
         private const val WAKELOCK_TIMEOUT_MS = 24L * 60 * 60 * 1000
 
@@ -173,11 +177,7 @@ class PrintForegroundService : Service() {
         @Volatile
         private var fgsTimedOut = false
 
-        private val sessionGen = AtomicLong(0L)
-
-        /** Non-zero while a print monitoring session is active; zeroed synchronously on finish/clear. */
-        @Volatile
-        private var activeSession = 0L
+        private val jobs = PrintServiceJobs()
 
         /**
          * True from startForegroundService() until the service has handled that start. Android kills
@@ -192,18 +192,80 @@ class PrintForegroundService : Service() {
             runCatching { context.stopService(Intent(context, PrintForegroundService::class.java)) }
         }
 
-        /** Ensure a session token exists for a restored session once an active print is confirmed. */
-        fun ensureSession() {
-            if (activeSession == 0L) {
-                activeSession = sessionGen.incrementAndGet()
-            }
+        /** Ends the service and its notification, unless another print still needs them. */
+        private fun stopIfUnused(context: Context) {
+            if (!jobs.none) return
+            stopService(context)
+            runCatching { NotificationManagerCompat.from(context).cancel(PROGRESS_NOTIFICATION_ID) }
         }
+
+        /**
+         * Keeps the app going while a print is on its way to [printer], also when it is left or the phone is
+         * locked: 5 seconds after that, Android cuts the network of an app without a foreground service.
+         * Works with notifications turned off too, the user just does not see it.
+         * Returns the id for [updateSending] and [endSending].
+         */
+        fun startSending(context: Context, printer: String, text: String): Long {
+            fgsTimedOut = false
+            val id = jobs.startSending(printer, text)
+            ensureChannel(context)
+            cancelSendFailed(context)
+            startService(context, Intent(context, PrintForegroundService::class.java).setAction(ACTION_SENDING))
+            return id
+        }
+
+        /** The print is at another step now; the service picks it up from [jobs]. */
+        fun updateSending(id: Long, text: String, percent: Int?) = jobs.updateSending(id, text, percent)
+
+        /** The print is not on its way any more. Does nothing when it was started: [start] has taken over then. */
+        fun endSending(context: Context, id: Long) {
+            if (!jobs.stopSending(id)) return
+            stopIfUnused(context)
+            // Back to the previous print, which is still running.
+            if (!jobs.none) startService(context, Intent(context, PrintForegroundService::class.java).setAction(ACTION_SENDING))
+        }
+
+        /** Tells the user who is not looking at the app that the print is not on its way any more. */
+        fun notifySendFailed(context: Context, title: String, text: String) {
+            ensureChannel(context)
+            val nm = NotificationManagerCompat.from(context)
+            if (!nm.areNotificationsEnabled()) return
+            val n = NotificationCompat.Builder(context, RESULT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setContentIntent(openApp(context))
+                .build()
+            runCatching { nm.notify(SEND_FAILED_NOTIFICATION_ID, n) }
+        }
+
+        fun cancelSendFailed(context: Context) {
+            runCatching { NotificationManagerCompat.from(context).cancel(SEND_FAILED_NOTIFICATION_ID) }
+        }
+
+        /** Opens the app where it was left. */
+        private fun openApp(context: Context): PendingIntent =
+            PendingIntent.getActivity(
+                context,
+                // Its own request code: with a shared one it would carry the other notifications' extras.
+                4303,
+                Intent(context, MainActivity::class.java)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                    ),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+        /** Ensure a session token exists for a restored session once an active print is confirmed. */
+        fun ensureSession() = jobs.ensureWatching()
 
         /** Begin monitoring print [printer] with a live progress notification. */
         fun start(context: Context, printer: String) {
             fgsTimedOut = false
-            val session = sessionGen.incrementAndGet()
-            activeSession = session
+            val session = jobs.startWatching()
             ensureChannel(context)
             startService(
                 context,
@@ -216,7 +278,7 @@ class PrintForegroundService : Service() {
 
         /** Mirror a live status update into the progress notification. */
         fun notifyStatus(context: Context, printer: String, st: PrintStatus) {
-            val session = activeSession
+            val session = jobs.session
             if (session == 0L) return
             ensureChannel(context)
             if (fgsTimedOut) {
@@ -240,23 +302,21 @@ class PrintForegroundService : Service() {
 
         /** Show a terminal result notification and stop the foreground service. */
         fun finish(context: Context, printer: String, text: String) {
-            activeSession = 0L
+            jobs.stopWatching()
             fgsTimedOut = false
             ensureChannel(context)
             // Stop directly instead of startForegroundService(ACTION_FINISH): works from any
             // lifecycle state, never flashes a dummy progress notification, and any already-queued
             // ACTION_UPDATE carries the invalidated session token and self-terminates.
-            stopService(context)
-            runCatching { NotificationManagerCompat.from(context).cancel(PROGRESS_NOTIFICATION_ID) }
+            stopIfUnused(context)
             postDirectResultNotification(context, context.getString(R.string.sys_printing_on, printer), text)
         }
 
         /** Stop monitoring quietly (user left the monitor; the print itself continues). */
         fun clear(context: Context) {
-            activeSession = 0L
+            jobs.stopWatching()
             fgsTimedOut = false
-            stopService(context)
-            runCatching { NotificationManagerCompat.from(context).cancel(PROGRESS_NOTIFICATION_ID) }
+            stopIfUnused(context)
         }
 
         private fun postDirectStatusNotification(context: Context, printer: String, st: PrintStatus) {
@@ -365,9 +425,9 @@ class PrintForegroundService : Service() {
         private fun startService(context: Context, intent: Intent) {
             val wasPending = startPending
             try {
-                if (!notificationsUsable(context)) {
+                if (intent.action != ACTION_SENDING && !notificationsUsable(context)) {
                     // Notifications blocked: plain started service (the printer monitor
-                    // works without the foreground service; startForeground would crash).
+                    // works without the foreground service).
                     context.startService(intent)
                     return
                 }
@@ -394,12 +454,9 @@ class PrintForegroundService : Service() {
         }
 
         /**
-         * True when the FGS progress notification can actually be posted. When the user
-         * blocks the app's notifications the system refuses the startForeground
-         * notification and kills the process with
-         * RemoteServiceException$CannotPostForegroundServiceNotificationException
-         * ("Bad notification for startForeground") — an async, uncatchable crash.
-         * Callers then run the monitor as a plain started service instead.
+         * True when the FGS progress notification can actually be seen. When the user blocks the
+         * app's notifications, callers run the monitor as a plain started service instead: its
+         * foreground service only serves the notification.
          */
         private fun notificationsUsable(context: Context): Boolean {
             val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -449,6 +506,20 @@ class PrintForegroundService : Service() {
                 .drop(1)
                 .collect { if (startedForeground && isProgressShown()) refresh() }
         }
+        scope.launch { showSendingSteps() }
+    }
+
+    private suspend fun showSendingSteps() {
+        var shownId = 0L
+        jobs.sending.collect { sending ->
+            if (sending == null || !startedForeground) return@collect
+            val shown = isProgressShown()
+            if (shown) shownId = sending.id
+            // Gone after it was there: swiped away. Not there yet is fine, that takes a moment.
+            if (shown || shownId != sending.id) refresh()
+            // Android drops notification updates that come too fast.
+            delay(SENDING_UPDATE_MS)
+        }
     }
 
     /** False once the user swiped the progress notification away; it must not come back by itself. */
@@ -459,6 +530,14 @@ class PrintForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_SENDING -> {
+                startPending = false
+                val needed = jobs.sending.value != null || (jobs.session != 0L && notificationsUsable(this))
+                // Started by startForegroundService(), so it has to go to the foreground even when it is over already.
+                if (startedForeground && needed) refresh() else goForeground()
+                if (!needed) stopStaleForeground(startId)
+            }
+
             ACTION_START -> {
                 startPending = false
                 if (isStaleSession(intent)) {
@@ -467,7 +546,9 @@ class PrintForegroundService : Service() {
                 }
                 printerName = intent.getStringExtra(EX_PRINTER) ?: printerName
                 last = null
-                beginForeground()
+                // In the foreground already when this print was just sent; without notifications only for that.
+                if (!notificationsUsable(this)) endForeground()
+                if (startedForeground) refresh() else beginForeground(startId)
             }
 
             ACTION_UPDATE -> {
@@ -485,15 +566,16 @@ class PrintForegroundService : Service() {
                     remainingSeconds = intent.getIntExtra(EX_REMAIN, -1),
                     isLeveling = intent.getBooleanExtra(EX_LEVELING, false),
                 )
-                beginForeground()
-                refresh()
+                beginForeground(startId)
+                // Not over the next print, which is being sent.
+                if (jobs.sending.value == null) refresh()
             }
 
             ACTION_FINISH -> {
                 // startForegroundService() was used to reach us: startForeground() must be
                 // called before anything can stopSelf(), or the system kills the process
                 // (ForegroundServiceDidNotStartInTimeException).
-                beginForeground()
+                beginForeground(startId)
                 val printer = intent.getStringExtra(EX_PRINTER) ?: printerName
                 val text = intent.getStringExtra(EX_TEXT) ?: getString(R.string.print_finished)
                 endForeground()
@@ -532,7 +614,7 @@ class PrintForegroundService : Service() {
     }
 
     private fun isStaleSession(intent: Intent): Boolean {
-        val current = activeSession
+        val current = jobs.session
         val incoming = intent.getLongExtra(EX_SESSION, 0L)
         return current == 0L || incoming != current
     }
@@ -543,6 +625,7 @@ class PrintForegroundService : Service() {
      * Stopping by [startId] leaves the service up when a newer start (the next print) is waiting.
      */
     private fun stopStaleForeground(startId: Int) {
+        if (startedForeground && jobs.sending.value != null) return
         if (!startedForeground && notificationsUsable(this)) {
             ServiceCompat.startForeground(
                 this,
@@ -557,32 +640,36 @@ class PrintForegroundService : Service() {
         stopSelf(startId)
     }
 
-    private fun beginForeground() {
-        if (!startedForeground) {
-            if (!notificationsUsable(this)) {
-                // The service was reached through startForegroundService(): bailing out
-                // without startForeground() leaves the promise unresolved and the system
-                // kills the process ~10 s later (ForegroundServiceDidNotStartInTimeException).
-                // stopSelf() cancels the timeout; the monitor then runs as a plain
-                // started service (restarted by the status collector on the next tick
-                // once notifications are re-enabled).
-                stopSelf()
-                return
-            }
-            ServiceCompat.startForeground(
-                this,
-                PROGRESS_NOTIFICATION_ID,
-                build(),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
-            startedForeground = true
-            // Starting a print dismisses any pending "Slice completed" result —
-            // the print has taken over that model's story.
-            manager.cancel(SliceForegroundService.RESULT_NOTIFICATION_ID)
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKELOCK_TAG).apply {
-                acquire(WAKELOCK_TIMEOUT_MS)
-            }
+    private fun beginForeground(startId: Int) {
+        if (!startedForeground && !notificationsUsable(this)) {
+            // The service was reached through startForegroundService(): bailing out
+            // without startForeground() leaves the promise unresolved and the system
+            // kills the process ~10 s later (ForegroundServiceDidNotStartInTimeException).
+            // stopSelf() cancels the timeout; the monitor then runs as a plain
+            // started service (restarted by the status collector on the next tick
+            // once notifications are re-enabled).
+            // By startId, so that a print about to be sent keeps the service.
+            stopSelf(startId)
+            return
+        }
+        goForeground()
+    }
+
+    private fun goForeground() {
+        if (startedForeground) return
+        ServiceCompat.startForeground(
+            this,
+            PROGRESS_NOTIFICATION_ID,
+            build(),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
+        startedForeground = true
+        // Starting a print dismisses any pending "Slice completed" result —
+        // the print has taken over that model's story.
+        manager.cancel(SliceForegroundService.RESULT_NOTIFICATION_ID)
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKELOCK_TAG).apply {
+            acquire(WAKELOCK_TIMEOUT_MS)
         }
     }
 
@@ -645,7 +732,23 @@ class PrintForegroundService : Service() {
         )
     }
 
+    private fun buildSending(sending: PrintServiceJobs.Sending): Notification =
+        NotificationCompat.Builder(this, PROGRESS_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(AppStrings.get(R.string.sys_sending_to, sending.printer))
+            .setContentText(sending.text)
+            .setProgress(100, sending.percent ?: 0, sending.percent == null)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(openApp(this))
+            .build()
+
     private fun build(): Notification {
+        jobs.sending.value?.let { return buildSending(it) }
         val content =
             InternalIntentAuth.sign(
                 Intent(this, MainActivity::class.java)

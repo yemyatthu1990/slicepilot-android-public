@@ -914,6 +914,8 @@
     <string name="sys_parsing_preview">Разбор предпросмотра G-code %1$d%%</string>
     <string name="sys_parsing_stats">Разбор статистики G-code</string>
     <string name="sys_slicing_model">Слайсинг модели</string>
+    <string name="sys_sending_to">Отправка на %1$s</string>
+    <string name="sys_send_app_closed">Прервано, потому что приложение закрыли. Проверьте принтер, прежде чем повторить.</string>
     <string name="sys_printing_on">Печать на %1$s</string>
     <string name="sys_print_paused_body">Пауза · %1$d%% · осталось: %2$s</string>
     <string name="sys_print_printing_body">Печать %1$d%% · Слой %2$d/%3$d · осталось: %4$s</string>

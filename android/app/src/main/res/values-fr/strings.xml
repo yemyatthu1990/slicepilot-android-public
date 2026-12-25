@@ -914,6 +914,8 @@
     <string name="sys_parsing_preview">Analyse de l\'aperçu G-code %1$d %%</string>
     <string name="sys_parsing_stats">Analyse des statistiques G-code</string>
     <string name="sys_slicing_model">Tranchage du modèle</string>
+    <string name="sys_sending_to">Envoi vers %1$s</string>
+    <string name="sys_send_app_closed">Interrompu, car l\'app a été fermée. Vérifiez l\'imprimante avant de réessayer.</string>
     <string name="sys_printing_on">Impression sur %1$s</string>
     <string name="sys_print_paused_body">En pause · %1$d %% · restant : %2$s</string>
     <string name="sys_print_printing_body">Impression %1$d %% · Couche %2$d/%3$d · restant : %4$s</string>

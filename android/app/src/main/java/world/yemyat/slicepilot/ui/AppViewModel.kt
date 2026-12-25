@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -1125,6 +1126,7 @@ class AppViewModel(
     val printStatus: StateFlow<world.yemyat.slicepilot.cloud.PrintStatus?> = _printStatus.asStateFlow()
     private var printMonitorJob: Job? = null
     private var backgroundShutdownJob: Job? = null
+    private var appVisible = true
     private var demoMonitorJob: Job? = null
     private var cloudMonitorJob: Job? = null
     private var monitoredCloudSerial: String? = null
@@ -1792,8 +1794,10 @@ class AppViewModel(
         if (_demoMode.value && !printMonitorActive) stopPrintMonitoring()
     }
 
+    /** A print on its way to the printer counts too: it may be using the monitor's connection. */
     private fun isActivelyPrinting(): Boolean =
         printMonitorActive ||
+            printSimJob?.isActive == true ||
             (_printStatus.value?.live == true && _printStatus.value?.state?.isInProgress == true)
 
     /**
@@ -1805,8 +1809,13 @@ class AppViewModel(
      * tearing down an idle monitor so quick hops reuse the single session cleanly.
      */
     fun onAppBackgrounded() {
+        appVisible = false
         autoCameraPending = false
         stopCamera()
+        stopIdleMonitoringLater()
+    }
+
+    private fun stopIdleMonitoringLater() {
         if (isActivelyPrinting()) return
         backgroundShutdownJob?.cancel()
         backgroundShutdownJob =
@@ -1823,9 +1832,13 @@ class AppViewModel(
      * Printer / DeviceStatus / Printing screen) without churning an already-live monitor.
      */
     fun onAppForegrounded() {
+        appVisible = true
         backgroundShutdownJob?.cancel()
         backgroundShutdownJob = null
         if (_demoMode.value) return
+        // The monitor starts once the print is there; its connection would get in the way of sending it.
+        if (printSimJob?.isActive == true) return
+        if (_printSim.value.failed) PrintForegroundService.cancelSendFailed(context)
         val onLiveScreen =
             _screen.value == Screen.Printer ||
                 _screen.value == Screen.DeviceStatus ||
@@ -3328,6 +3341,7 @@ class AppViewModel(
     private val _printSim = MutableStateFlow(PrintSimState())
     val printSim: StateFlow<PrintSimState> = _printSim.asStateFlow()
     private var printSimJob: Job? = null
+    private var sendNoticeJob: Job? = null
 
     /** G-code of a print that failed with an access-code rejection; retried when a code is saved. */
     private var printRetryGcodeAfterCode: String? = null
@@ -3598,7 +3612,7 @@ class AppViewModel(
                         printNotificationTracker.begin(justStarted = true, nowMs = android.os.SystemClock.elapsedRealtime())
                         PrintForegroundService.start(context, sp.name)
                         persistPrintSession(sp)
-                        autoCameraPending = true
+                        autoCameraPending = appVisible
                     }
 
                     is CloudResult.Err -> {
@@ -3612,7 +3626,50 @@ class AppViewModel(
                     }
                 }
             }
+        keepSending()
     }
+
+    /**
+     * Shows the print on its way in a notification as well, which lets it get there when the app is left or
+     * the phone is locked: see [PrintForegroundService.startSending].
+     */
+    private fun keepSending() {
+        sendNoticeJob?.cancel()
+        val send = printSimJob?.takeIf { it.isActive && !_demoMode.value } ?: return
+        sendNoticeJob =
+            viewModelScope.launch {
+                val printer = selectedPrinter?.name ?: AppStrings.get(R.string.printer)
+                val id = PrintForegroundService.startSending(context, printer, _printSim.value.message)
+                val steps =
+                    launch {
+                        _printSim.map { it.message }.distinctUntilChanged().collect {
+                            PrintForegroundService.updateSending(id, it, percentIn(it))
+                        }
+                    }
+                try {
+                    send.join()
+                } finally {
+                    steps.cancel()
+                    PrintForegroundService.endSending(context, id)
+                    // Swiped away, which cancels the print. In its last moments it can still have started.
+                    if (!viewModelScope.isActive) {
+                        PrintForegroundService.notifySendFailed(
+                            context,
+                            AppStrings.get(R.string.sys_sending_to, printer),
+                            AppStrings.get(R.string.sys_send_app_closed),
+                        )
+                    }
+                }
+                if (appVisible) return@launch
+                if (_printSim.value.failed) {
+                    PrintForegroundService.notifySendFailed(context, AppStrings.get(R.string.vm_print_failed), _printSim.value.message)
+                }
+                stopIdleMonitoringLater()
+            }
+    }
+
+    private fun percentIn(msg: String): Int? =
+        UPLOAD_PERCENT_REGEX.find(msg)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
 
     private fun applyPrintStatus(msg: String) {
         val lower = msg.lowercase()
@@ -3624,12 +3681,7 @@ class AppViewModel(
                 lower.contains("start") -> 3
                 else -> _printSim.value.stepIndex
             }
-        val uploadPercent =
-            if (step == 1) {
-                UPLOAD_PERCENT_REGEX.find(msg)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
-            } else {
-                null
-            }
+        val uploadPercent = if (step == 1) percentIn(msg) else null
         val target =
             when {
                 uploadPercent != null -> 0.20f + 0.58f * uploadPercent / 100f
@@ -3740,6 +3792,7 @@ class AppViewModel(
     fun cancelPrint() {
         EventNotifier.trackEvent("print_cancelled")
         printRetryGcodeAfterCode = null
+        sendNoticeJob?.cancel()
         printSimJob?.cancel()
         printSimJob = null
         _printSim.value = PrintSimState()

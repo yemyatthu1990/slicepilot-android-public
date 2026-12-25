@@ -914,6 +914,8 @@
     <string name="sys_parsing_preview">Analizando vista previa del G-code %1$d%%</string>
     <string name="sys_parsing_stats">Analizando estadísticas del G-code</string>
     <string name="sys_slicing_model">Laminando modelo</string>
+    <string name="sys_sending_to">Enviando a %1$s</string>
+    <string name="sys_send_app_closed">Se detuvo porque se cerró la app. Revisa la impresora antes de volver a intentarlo.</string>
     <string name="sys_printing_on">Imprimiendo en %1$s</string>
     <string name="sys_print_paused_body">En pausa · %1$d%% · restante: %2$s</string>
     <string name="sys_print_printing_body">Imprimiendo %1$d%% · Capa %2$d/%3$d · restante: %4$s</string>

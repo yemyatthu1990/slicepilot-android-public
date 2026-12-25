@@ -914,6 +914,8 @@
     <string name="sys_parsing_preview">Parsing G-code preview %1$d%%</string>
     <string name="sys_parsing_stats">Parsing G-code stats</string>
     <string name="sys_slicing_model">Slicing model</string>
+    <string name="sys_sending_to">Sending to %1$s</string>
+    <string name="sys_send_app_closed">Stopped because the app was closed. Check the printer before you try again.</string>
     <string name="sys_printing_on">Printing on %1$s</string>
     <string name="sys_print_paused_body">Paused · %1$d%% · %2$s left</string>
     <string name="sys_print_printing_body">Printing %1$d%% · Layer %2$d/%3$d · %4$s left</string>
