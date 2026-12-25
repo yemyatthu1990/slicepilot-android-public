@@ -27,7 +27,6 @@ public final class CloudMqttManager: @unchecked Sendable {
     private var runTask: Task<Void, Never>?
     private var activeConfig: CloudMqttConfig?
     private var printStatusMap: [String: PrintStatus] = [:]
-    private var onlineStatusMap: [String: Bool] = [:]
     private var filamentMap: [String: FilamentInfo] = [:]
     private var _connected: Bool = false
 
@@ -35,7 +34,8 @@ public final class CloudMqttManager: @unchecked Sendable {
         lock.withLock { _connected }
     }
 
-    public var onStatusUpdate: (@Sendable (String, PrintStatus) -> Void)?
+    /// `isOnline`: the printer is reporting right now, so it is online whatever the last message about that said.
+    public var onStatusUpdate: (@Sendable (_ deviceCode: String, _ status: PrintStatus, _ isOnline: Bool) -> Void)?
     public var onOnlineUpdate: (@Sendable (String, Bool) -> Void)?
     public var onFilamentUpdate: (@Sendable (String, FilamentInfo) -> Void)?
     public var onConnectionChange: (@Sendable (Bool) -> Void)?
@@ -129,7 +129,7 @@ public final class CloudMqttManager: @unchecked Sendable {
                         continuation.finish()
                     }
                     client.onMessage = { [weak self] msg in
-                        self?.handleMessage(topic: msg.topic, payload: msg.text)
+                        self?.handleMessage(topic: msg.topic, payload: msg.text, retained: msg.retained)
                     }
                 }
 
@@ -171,17 +171,15 @@ public final class CloudMqttManager: @unchecked Sendable {
 
     // MARK: - Payload parsing (`MqttManager.kt:196-416`)
 
-    public func handleMessage(topic _: String, payload: String) {
+    public func handleMessage(topic _: String, payload: String, retained: Bool = false) {
         guard let data = payload.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let deviceCode = Self.extractDeviceCode(json), !deviceCode.isEmpty
         else { return }
 
-        if let onlineRaw = json["onlineStatus"] {
-            let isOnline = Self.parseOnline(onlineRaw)
-            lock.withLock { onlineStatusMap[deviceCode] = isOnline }
-            onOnlineUpdate?(deviceCode, isOnline)
-        }
+        // Without a number it says nothing, which is not the same as offline.
+        let online = ModelBrowserHTTP.intValue(json["onlineStatus"])
+        if let online { onOnlineUpdate?(deviceCode, online == 1) }
 
         if let node = Self.findStatusNode(json, depth: 0) {
             let merged: PrintStatus = lock.withLock {
@@ -190,7 +188,8 @@ public final class CloudMqttManager: @unchecked Sendable {
                 printStatusMap[deviceCode] = next
                 return next
             }
-            onStatusUpdate?(deviceCode, merged)
+            // An old status the broker kept for new subscribers proves nothing.
+            onStatusUpdate?(deviceCode, merged, online == nil && !retained)
         }
 
         if let filament = Self.extractFilament(json) {
@@ -314,16 +313,6 @@ public final class CloudMqttManager: @unchecked Sendable {
             }
         }
         return nil
-    }
-
-    private static func parseOnline(_ v: Any) -> Bool {
-        if let b = v as? Bool { return b }
-        if let n = v as? NSNumber { return n.intValue == 1 }
-        if let s = v as? String {
-            let l = s.lowercased()
-            return l == "1" || l == "online" || l == "true"
-        }
-        return false
     }
 
     /// Merge a live MQTT filament update onto any existing filament snapshot without wiping

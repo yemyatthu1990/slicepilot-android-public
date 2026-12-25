@@ -275,31 +275,17 @@ public final class PrinterViewModel: ObservableObject {
                 self?.cloudMqttConnected = connected
             }
         }
-        cloudMqtt.onStatusUpdate = { [weak self] deviceCode, status in
+        cloudMqtt.onStatusUpdate = { [weak self] deviceCode, status, isOnline in
             Task { @MainActor [weak self] in
                 guard let self, let active = self.selectedPrinter, !active.isLocal, !self.demoMode else { return }
                 if active.id == deviceCode || active.serial == deviceCode {
+                    if isOnline, !active.online { self.setPrinterOnline(deviceCode, true) }
                     self.printStatus = self.applyIncomingStatus(status)
                 }
             }
         }
         cloudMqtt.onOnlineUpdate = { [weak self] deviceCode, isOnline in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                for idx in self.availablePrinters.indices {
-                    if self.availablePrinters[idx].id == deviceCode || self.availablePrinters[idx].serial == deviceCode {
-                        self.availablePrinters[idx].online = isOnline
-                    }
-                }
-                if let idx = self.cloudPrinters.firstIndex(where: { $0.id == deviceCode }) {
-                    let old = self.cloudPrinters[idx]
-                    self.cloudPrinters[idx] = CloudPrinter(id: old.id, name: old.name, model: old.model, online: isOnline)
-                }
-                if var sel = self.selectedPrinter, sel.id == deviceCode || sel.serial == deviceCode {
-                    sel.online = isOnline
-                    self.selectedPrinter = sel
-                }
-            }
+            Task { @MainActor [weak self] in self?.setPrinterOnline(deviceCode, isOnline) }
         }
         cloudMqtt.onFilamentUpdate = { [weak self] deviceCode, info in
             Task { @MainActor [weak self] in
@@ -309,6 +295,19 @@ public final class PrinterViewModel: ObservableObject {
                     incoming: info
                 )
             }
+        }
+    }
+
+    private func setPrinterOnline(_ deviceCode: String, _ isOnline: Bool) {
+        for idx in availablePrinters.indices
+        where availablePrinters[idx].id == deviceCode || availablePrinters[idx].serial == deviceCode {
+            availablePrinters[idx].online = isOnline
+        }
+        if let idx = cloudPrinters.firstIndex(where: { $0.id == deviceCode }) {
+            cloudPrinters[idx].online = isOnline
+        }
+        if let sel = selectedPrinter, sel.id == deviceCode || sel.serial == deviceCode {
+            selectedPrinter?.online = isOnline
         }
     }
 
@@ -391,7 +390,14 @@ public final class PrinterViewModel: ObservableObject {
     public func refreshCloudPrinters() async {
         guard cloudClient.isLoggedIn else { return }
         do {
-            let list = try await cloudClient.listPrinters()
+            var list = try await cloudClient.listPrinters()
+            if let sel = selectedPrinter, !sel.isLocal, let idx = list.firstIndex(where: { $0.id == sel.id }) {
+                // The list can be behind, so unless both say online ELEGOO's own check decides for the picked printer.
+                if !list[idx].online || !sel.online {
+                    list[idx].online = await cloudClient.isPrinterOnline(serial: sel.id) ?? (list[idx].online || sel.online)
+                }
+                setPrinterOnline(sel.id, list[idx].online)
+            }
             cloudPrinters = list
             for cp in list {
                 let connected = cp.toConnectedPrinter()
@@ -647,6 +653,9 @@ public final class PrinterViewModel: ObservableObject {
                 } else {
                     availablePrinters.append(connected)
                 }
+            }
+            if let sel = selectedPrinter, sel.isBambuCloud, let found = list.first(where: { $0.id == sel.id }) {
+                selectedPrinter?.online = found.online
             }
             if selectedPrinter == nil, let first = list.first(where: \.online) ?? list.first {
                 selectPrinter(first.toConnectedPrinter())
@@ -1021,10 +1030,12 @@ public final class PrinterViewModel: ObservableObject {
                 printStatus = optimisticPrintStatus(file: gcodeURL.lastPathComponent, totalLayers: totalLayers, estimatedSeconds: estimatedSeconds)
             }
         } else if printer.isBambuCloud {
+            // `online` can be out of date, so look again before refusing.
+            if !printer.online { await refreshBambuPrinters() }
             guard bambuCloud.isLoggedIn else {
                 throw LanPrinterError.message(String(localized: "Sign in to Bambu Lab Cloud to print on \(printer.name)."))
             }
-            guard printer.online else {
+            guard printer.online || bambuCloudPrinters.contains(where: { $0.id == printer.id && $0.online }) else {
                 throw LanPrinterError.message(String(localized: "Printer is offline — power it on and wait for it to reconnect."))
             }
             let serial = (printer.serial?.isEmpty == false ? printer.serial! : printer.id)
@@ -1051,13 +1062,18 @@ public final class PrinterViewModel: ObservableObject {
                 estimatedSeconds: estimatedSeconds
             )
         } else {
-            guard printer.online else {
-                throw LanPrinterError.message(String(localized: "Printer is offline — power it on and wait for it to reconnect."))
-            }
             guard let serial = printer.serial, !serial.isEmpty else {
                 throw LanPrinterError.message(String(localized: "Printer serial number missing."))
             }
             onStatus?(String(localized: "Requesting Elegoo Cloud credentials…"))
+            // `online` can be out of date, so ask before refusing. Without an answer the print goes on: if the
+            // printer really is off, the start command fails with the same message.
+            if !printer.online, let online = await cloudClient.isPrinterOnline(serial: serial) {
+                setPrinterOnline(serial, online)
+                guard online else {
+                    throw LanPrinterError.message(String(localized: "Printer is offline — power it on and wait for it to reconnect."))
+                }
+            }
             let cred = try await cloudClient.getAgoraCredential()
             let oss = try await cloudClient.uploadGcodeToOss(
                 deviceCode: serial,
@@ -1385,8 +1401,14 @@ public final class PrinterViewModel: ObservableObject {
             watchTask = Task { [weak self] in
                 guard let self else { return }
                 await self.startCloudMqttIfNeeded()
+                var tick = 0
                 while !Task.isCancelled {
                     guard let active = self.selectedPrinter, active.id == printer.id else { break }
+                    // The message that the printer is back can get lost, so keep asking while it counts as offline.
+                    if !active.online, tick % 3 == 0, await self.cloudClient.isPrinterOnline(serial: serial) == true {
+                        self.setPrinterOnline(serial, true)
+                    }
+                    tick += 1
                     if let snapshot = await self.cloudClient.getReportStatus(deviceCode: serial) {
                         let merged = self.cloudMqtt.seedPrintStatus(deviceCode: serial, snapshot: snapshot)
                         self.printStatus = self.applyIncomingStatus(merged)

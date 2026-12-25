@@ -610,6 +610,9 @@ public final class CloudRtmManager: @unchecked Sendable {
 
     private static func formatError(_ errorInfo: AgoraRtmErrorInfo?) -> String? {
         guard let errorInfo, errorInfo.errorCode != .ok else { return nil }
+        if errorInfo.errorCode == .channelReceiverOffline {
+            return String(localized: "Printer is offline — power it on and wait for it to reconnect.")
+        }
         let reason = errorInfo.reason.trimmingCharacters(in: .whitespacesAndNewlines)
         if reason.isEmpty {
             return "RTM error \(errorInfo.errorCode.rawValue)"

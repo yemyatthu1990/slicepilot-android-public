@@ -13,7 +13,7 @@ public struct CloudPrinter: Hashable, Identifiable, Sendable {
     public let id: String
     public let name: String
     public let model: String
-    public let online: Bool
+    public var online: Bool
     public let provider: CloudProvider
     public let nozzleDiameter: Float?
     public let accessCode: String
@@ -581,6 +581,22 @@ public final class ElegooCloudClient: @unchecked Sendable {
         }
     }
 
+    /// Asks ELEGOO whether the printer is connected right now, nil when there is no answer. The printer list
+    /// and the on/offline messages can be behind; elegoo-link relies on this check too.
+    public func isPrinterOnline(serial: String) async -> Bool? {
+        guard isLoggedIn else { return nil }
+        if !tokenUsable() { _ = await refreshTokens() }
+        guard let json = try? await postJSON(
+            path: deviceApi + "/device-register/online-status",
+            body: ["deviceCode": serial],
+            authed: true,
+            timeout: 8
+        ), Self.isSuccess(json), let data = json["data"] as? [String: Any],
+              let status = ModelBrowserHTTP.intValue(data["onlineStatus"])
+        else { return nil }
+        return status == 1
+    }
+
     public func pincodeDetail(_ pincode: String) async throws -> PairingValues {
         guard isLoggedIn else { throw CloudClientError.message(String(localized: "Not signed in.")) }
         if !tokenUsable() { _ = await refreshTokens() }
@@ -928,11 +944,13 @@ public final class ElegooCloudClient: @unchecked Sendable {
         return secrets.cloudRsaPublicKey
     }
 
-    private func postJSON(path: String, body: [String: Any], authed: Bool) async throws -> [String: Any] {
+    private func postJSON(
+        path: String, body: [String: Any], authed: Bool, timeout: TimeInterval = 20
+    ) async throws -> [String: Any] {
         guard let url = URL(string: gateway + path) else {
             throw CloudClientError.message(String(localized: "Invalid cloud gateway URL."))
         }
-        var req = URLRequest(url: url, timeoutInterval: 20)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         applyBaseHeaders(&req, authed: authed)

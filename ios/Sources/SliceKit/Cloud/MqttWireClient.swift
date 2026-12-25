@@ -44,6 +44,8 @@ public enum MqttClientError: LocalizedError, Sendable {
 public struct MqttIncomingMessage: Sendable {
     public let topic: String
     public let payload: Data
+    /// An old message the broker kept for new subscribers.
+    public let retained: Bool
 
     public var text: String {
         String(data: payload, encoding: .utf8) ?? ""
@@ -55,7 +57,7 @@ public struct MqttIncomingMessage: Sendable {
 public enum MqttPacketCodec {
     public enum DecodedPacket: Sendable {
         case connack(sessionPresent: Bool, reasonCode: UInt8)
-        case publish(topic: String, qos: UInt8, packetId: UInt16?, payload: Data)
+        case publish(topic: String, qos: UInt8, packetId: UInt16?, payload: Data, retained: Bool)
         case puback(packetId: UInt16)
         case suback(packetId: UInt16, returnCodes: [UInt8])
         case pingresp
@@ -229,7 +231,7 @@ public enum MqttPacketCodec {
                 pos += propsLen
             }
             let payload = pos <= body.count ? Data(body[pos...]) : Data()
-            return .publish(topic: topic, qos: qos, packetId: pid, payload: payload)
+            return .publish(topic: topic, qos: qos, packetId: pid, payload: payload, retained: flags & 0x01 != 0)
 
         case 4: // PUBACK
             guard body.count >= 2 else { return .other(type: 4) }
@@ -674,13 +676,13 @@ public final class MqttWireClient: @unchecked Sendable {
                 let cont = lock.withLock { pendingSubacks.removeValue(forKey: pid) }
                 cont?.resume(returning: codes)
 
-            case .publish(let topic, let qos, let pid, let payload):
+            case .publish(let topic, let qos, let pid, let payload, let retained):
                 if qos == 1, let pid {
                     let ack = MqttPacketCodec.encodePuback(version: version, packetId: pid)
                     try? await sendRaw(ack)
                 }
                 let handler = onMessage
-                handler?(MqttIncomingMessage(topic: topic, payload: payload))
+                handler?(MqttIncomingMessage(topic: topic, payload: payload, retained: retained))
 
             case .disconnect(let code):
                 throw MqttClientError.connectionFailed("Broker sent DISCONNECT (code \(code))")
