@@ -15,7 +15,13 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import world.yemyat.slicepilot.cloud.PrintJobState
 import world.yemyat.slicepilot.cloud.PrintStatus
 
@@ -427,6 +433,7 @@ class PrintForegroundService : Service() {
     )
 
     private val manager by lazy { NotificationManagerCompat.from(this) }
+    private val scope = MainScope()
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -434,7 +441,21 @@ class PrintForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         AppStrings.init(this)
+        // The app's screens came or went: the buttons work differently now, see [actionIntent].
+        scope.launch {
+            commands.subscriptionCount
+                .map { it > 0 }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { if (startedForeground && isProgressShown()) refresh() }
+        }
     }
+
+    /** False once the user swiped the progress notification away; it must not come back by itself. */
+    private fun isProgressShown(): Boolean =
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+            .activeNotifications
+            .any { it.id == PROGRESS_NOTIFICATION_ID }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -584,6 +605,7 @@ class PrintForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        scope.cancel()
         endForeground()
         super.onDestroy()
     }
@@ -597,9 +619,30 @@ class PrintForegroundService : Service() {
         }
     }
 
+    /**
+     * With the app's screens gone nobody collects [commands], and since Android 12 a service may not open
+     * them after a tap on its notification. So the buttons then open the app themselves, action included.
+     */
     private fun actionIntent(action: String): PendingIntent {
-        val i = Intent(this, PrintForegroundService::class.java).setAction(action)
-        return PendingIntent.getService(this, action.hashCode(), i, PendingIntent.FLAG_IMMUTABLE)
+        if (commands.subscriptionCount.value > 0) {
+            val i = Intent(this, PrintForegroundService::class.java).setAction(action)
+            return PendingIntent.getService(this, action.hashCode(), i, PendingIntent.FLAG_IMMUTABLE)
+        }
+        val i =
+            InternalIntentAuth.sign(
+                Intent(this, MainActivity::class.java)
+                    .putExtra(EXTRA_PRINT_ACTION, action)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                    ),
+            )
+        return PendingIntent.getActivity(
+            this,
+            action.hashCode(),
+            i,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     private fun build(): Notification {

@@ -179,8 +179,12 @@ class MainActivity : ComponentActivity() {
             } else {
                 null
             }
+        // Reopening the app from Recents delivers its first intent again: an old "Stop" must not hit
+        // whatever is printing by then.
+        val fromRecents =
+            (intent?.flags ?: 0) and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         val initialPrintAction =
-            if (internalAuthorized) {
+            if (internalAuthorized && startIntentWaiting && !fromRecents) {
                 intent?.getStringExtra(PrintForegroundService.EXTRA_PRINT_ACTION)
             } else {
                 null
@@ -268,11 +272,7 @@ class MainActivity : ComponentActivity() {
             if (intent.getBooleanExtra("open_device_status", false)) {
                 vm.openDeviceStatus()
             }
-            when (intent.getStringExtra(PrintForegroundService.EXTRA_PRINT_ACTION)) {
-                PrintForegroundService.ACTION_PAUSE -> vm.pausePrint()
-                PrintForegroundService.ACTION_RESUME -> vm.resumePrint()
-                PrintForegroundService.ACTION_STOP -> vm.stopPrintJob()
-            }
+            intent.getStringExtra(PrintForegroundService.EXTRA_PRINT_ACTION)?.let { vm.openedByPrintAction(it) }
         }
         if (!handleAuthLink(intent)) {
             handleIncomingModel(intent)

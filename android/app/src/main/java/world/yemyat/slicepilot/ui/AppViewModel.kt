@@ -3252,13 +3252,7 @@ class AppViewModel(
         }
         // Pause/Resume/Stop buttons on the notification.
         viewModelScope.launch {
-            PrintForegroundService.commands.collect { cmd ->
-                when (cmd) {
-                    PrintForegroundService.ACTION_PAUSE -> pausePrint()
-                    PrintForegroundService.ACTION_RESUME -> resumePrint()
-                    PrintForegroundService.ACTION_STOP -> stopPrintJob()
-                }
-            }
+            PrintForegroundService.commands.collect { runPrintAction(it) }
         }
         // Auto-start the camera preview once the monitor goes live (LAN: 1042 + MJPEG;
         // cloud: Agora RTC handshake). The screen list is the routes that actually render a
@@ -3289,23 +3283,31 @@ class AppViewModel(
         // viewModelScope is Main.immediate: a plain launch would run during init,
         // before properties declared later exist. Dispatch for real.
         if (initialOpenDeviceStatus) viewModelScope.launch(Dispatchers.Main) { openDeviceStatus() }
-        // Control action from the print notification when the app UI was gone (swipe-kill):
-        // the service relaunched MainActivity with the action as an extra. Printer restore
-        // and the session restore are async, so act only once a monitor for the session exists.
-        initialPrintAction?.let { action ->
-            viewModelScope.launch {
-                kotlinx.coroutines.withTimeoutOrNull(10_000) {
-                    _selectedPrinter.first { it != null }
-                }
-                if (!printMonitorActive && prefs.getBoolean("print_session_active", false)) {
-                    restorePrintSession(switchScreen = false)
-                }
-                when (action) {
-                    PrintForegroundService.ACTION_PAUSE -> pausePrint()
-                    PrintForegroundService.ACTION_RESUME -> resumePrint()
-                    PrintForegroundService.ACTION_STOP -> stopPrintJob()
-                }
+        initialPrintAction?.let { openedByPrintAction(it) }
+    }
+
+    private fun runPrintAction(action: String) {
+        when (action) {
+            PrintForegroundService.ACTION_PAUSE -> pausePrint()
+            PrintForegroundService.ACTION_RESUME -> resumePrint()
+            PrintForegroundService.ACTION_STOP -> stopPrintJob()
+        }
+    }
+
+    /**
+     * Pause/Resume/Stop on the print notification opened the app, because its screens were gone. The
+     * printer, the print session and the connection still have to come back, and most printers drop a
+     * command sent before that, so act once the printer has answered.
+     */
+    fun openedByPrintAction(action: String) {
+        // Dispatched for real (not Main.immediate): called from init, before later properties exist.
+        viewModelScope.launch(Dispatchers.Main) {
+            withTimeoutOrNull(10_000) { _selectedPrinter.first { it != null } }
+            if (!printMonitorActive && prefs.getBoolean("print_session_active", false)) {
+                restorePrintSession(switchScreen = false)
             }
+            withTimeoutOrNull(15_000) { _printStatus.first { it?.live == true } }
+            runPrintAction(action)
         }
     }
 
