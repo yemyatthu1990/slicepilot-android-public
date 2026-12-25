@@ -1,6 +1,8 @@
 package world.yemyat.slicepilot.cloud
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import world.yemyat.slicepilot.cloud.CloudPrintManager.Companion.RtmSessionAction
 
@@ -89,5 +91,27 @@ class CloudPrintManagerTest {
                 forceReconnect = false,
             )
         assertEquals(RtmSessionAction.RENEW_TOKEN, action)
+    }
+
+    @Test
+    fun `only a failed connection is worth another try`() {
+        for (error in listOf(
+            "printer response timed out",
+            "publish timed out",
+            "RTM not connected",
+            "RTM ERROR: publish failed, error code: NOT_CONNECTED, reason: Perform operation failed due to RTM service is not connected.",
+        )) {
+            assertTrue(error, CloudPrintManager.isRtmTransportError(error))
+        }
+        val offline = "RTM ERROR: publish failed, error code: CHANNEL_RECEIVER_OFFLINE, reason: user now is offline"
+        for (error in listOf(
+            CloudPrintManager.friendlyErrorCode(1009),
+            CloudPrintManager.friendlyErrorCode(1010),
+            CloudPrintManager.friendlyErrorCode(1012),
+            offline,
+            CloudPrintManager.friendlyRtmError(offline),
+        )) {
+            assertFalse(error, CloudPrintManager.isRtmTransportError(error))
+        }
     }
 }

@@ -2,23 +2,30 @@ package world.yemyat.slicepilot.cloud
 
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
- * The step of a cloud print in which the printer fetches the G-code itself: 1057 asks for it, 6006
- * messages say how far it got, 1058 calls it off.
+ * The last steps of a cloud print. The printer fetches the G-code itself: 1057 asks for it, 6006
+ * messages say how far it got, 1058 calls it off. Then 1020 starts the print.
  *
  * A big file on a slow connection takes many minutes, so only silence ends the wait. The "completed"
  * message can get lost: when the printer goes quiet, [fileArrived] asks the cloud whether the file is
  * there. ELEGOO's elegoo-link does both.
+ *
+ * When the connection fails, 1057 and 1020 are sent once more over a new one. The printer may have got
+ * the first one all the same, with only its answer lost.
  */
 internal class PrinterDownload(
     private val taskId: String,
     /** Sends a command and waits for the printer's answer: null when it accepted, else the error. */
     private val send: (method: Int, params: JSONObject, timeoutMs: Long) -> String?,
+    /** Connects again if the error is a failed connection: null when that worked, else what to report. */
+    private val reconnect: suspend (error: String) -> String?,
     private val fileArrived: suspend () -> Boolean,
     /** Percent downloaded, null as long as the printer hasn't said. */
     private val onProgress: (Int?) -> Unit,
@@ -57,17 +64,53 @@ internal class PrinterDownload(
         md5: String,
     ): Outcome {
         val params = JSONObject().put("filename", filename).put("url", url).put("md5", md5).put("taskID", taskId)
-        send(1057, params, 20_000)?.let { return Outcome.Refused(it) }
         try {
+            val error =
+                sendWithRetry(1057, params, STALE_MS) {
+                    // Still fetching for the first request, the printer would refuse the second as busy.
+                    callOff()
+                    state = State()
+                }
+            if (error != null) return Outcome.Refused(error)
             // [send] blocks, so a cancel during it only shows up here.
             currentCoroutineContext().ensureActive()
             onProgress(null)
             return await()
         } catch (e: CancellationException) {
             // Otherwise the printer goes on fetching a file nobody will start.
-            send(1058, JSONObject().put("taskID", taskId), 5_000)
+            withContext(NonCancellable) { callOff() }
             throw e
         }
+    }
+
+    /** Null when the print started, else the error. */
+    suspend fun startPrint(params: JSONObject): String? {
+        var mayHaveArrived = false
+        val error = sendWithRetry(1020, params, START_AGAIN_MS) { mayHaveArrived = TIMEOUT in it }
+        // Then the printer is busy with this very print: only its first answer got lost.
+        return error.takeUnless { mayHaveArrived && it == CloudPrintManager.friendlyErrorCode(1009) }
+    }
+
+    /** Waits a second, as elegoo-link does: "cancelled" can come late and would end the next download. */
+    private suspend fun callOff() {
+        send(1058, JSONObject().put("taskID", taskId), 5_000)
+        sleep(1_000)
+    }
+
+    private suspend fun sendWithRetry(
+        method: Int,
+        params: JSONObject,
+        withinMs: Long,
+        beforeRetry: suspend (error: String) -> Unit,
+    ): String? {
+        val sentAt = clock()
+        val error = send(method, params, 20_000) ?: return null
+        reconnect(error)?.let { return it }
+        currentCoroutineContext().ensureActive()
+        beforeRetry(error)
+        // The app can have been frozen in the background since.
+        if (clock() - sentAt >= withinMs) return error
+        return send(method, params, 20_000).also { currentCoroutineContext().ensureActive() }
     }
 
     private suspend fun await(): Outcome {
@@ -112,5 +155,10 @@ internal class PrinterDownload(
         const val GIVE_UP_MS = 180_000L
         const val FROZEN_MS = 5_000L
         const val STALE_MS = 600_000L
+
+        /** Any later, the print could be over already and a second one would start on top of it. */
+        const val START_AGAIN_MS = 120_000L
+
+        val TIMEOUT = Regex("timed out|timeout", RegexOption.IGNORE_CASE)
     }
 }

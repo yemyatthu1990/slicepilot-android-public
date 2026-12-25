@@ -56,6 +56,7 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
     private val requestCounter = AtomicInteger(1000)
 
     @Volatile private var download: PrinterDownload? = null
+    private val downloadMutex = Mutex()
 
     private val listener = object : RtmEventListener {
         override fun onMessageEvent(event: MessageEvent) {
@@ -120,10 +121,8 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                     is CloudResult.Err -> return@withContext CloudResult.Err(r.message)
                 }
                 Log.i(TAG, "Cloud credential acquired for user ${cred.rtmUserId}")
-                cachedCred = cred
-                cachedCredAtMs = System.currentTimeMillis()
-                ensureLoggedIn(cred)
-        
+                ensureConnected(cred)
+
                 val md5Hex = md5Hex(gcode)
                 val md5B64 = md5Base64(gcode)
                 val ext = gcode.extension.ifBlank { "gcode" }.lowercase()
@@ -152,9 +151,10 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                         taskId = serial,
                         send = { method, params, timeoutMs ->
                             val res = send(channel, method, params, timeoutMs)
-                            Log.i(TAG, "download($method) result ok=${res.ok} msg=${res.message}")
+                            Log.i(TAG, "command($method) result ok=${res.ok} msg=${res.message}")
                             if (res.ok) null else res.message
                         },
+                        reconnect = { error -> reconnect(printer, error) },
                         fileArrived = {
                             val copy = oldCopy?.let { cloud.printerFileCreateTime(serial, originalName) }
                             Log.i(TAG, "printer went quiet, file created: before=$oldCopy now=$copy")
@@ -170,9 +170,14 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                             )
                         },
                     )
-                download = task
-                ensureActive()
-                when (val outcome = task.run(originalName, oss.accessUrl, md5Hex)) {
+                val outcome =
+                    // A cancelled print still calls its download off, which must not hit this one.
+                    downloadMutex.withLock {
+                        download = task
+                        ensureActive()
+                        task.run(originalName, oss.accessUrl, md5Hex)
+                    }
+                when (outcome) {
                     PrinterDownload.Outcome.Done -> {}
                     PrinterDownload.Outcome.TimedOut ->
                         return@withContext CloudResult.Err(AppStrings.get(R.string.cl_printer_download_timed_out))
@@ -189,18 +194,10 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                         .put("storage_media", "local")
                         .put("filename", originalName)
                         .put("config", buildCc2StartPrintConfig(slots, bedLeveling))
-                var start = send(channel, 1020, startParams, 20_000)
-                if ("NOT_CONNECTED" in start.message) {
-                    // The connection didn't survive the wait and the command never left: [control] reconnects.
-                    start =
-                        when (val r = control(printer, 1020, startParams)) {
-                            is CloudResult.Ok -> Res(true, "")
-                            is CloudResult.Err -> Res(false, r.message)
-                        }
+                when (val error = task.startPrint(startParams)) {
+                    null -> CloudResult.Ok(Unit)
+                    else -> CloudResult.Err(AppStrings.get(R.string.cl_start_print_failed, error))
                 }
-                Log.i(TAG, "start(1020) result ok=${start.ok} msg=${start.message}")
-                if (!start.ok) return@withContext CloudResult.Err(AppStrings.get(R.string.cl_start_print_failed, start.message))
-                CloudResult.Ok(Unit)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -322,15 +319,17 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
         }
     }
 
-    internal fun isRtmTransportError(msg: String): Boolean {
-        if (isPrinterOfflineError(msg)) return false
-        val m = msg.lowercase()
-        return m.contains("timed out") ||
-            m.contains("not connected") ||
-            m.contains("not logged in") ||
-            m.contains("token") ||
-            m.contains("publish") ||
-            m.contains("connection")
+    /** Logs into RTM again if [error] is a failed connection: null when that worked, else what to report. */
+    private suspend fun reconnect(printer: CloudPrinter, error: String): String? {
+        if (!isRtmTransportError(error)) return error
+        Log.w(TAG, "transport error ($error), reconnecting RTM")
+        val cred = when (val r = getCredential(forceRefresh = true)) {
+            is CloudResult.Ok -> r.value
+            is CloudResult.Err -> return r.message
+        }
+        ensureLoggedIn(cred, forceReconnect = true)
+        client?.let { subscribeChannel(it, cred.userId + printer.id) }
+        return null
     }
 
     private fun slotMapJson(slots: List<PrintSlot>): JSONArray = JSONArray().apply {
@@ -623,6 +622,17 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
             } else {
                 raw
             }
+
+        internal fun isRtmTransportError(msg: String): Boolean {
+            if (isPrinterOfflineError(msg)) return false
+            val m = msg.lowercase()
+            return m.contains("timed out") ||
+                m.contains("not connected") ||
+                m.contains("not logged in") ||
+                m.contains("token") ||
+                m.contains("publish") ||
+                m.contains("connection")
+        }
 
         internal fun isPrinterOfflineError(message: String): Boolean {
             val m = message.lowercase()

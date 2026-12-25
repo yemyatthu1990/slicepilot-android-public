@@ -1,6 +1,7 @@
 package world.yemyat.slicepilot.cloud
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
@@ -16,6 +17,10 @@ class PrinterDownloadTest {
     /** A printer and a clock that only moves while the app waits. */
     private inner class Printer(
         val answer: String? = null,
+        /** The error of the first try, and what logging in again returns. */
+        val firstAnswer: String? = answer,
+        val reconnects: suspend Printer.() -> String? = { answer },
+        val onSend: Printer.() -> Unit = {},
         val fileArrivesAt: Long = Long.MAX_VALUE,
         val onTick: suspend Printer.() -> Unit = {},
     ) {
@@ -27,9 +32,14 @@ class PrinterDownloadTest {
             PrinterDownload(
                 taskId = "SN1",
                 send = { method, params, _ ->
-                    assertEquals("SN1", params.getString("taskID"))
+                    if (method != 1020) assertEquals("SN1", params.getString("taskID"))
                     commands += method
-                    if (method == 1057) answer else null
+                    onSend()
+                    if (method == 1058) null else if (commands.count { it == method } == 1) firstAnswer else answer
+                },
+                reconnect = { error ->
+                    assertEquals(firstAnswer, error)
+                    reconnects()
                 },
                 fileArrived = {
                     lookups += now
@@ -53,6 +63,8 @@ class PrinterDownloadTest {
         )
 
         fun run() = runBlocking { download.run("cube.gcode", "https://oss/cube", "md5") }
+
+        fun start() = runBlocking { download.startPrint(JSONObject()) }
     }
 
     private val minute = 60_000L
@@ -117,7 +129,7 @@ class PrinterDownloadTest {
             }.exceptionOrNull()
         assertTrue(cancelled is CancellationException)
         assertNull(outcome)
-        assertEquals(5_000L, printer.now)
+        assertEquals("a second for the printer's last words", 6_000L, printer.now)
         assertEquals(listOf(1057, 1058), printer.commands)
     }
 
@@ -127,6 +139,134 @@ class PrinterDownloadTest {
         assertEquals(Outcome.Refused("busy"), printer.run())
         assertEquals(0L, printer.now)
         assertEquals(listOf(1057), printer.commands)
+    }
+
+    private val lost = "printer response timed out"
+    private val notConnected = "RTM ERROR: publish failed, error code: NOT_CONNECTED, reason: Perform operation failed due to RTM service is not connected."
+    private val busy = CloudPrintManager.friendlyErrorCode(1009)
+
+    @Test
+    fun `a lost request is called off and sent again after a reconnect`() {
+        val printer = Printer(firstAnswer = lost, onTick = { if (now == 5_000L) says(status = 1) })
+        assertEquals(Outcome.Done, printer.run())
+        assertEquals(listOf(1057, 1058, 1057), printer.commands)
+    }
+
+    @Test
+    fun `the request is sent again only once`() {
+        val printer = Printer(answer = lost, reconnects = { null })
+        assertEquals(Outcome.Refused(lost), printer.run())
+        assertEquals(listOf(1057, 1058, 1057), printer.commands)
+    }
+
+    @Test
+    fun `without a connection the request fails with the reason`() {
+        val printer = Printer(firstAnswer = lost, reconnects = { "no internet" })
+        assertEquals(Outcome.Refused("no internet"), printer.run())
+        assertEquals(listOf(1057), printer.commands)
+    }
+
+    @Test
+    fun `what the printer says about the called-off download does not count`() {
+        for (status in 1..3) {
+            val printer = Printer(firstAnswer = lost, onTick = { if (now == 1_000L) says(status = status) else if (now == minute) says(status = 1) })
+            assertEquals(Outcome.Done, printer.run())
+            assertEquals(minute, printer.now)
+        }
+    }
+
+    /** Runs [block] until one of the printer's callbacks cancels the print. */
+    private fun cancelled(
+        printer: CoroutineScope.() -> Printer,
+        block: suspend PrinterDownload.() -> Unit = { run("cube.gcode", "https://oss/cube", "md5") },
+    ): Printer {
+        lateinit var used: Printer
+        val end =
+            runCatching {
+                runBlocking {
+                    coroutineScope {
+                        used = printer()
+                        used.download.block()
+                    }
+                }
+            }.exceptionOrNull()
+        assertTrue("$end", end is CancellationException)
+        return used
+    }
+
+    @Test
+    fun `cancelling during the reconnect calls the download off`() {
+        val printer = cancelled({ Printer(firstAnswer = lost, reconnects = { cancel(); null }) })
+        assertEquals(listOf(1057, 1058), printer.commands)
+    }
+
+    @Test
+    fun `cancelling during a request calls the download off`() {
+        val accepted = cancelled({ Printer(onSend = { cancel() }) })
+        assertEquals(listOf(1057, 1058), accepted.commands)
+        val lostTwice = cancelled({ Printer(answer = lost, reconnects = { null }, onSend = { if (commands.size == 3) cancel() }) })
+        assertEquals(listOf(1057, 1058, 1057, 1058), lostTwice.commands)
+    }
+
+    @Test
+    fun `cancelling a refused request leaves the printer's other download alone`() {
+        val printer = cancelled({ Printer(answer = busy, onSend = { cancel() }) })
+        assertEquals(listOf(1057), printer.commands)
+    }
+
+    @Test
+    fun `the request is not sent again after a long time in the background`() {
+        val printer = Printer(firstAnswer = lost, reconnects = { now += 60 * minute; null })
+        assertEquals(Outcome.Refused(lost), printer.run())
+        assertEquals(listOf(1057, 1058), printer.commands)
+    }
+
+    @Test
+    fun `starts the print`() {
+        val printer = Printer()
+        assertNull(printer.start())
+        assertEquals(listOf(1020), printer.commands)
+    }
+
+    @Test
+    fun `a lost start is sent again after a reconnect`() {
+        val printer = Printer(firstAnswer = lost)
+        assertNull(printer.start())
+        assertEquals(listOf(1020, 1020), printer.commands)
+    }
+
+    @Test
+    fun `a printer that is busy at the second start got the first one`() {
+        for (firstAnswer in listOf(lost, "publish timed out", "RTM ERROR: publish failed, error code: CHANNEL_PUBLISH_MESSAGE_TIMEOUT, reason: Publish message timeout.")) {
+            val printer = Printer(answer = busy, firstAnswer = firstAnswer, reconnects = { null })
+            assertNull(printer.start())
+            assertEquals(listOf(1020, 1020), printer.commands)
+        }
+    }
+
+    @Test
+    fun `a printer that is busy after a start that never left is refusing`() {
+        assertEquals(busy, Printer(answer = busy, firstAnswer = notConnected, reconnects = { null }).start())
+    }
+
+    @Test
+    fun `a refused start is reported`() {
+        assertEquals(busy, Printer(answer = busy).start())
+        assertEquals("no filament", Printer(answer = "no filament", firstAnswer = lost, reconnects = { null }).start())
+        assertEquals("no internet", Printer(firstAnswer = lost, reconnects = { "no internet" }).start())
+    }
+
+    @Test
+    fun `the start is not sent again once the first print could be over`() {
+        val printer = Printer(firstAnswer = lost, reconnects = { now += 2 * minute; null })
+        assertEquals(lost, printer.start())
+        assertEquals(listOf(1020), printer.commands)
+    }
+
+    @Test
+    fun `cancelling during the reconnect does not start the print again`() {
+        val printer = cancelled({ Printer(firstAnswer = lost, reconnects = { cancel(); null }) }) { startPrint(JSONObject()) }
+        assertEquals(listOf(1020), printer.commands)
     }
 
     @Test
