@@ -113,6 +113,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -183,6 +184,13 @@ private fun PrintStartScreen(
     onBack: () -> Unit,
 ) {
     val fileName = vm.suggestedGcodeName
+    // The printer can take many minutes to fetch the file, and a sleeping phone loses the cloud.
+    val view = LocalView.current
+    val sending = !sim.complete && !sim.failed
+    DisposableEffect(view, sending) {
+        view.keepScreenOn = sending
+        onDispose { view.keepScreenOn = false }
+    }
     val nextPlate by vm.nextPlateAfterPrint.collectAsStateWithLifecycle()
     val bambuAuthControl by vm.bambuAuthControl.collectAsStateWithLifecycle()
     val showBambuExport =
@@ -338,6 +346,7 @@ private fun PrintStartScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(

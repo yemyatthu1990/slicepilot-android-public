@@ -12,6 +12,7 @@ import io.agora.rtm.RtmConstants
 import io.agora.rtm.RtmEventListener
 import io.agora.rtm.SubscribeOptions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -54,9 +55,7 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
     private val pending = ConcurrentHashMap<Int, PendingRequest>()
     private val requestCounter = AtomicInteger(1000)
 
-    @Volatile private var downloadTaskId: String? = null
-    @Volatile private var downloadStatus = 0
-    @Volatile private var downloadLatch: CountDownLatch? = null
+    @Volatile private var download: PrinterDownload? = null
 
     private val listener = object : RtmEventListener {
         override fun onMessageEvent(event: MessageEvent) {
@@ -79,7 +78,7 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
         }
         val method = json.optInt("method", -1)
         if (method == 6006) {
-            handleDownloadStatus(json)
+            json.optJSONObject("result")?.let { download?.onMessage(it) }
             return
         }
         val id = json.optInt("id", -1)
@@ -101,17 +100,6 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
             }
         }
         p.latch.countDown()
-    }
-
-    private fun handleDownloadStatus(json: JSONObject) {
-        val result = json.optJSONObject("result") ?: return
-        val taskId = result.optString("taskID", "")
-        if (taskId.isBlank() || taskId != downloadTaskId) return
-        val status = result.optInt("status", 0)
-        if (status == 1 || status == 2 || status == 3) {
-            downloadStatus = status
-            downloadLatch?.countDown()
-        }
     }
 
     suspend fun print(
@@ -157,37 +145,59 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                 client?.let { subscribeChannel(it, channel) }
                 onStatus(AppStrings.get(R.string.cl_status_sending_to_printer))
 
-                downloadTaskId = serial
-                downloadStatus = 0
-                val latch = CountDownLatch(1)
-                downloadLatch = latch
+                // An earlier print can have left a file of the same name on the printer.
+                val oldCopy = cloud.printerFileCreateTime(serial, originalName)
+                val task =
+                    PrinterDownload(
+                        taskId = serial,
+                        send = { method, params, timeoutMs ->
+                            val res = send(channel, method, params, timeoutMs)
+                            Log.i(TAG, "download($method) result ok=${res.ok} msg=${res.message}")
+                            if (res.ok) null else res.message
+                        },
+                        fileArrived = {
+                            val copy = oldCopy?.let { cloud.printerFileCreateTime(serial, originalName) }
+                            Log.i(TAG, "printer went quiet, file created: before=$oldCopy now=$copy")
+                            copy != null && copy != 0L && copy != oldCopy
+                        },
+                        onProgress = { percent ->
+                            onStatus(
+                                if (percent == null) {
+                                    AppStrings.get(R.string.cl_status_printer_downloading)
+                                } else {
+                                    AppStrings.get(R.string.cl_status_printer_downloading_percent, percent)
+                                },
+                            )
+                        },
+                    )
+                download = task
+                ensureActive()
+                when (val outcome = task.run(originalName, oss.accessUrl, md5Hex)) {
+                    PrinterDownload.Outcome.Done -> {}
+                    PrinterDownload.Outcome.TimedOut ->
+                        return@withContext CloudResult.Err(AppStrings.get(R.string.cl_printer_download_timed_out))
+                    is PrinterDownload.Outcome.Refused ->
+                        return@withContext CloudResult.Err(AppStrings.get(R.string.cl_download_request_failed, outcome.message))
+                    is PrinterDownload.Outcome.Failed ->
+                        return@withContext CloudResult.Err(AppStrings.get(R.string.cl_printer_download_failed_status, outcome.status))
+                }
 
-                val dl = send(
-                    channel, 1057,
-                    JSONObject()
-                        .put("filename", originalName)
-                        .put("url", oss.accessUrl)
-                        .put("md5", md5Hex)
-                        .put("taskID", serial),
-                    20_000,
-                )
-                Log.i(TAG, "download(1057) result ok=${dl.ok} msg=${dl.message}")
-                if (!dl.ok) return@withContext CloudResult.Err(AppStrings.get(R.string.cl_download_request_failed, dl.message))
-
-                onStatus(AppStrings.get(R.string.cl_status_printer_downloading))
-                val completed = latch.await(180, TimeUnit.SECONDS)
-                if (!completed) return@withContext CloudResult.Err(AppStrings.get(R.string.cl_printer_download_timed_out))
-                if (downloadStatus != 1) return@withContext CloudResult.Err(AppStrings.get(R.string.cl_printer_download_failed_status, downloadStatus))
-
+                ensureActive()
                 onStatus(AppStrings.get(R.string.cl_status_starting_print))
-                val start = send(
-                    channel, 1020,
+                val startParams =
                     JSONObject()
                         .put("storage_media", "local")
                         .put("filename", originalName)
-                        .put("config", buildCc2StartPrintConfig(slots, bedLeveling)),
-                    20_000,
-                )
+                        .put("config", buildCc2StartPrintConfig(slots, bedLeveling))
+                var start = send(channel, 1020, startParams, 20_000)
+                if ("NOT_CONNECTED" in start.message) {
+                    // The connection didn't survive the wait and the command never left: [control] reconnects.
+                    start =
+                        when (val r = control(printer, 1020, startParams)) {
+                            is CloudResult.Ok -> Res(true, "")
+                            is CloudResult.Err -> Res(false, r.message)
+                        }
+                }
                 Log.i(TAG, "start(1020) result ok=${start.ok} msg=${start.message}")
                 if (!start.ok) return@withContext CloudResult.Err(AppStrings.get(R.string.cl_start_print_failed, start.message))
                 CloudResult.Ok(Unit)

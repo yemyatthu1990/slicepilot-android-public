@@ -838,6 +838,33 @@ class ElegooCloudClient(
             }
         }
 
+    /**
+     * When the printer's copy of [filename] was created: 0 when the printer has no such file, null when
+     * the cloud could not be asked.
+     */
+    suspend fun printerFileCreateTime(
+        serial: String,
+        filename: String,
+    ): Long? =
+        withContext(Dispatchers.IO) {
+            try {
+                if (!auth.tokenUsable()) auth.refreshTokens()
+                val path =
+                    deviceApi + "/local-file/filename?serialNo=" + URLEncoder.encode(serial, "UTF-8") +
+                        "&filename=" + URLEncoder.encode(filename, "UTF-8")
+                val json = getRaw(gateway + path, authed = true)
+                if (isSuccess(json)) json.optJSONObject("data")?.optLong("createTime") ?: 0L else 0L
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: java.io.IOException) {
+                null
+            } catch (e: Exception) {
+                // The cloud did answer, with an HTTP error.
+                android.util.Log.w("CloudClient", "printerFileCreateTime failed: ${e.message}")
+                0L
+            }
+        }
+
     suspend fun uploadToOss(
         entrypoint: String,
         file: File,

@@ -828,6 +828,24 @@ public final class ElegooCloudClient: @unchecked Sendable {
         )
     }
 
+    /// When the printer's copy of `filename` was created: 0 when the printer has no such file, nil when
+    /// the cloud could not be asked.
+    func printerFileCreateTime(serial: String, filename: String) async -> Int64? {
+        if !tokenUsable() { _ = await refreshTokens() }
+        do {
+            let json = try await getJSON(
+                path: "\(deviceApi)/local-file/filename?serialNo=\(ModelBrowserHTTP.urlEncode(serial))&filename=\(ModelBrowserHTTP.urlEncode(filename))",
+                authed: true
+            )
+            guard Self.isSuccess(json), let data = json["data"] as? [String: Any] else { return 0 }
+            return ModelBrowserHTTP.int64Value(data["createTime"]) ?? 0
+        } catch is CloudClientError {
+            return 0  // The cloud did answer, with an HTTP error.
+        } catch {
+            return nil
+        }
+    }
+
     public struct CloudOssUpload: Sendable {
         public let remoteFileName: String
         public let accessUrl: String

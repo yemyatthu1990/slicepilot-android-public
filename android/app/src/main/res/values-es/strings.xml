@@ -477,6 +477,7 @@
     <string name="cl_status_sending_to_printer">Enviando a la impresora…</string>
     <string name="cl_download_request_failed">Falló la solicitud de descarga: %1$s</string>
     <string name="cl_status_printer_downloading">La impresora está descargando…</string>
+    <string name="cl_status_printer_downloading_percent">La impresora está descargando… %1$d%%</string>
     <string name="cl_printer_download_timed_out">Se agotó el tiempo de descarga de la impresora</string>
     <string name="cl_printer_download_failed_status">Falló la descarga de la impresora (estado %1$d)</string>
     <string name="cl_status_starting_print">Iniciando impresión…</string>

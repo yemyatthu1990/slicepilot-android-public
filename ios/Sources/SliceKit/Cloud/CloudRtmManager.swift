@@ -93,8 +93,7 @@ public final class CloudRtmManager: @unchecked Sendable {
 
     // Serializes login/reconnect transitions so concurrent calls don't tear down RTM mid-login.
     private var loginInFlight: Task<Void, Error>?
-    private var downloadWaiters: [String: ResumeOnce<Result<Void, CloudRtmError>>] = [:]
-    private var downloadProgressHandler: (@Sendable (Int) -> Void)?
+    private var downloads: [String: PrinterDownload] = [:]
 
     private var client: AgoraRtmClientKit?
     private var currentRtmUser: String?
@@ -244,9 +243,9 @@ public final class CloudRtmManager: @unchecked Sendable {
     }
 
     /// Dispatches a real Elegoo Cloud print job via Agora RTM:
-    /// `method: 1057` (push OSS download link) -> await `method: 6006` (download status == 1, up to 180s)
+    /// `method: 1057` (push OSS download link) -> await `method: 6006` (`PrinterDownload`)
     /// -> `method: 1020` (start print with `bedlevel_force` and `slot_map`).
-    /// Mirrors Android `CloudPrintManager.kt:114-198`.
+    /// Mirrors Android `CloudPrintManager.print`.
     public func sendPrintJob(
         serial: String,
         filename: String,
@@ -257,55 +256,54 @@ public final class CloudRtmManager: @unchecked Sendable {
         onStatus: (@Sendable (String) -> Void)? = nil
     ) async throws {
         onStatus?(String(localized: "Preparing printer download…"))
-        let downloadParams: [String: Any] = [
-            "filename": filename,
-            "url": accessUrl,
-            "md5": md5Hex,
-            "taskID": serial,
-        ]
-        guard let dlData = try? JSONSerialization.data(withJSONObject: downloadParams),
-              let dlJSON = String(data: dlData, encoding: .utf8)
-        else {
-            throw CloudRtmError.message("Failed to encode cloud download request.")
-        }
-
-        // Register 6006 waiter before sending 1057 so fast downloads never race.
-        let dlResult: Result<Void, CloudRtmError> = await withCheckedContinuation { cont in
-            let once = ResumeOnce<Result<Void, CloudRtmError>>(cont)
+        // An earlier print can have left a file of the same name on the printer.
+        let oldCopy = await cloud.printerFileCreateTime(serial: serial, filename: filename)
+        let download = PrinterDownload(
+            taskId: serial,
+            send: { [self] method, params in
+                guard let data = try? JSONEncoder().encode(params) else {
+                    return .failure(.message("Failed to encode cloud download request."))
+                }
+                return await control(
+                    serial: serial,
+                    method: method,
+                    paramsJSON: String(decoding: data, as: UTF8.self),
+                    timeoutSec: method == 1057 ? 20 : 5
+                )
+            },
+            fileArrived: { [cloud] in
+                guard let oldCopy,
+                      let copy = await cloud.printerFileCreateTime(serial: serial, filename: filename)
+                else { return false }
+                return copy != 0 && copy != oldCopy
+            },
+            onProgress: { percent in
+                if let percent {
+                    onStatus?(String(localized: "Printer downloading… \(percent)%"))
+                } else {
+                    onStatus?(String(localized: "Printer downloading G-code…"))
+                }
+            }
+        )
+        stateLock.withLock { downloads[serial] = download }
+        defer {
             stateLock.withLock {
-                downloadWaiters[serial] = once
-                downloadProgressHandler = { pct in
-                    onStatus?(String(localized: "Printer downloading… \(pct)%"))
-                }
-            }
-
-            Task { [weak self] in
-                guard let self else {
-                    once.resume(.failure(.message("Cloud RTM released.")))
-                    return
-                }
-                let res = await self.control(serial: serial, method: 1057, paramsJSON: dlJSON, timeoutSec: 20)
-                if case .failure(let err) = res {
-                    self.stateLock.withLock {
-                        self.downloadWaiters.removeValue(forKey: serial)
-                        self.downloadProgressHandler = nil
-                    }
-                    once.resume(.failure(err))
-                    return
-                }
-                onStatus?(String(localized: "Printer downloading G-code…"))
-                try? await Task.sleep(for: .seconds(180))
-                let stale = self.stateLock.withLock { self.downloadWaiters.removeValue(forKey: serial) }
-                if stale != nil {
-                    self.stateLock.withLock { self.downloadProgressHandler = nil }
-                    once.resume(.failure(.message(String(localized: "Timed out waiting for printer to download G-code."))))
-                }
+                if downloads[serial] === download { downloads[serial] = nil }
             }
         }
-        if case .failure(let err) = dlResult {
-            throw err
+        try Task.checkCancellation()
+        switch try await download.run(filename: filename, url: accessUrl, md5: md5Hex) {
+        case .done:
+            break
+        case .failed(let status, let message):
+            throw CloudRtmError.message(
+                message ?? String(localized: "Printer failed to download G-code (status \(status)).")
+            )
+        case .timedOut:
+            throw CloudRtmError.message(String(localized: "Timed out waiting for printer to download G-code."))
         }
 
+        try Task.checkCancellation()
         onStatus?(String(localized: "Starting print…"))
         let slotArr: [[String: Any]] = slots.map { slot in
             [
@@ -348,34 +346,14 @@ public final class CloudRtmManager: @unchecked Sendable {
         if ModelBrowserHTTP.intValue(json["method"]) == 6006,
            let params = (json["params"] as? [String: Any]) ?? (json["result"] as? [String: Any])
         {
-            let status = ModelBrowserHTTP.intValue(params["status"]) ?? -1
-            let progress = ModelBrowserHTTP.intValue(params["progress"])
-                ?? ModelBrowserHTTP.intValue(params["percent"])
             let taskId = ModelBrowserHTTP.stringValue(params["taskID"])
                 ?? ModelBrowserHTTP.stringValue(json["serial"])
-            let progressCb = stateLock.withLock { downloadProgressHandler }
-            if let progress, progress >= 0 {
-                progressCb?(min(100, progress))
-            }
-            if status == 1 {
-                let waiter: ResumeOnce<Result<Void, CloudRtmError>>? = stateLock.withLock {
-                    downloadProgressHandler = nil
-                    if let taskId, let w = downloadWaiters.removeValue(forKey: taskId) { return w }
-                    if let firstKey = downloadWaiters.keys.first { return downloadWaiters.removeValue(forKey: firstKey) }
-                    return nil
-                }
-                waiter?.resume(.success(()))
-            } else if status == 2 || status == 3 {
-                let msg = ModelBrowserHTTP.stringValue(params["error_msg"])
-                    ?? String(localized: "Printer failed to download G-code (status \(status)).")
-                let waiter: ResumeOnce<Result<Void, CloudRtmError>>? = stateLock.withLock {
-                    downloadProgressHandler = nil
-                    if let taskId, let w = downloadWaiters.removeValue(forKey: taskId) { return w }
-                    if let firstKey = downloadWaiters.keys.first { return downloadWaiters.removeValue(forKey: firstKey) }
-                    return nil
-                }
-                waiter?.resume(.failure(.message(msg)))
-            }
+            let download = stateLock.withLock { taskId.flatMap { downloads[$0] } ?? downloads.values.first }
+            download?.onMessage(
+                status: ModelBrowserHTTP.intValue(params["status"]),
+                percent: ModelBrowserHTTP.intValue(params["progress"]) ?? ModelBrowserHTTP.intValue(params["percent"]),
+                error: ModelBrowserHTTP.stringValue(params["error_msg"])
+            )
             return
         }
 

@@ -477,6 +477,7 @@
     <string name="cl_status_sending_to_printer">Wird an Drucker gesendet…</string>
     <string name="cl_download_request_failed">Download-Anfrage fehlgeschlagen: %1$s</string>
     <string name="cl_status_printer_downloading">Drucker lädt herunter…</string>
+    <string name="cl_status_printer_downloading_percent">Drucker lädt herunter… %1$d%%</string>
     <string name="cl_printer_download_timed_out">Zeitüberschreitung beim Download auf den Drucker</string>
     <string name="cl_printer_download_failed_status">Download auf den Drucker fehlgeschlagen (Status %1$d)</string>
     <string name="cl_status_starting_print">Druck wird gestartet…</string>

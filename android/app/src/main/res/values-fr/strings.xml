@@ -477,6 +477,7 @@
     <string name="cl_status_sending_to_printer">Envoi à l\'imprimante…</string>
     <string name="cl_download_request_failed">Échec de la demande de téléchargement : %1$s</string>
     <string name="cl_status_printer_downloading">Téléchargement par l\'imprimante…</string>
+    <string name="cl_status_printer_downloading_percent">Téléchargement par l\'imprimante… %1$d%%</string>
     <string name="cl_printer_download_timed_out">Délai dépassé pour le téléchargement par l\'imprimante</string>
     <string name="cl_printer_download_failed_status">Échec du téléchargement par l\'imprimante (état %1$d)</string>
     <string name="cl_status_starting_print">Démarrage de l\'impression…</string>

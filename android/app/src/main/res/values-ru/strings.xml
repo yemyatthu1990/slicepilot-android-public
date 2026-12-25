@@ -477,6 +477,7 @@
     <string name="cl_status_sending_to_printer">Отправка на принтер…</string>
     <string name="cl_download_request_failed">Ошибка запроса загрузки: %1$s</string>
     <string name="cl_status_printer_downloading">Принтер загружает файл…</string>
+    <string name="cl_status_printer_downloading_percent">Принтер загружает файл… %1$d%%</string>
     <string name="cl_printer_download_timed_out">Время загрузки на принтер истекло</string>
     <string name="cl_printer_download_failed_status">Ошибка загрузки на принтер (статус %1$d)</string>
     <string name="cl_status_starting_print">Запуск печати…</string>

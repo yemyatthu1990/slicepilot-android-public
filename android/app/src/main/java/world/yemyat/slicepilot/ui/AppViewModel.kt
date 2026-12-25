@@ -7770,6 +7770,7 @@ private val PRINT_STATUS_STEPS: List<Pair<Int, Int>> =
         R.string.cl_bambu_status_uploading_file to 1,
         R.string.cl_status_sending_to_printer to 2,
         R.string.cl_status_printer_downloading to 2,
+        R.string.cl_status_printer_downloading_percent to 2,
         R.string.cl_status_starting_print to 3,
         R.string.cl_bambu_status_starting_print_on to 3,
         R.string.lan_status_configuring_u1 to 3,

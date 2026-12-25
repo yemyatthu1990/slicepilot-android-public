@@ -477,6 +477,7 @@
     <string name="cl_status_sending_to_printer">Sending to printer…</string>
     <string name="cl_download_request_failed">Download request failed: %1$s</string>
     <string name="cl_status_printer_downloading">Printer downloading…</string>
+    <string name="cl_status_printer_downloading_percent">Printer downloading… %1$d%%</string>
     <string name="cl_printer_download_timed_out">Printer download timed out</string>
     <string name="cl_printer_download_failed_status">Printer download failed (status %1$d)</string>
     <string name="cl_status_starting_print">Starting print…</string>

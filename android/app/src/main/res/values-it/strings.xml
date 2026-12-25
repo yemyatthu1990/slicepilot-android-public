@@ -477,6 +477,7 @@
     <string name="cl_status_sending_to_printer">Invio alla stampante…</string>
     <string name="cl_download_request_failed">Richiesta di download non riuscita: %1$s</string>
     <string name="cl_status_printer_downloading">La stampante sta scaricando…</string>
+    <string name="cl_status_printer_downloading_percent">La stampante sta scaricando… %1$d%%</string>
     <string name="cl_printer_download_timed_out">Timeout del download sulla stampante</string>
     <string name="cl_printer_download_failed_status">Download sulla stampante non riuscito (stato %1$d)</string>
     <string name="cl_status_starting_print">Avvio stampa…</string>
