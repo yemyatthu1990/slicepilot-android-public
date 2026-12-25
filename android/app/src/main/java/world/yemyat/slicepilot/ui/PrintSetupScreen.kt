@@ -889,6 +889,8 @@ fun PrintSetupScreen(vm: AppViewModel) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val widthClass = windowWidthClassFor(maxWidth)
         val isExpanded = shouldUseTwoPane(maxWidth)
+        // A phone on its side: wide enough for two panes, too low to show the plate card at once.
+        val isLow = maxHeight < 480.dp
 
         Scaffold(
             topBar = {
@@ -946,8 +948,14 @@ fun PrintSetupScreen(vm: AppViewModel) {
                                 .padding(horizontal = Space.xl, vertical = Space.md),
                         horizontalArrangement = Arrangement.spacedBy(Space.lg),
                     ) {
-                        Box(modifier = Modifier.weight(1.25f).fillMaxHeight()) {
-                            plateCard(true, 420.dp)
+                        Box(
+                            modifier =
+                                Modifier
+                                    .weight(1.25f)
+                                    .fillMaxHeight()
+                                    .then(if (isLow) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+                        ) {
+                            plateCard(!isLow, 140.dp)
                         }
                         Column(
                             modifier = Modifier.width(420.dp).fillMaxHeight(),
