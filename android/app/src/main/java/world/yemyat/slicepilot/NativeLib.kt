@@ -1,7 +1,10 @@
 package world.yemyat.slicepilot
 
 import android.content.Context
+import android.os.Process
+import world.yemyat.slicepilot.tracking.EventNotifier
 import java.io.File
+import kotlin.concurrent.thread
 
 object NativeLib {
     interface SliceCallback {
@@ -17,8 +20,10 @@ object NativeLib {
         fun onProgress(percent: Int)
     }
 
+    /** True once [init] is through: until then it can take seconds, so keep it off the main thread. */
     @Volatile
-    private var initialized = false
+    var isReady = false
+        private set
 
     @Volatile
     var isLoaded = false
@@ -33,17 +38,18 @@ object NativeLib {
     }
 
     /**
-     * Loads the native engine. Returns false (instead of crashing) when the
+     * Loads the native engine and all printer profiles. Returns false (instead of crashing) when the
      * library is missing, e.g. after a corrupted Play install shows
      * "dlopen failed: library libslice_core.so not found".
      */
+    @Synchronized
     fun init(context: Context): Boolean {
-        if (initialized) return true
+        if (isReady) return true
         try {
             System.loadLibrary("slice_core")
         } catch (e: UnsatisfiedLinkError) {
             android.util.Log.e("NativeLib", "slice_core load failed", e)
-            world.yemyat.slicepilot.tracking.EventNotifier.trackEvent(
+            EventNotifier.trackEvent(
                 "native_lib_load_failed",
                 mapOf("message" to (e.message ?: "")),
             )
@@ -52,12 +58,36 @@ object NativeLib {
         isLoaded = true
         val dataDir = context.getDir("slic3r", Context.MODE_PRIVATE).absolutePath
         val resDir = context.applicationInfo.dataDir + "/resources"
-        ensureProfilesCopied(context, resDir, dataDir)
+        val profiles = BundledProfiles(File(resDir), File(dataDir, "system"), installedVersion(context))
         fontsDirPath = File(resDir, "fonts").absolutePath
-        ensureFontsCopied(context, File(resDir, "fonts"))
+        try {
+            profiles.install { dest -> unpackProfiles(context, dest) }
+            ensureFontsCopied(context, File(resDir, "fonts"))
+        } catch (e: Exception) {
+            // Most likely a full disk. After an update the files of the version before still do.
+            EventNotifier.trackError("bundled_files_unpack_failed", e)
+        }
         nativeInit(dataDir, resDir)
-        initialized = true
+        isReady = true
+        thread(name = "old-profiles") {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            profiles.deleteOld()
+        }
         return true
+    }
+
+    /** Changes with every install, also when a debug build is replaced by one with the same version code. */
+    private fun installedVersion(context: Context): String {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        return "${info.longVersionCode}-${info.lastUpdateTime}"
+    }
+
+    private fun unpackProfiles(
+        context: Context,
+        dest: File,
+    ) {
+        val unpacked = BundledProfiles.unzip(File(context.applicationInfo.sourceDir), "assets/profiles/", dest)
+        if (unpacked == 0) copyAssetDir(context.assets, "profiles", dest)
     }
 
     private fun ensureFontsCopied(
@@ -80,46 +110,6 @@ object NativeLib {
         dest.mkdirs()
         copyAssetDir(context.assets, "fonts", dest)
         runCatching { stamp.writeText(version) }
-    }
-
-    private fun ensureProfilesCopied(
-        context: Context,
-        resDir: String,
-        dataDir: String,
-    ) {
-        // resources_dir()/profiles is used by find_preset_vendor() and load_system_models_from_json().
-        copyProfilesTo(context, File(resDir, "profiles"))
-        // data_dir()/system is the canonical system preset location read by load_system_presets_from_json().
-        copyProfilesTo(context, File(dataDir, "system"))
-    }
-
-    private fun copyProfilesTo(
-        context: Context,
-        dest: File,
-    ) {
-        // Re-sync the bundled presets whenever the app updates or new vendor JSONs are added:
-        // a one-time copy never delivers profiles added by a release (multi-vendor profiles,
-        // new machine types, dual-nozzle / Canvas variants) to upgrading or debug installs.
-        val version =
-            try {
-                context.packageManager
-                    .getPackageInfo(context.packageName, 0)
-                    .longVersionCode
-                    .toString()
-            } catch (e: Exception) {
-                "0"
-            }
-        val stampValue = "$version-multi-vendor-v1"
-        val stamp = File(dest, ".presets-version")
-        val assetVendors =
-            runCatching { context.assets.list("profiles") }.getOrNull().orEmpty()
-                .filter { it.endsWith(".json", ignoreCase = true) }
-        val allVendorsPresent =
-            assetVendors.isNotEmpty() && assetVendors.all { File(dest, it).exists() }
-        if (allVendorsPresent && runCatching { stamp.readText() }.getOrNull() == stampValue) return
-        dest.mkdirs()
-        copyAssetDir(context.assets, "profiles", dest)
-        runCatching { stamp.writeText(stampValue) }
     }
 
     private fun copyAssetDir(

@@ -53,10 +53,21 @@ import world.yemyat.slicepilot.ui.theme.ElegooSlicerTheme
 import world.yemyat.slicepilot.update.InAppUpdateCoordinator
 import java.io.File
 
+private const val START_INTENT_WAITING = "start_intent_waiting"
+
 class MainActivity : ComponentActivity() {
     private lateinit var cloud: ElegooCloudClient
     private lateinit var vm: AppViewModel
     private lateinit var inAppUpdate: InAppUpdateCoordinator
+
+    /** True once the slicer engine is loaded and [vm] exists; the start screen shows until then. */
+    private var isOpen by mutableStateOf(false)
+
+    /** The intent that created this activity is still to be acted on. */
+    private var startIntentWaiting = false
+
+    /** Intents that arrived before the app was open. */
+    private val waitingIntents = mutableListOf<android.content.Intent>()
 
     private val inAppUpdateLauncher =
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
@@ -96,18 +107,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val appContext = applicationContext
-        NativeLib.init(appContext)
         TrackingBootstrap.ensure(appContext)
         AppStrings.init(appContext)
         CloudRemoteConfig.ensure(BuildConfig.DEBUG)
         EventNotifier.trackEvent("app_opened")
         cloud = ElegooCloudClient(appContext)
-        val internalAuthorized = InternalIntentAuth.isAuthorized(intent)
-        val openPreview = internalAuthorized && intent?.getBooleanExtra("open_preview", false) == true
-        // Any print-related notification tap lands on the device status screen.
-        // A swipe-killed task discards the tap's extras, so a live print session
-        // itself routes there too (covers the icon tap during printing as well).
-        val openPrint = internalAuthorized && intent?.getBooleanExtra("open_print_monitor", false) == true
         val prefs = appContext.getSharedPreferences("slicer_prefs", Context.MODE_PRIVATE)
         inAppUpdate =
             InAppUpdateCoordinator(
@@ -115,6 +119,40 @@ class MainActivity : ComponentActivity() {
                 prefs = prefs,
                 launcher = inAppUpdateLauncher,
             )
+        startIntentWaiting = savedInstanceState?.getBoolean(START_INTENT_WAITING) ?: true
+        if (NativeLib.isReady) {
+            openApp(prefs)
+        } else {
+            // Several seconds on the first start of a new version, when the profiles are unpacked.
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { NativeLib.init(appContext) }
+                openApp(prefs)
+            }
+        }
+        val startDark = prefs.getBoolean("ui_dark", false)
+        setContent {
+            val darkTheme = if (isOpen) vm.themeDark.collectAsStateWithLifecycle().value else startDark
+            ElegooSlicerTheme(darkTheme = darkTheme) {
+                Surface(
+                    Modifier.fillMaxSize(),
+                    color = Color.Transparent,
+                    contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
+                ) {
+                    if (isOpen) AppRoot(vm, darkTheme = darkTheme) else StartScreen(darkTheme = darkTheme)
+                }
+            }
+        }
+    }
+
+    /** With the engine loaded: create the app's state, act on the intents so far and show the app. */
+    private fun openApp(prefs: android.content.SharedPreferences) {
+        val appContext = applicationContext
+        val internalAuthorized = InternalIntentAuth.isAuthorized(intent)
+        val openPreview = internalAuthorized && intent?.getBooleanExtra("open_preview", false) == true
+        // Any print-related notification tap lands on the device status screen.
+        // A swipe-killed task discards the tap's extras, so a live print session
+        // itself routes there too (covers the icon tap during printing as well).
+        val openPrint = internalAuthorized && intent?.getBooleanExtra("open_print_monitor", false) == true
         val openStatus =
             (internalAuthorized && intent?.getBooleanExtra("open_device_status", false) == true) ||
                 prefs.getBoolean("print_session_active", false) ||
@@ -164,24 +202,21 @@ class MainActivity : ComponentActivity() {
                     ) as T
             }
         vm = ViewModelProvider(this, factory)[AppViewModel::class.java]
-        if (savedInstanceState == null) {
+        isOpen = true
+        if (startIntentWaiting) {
+            startIntentWaiting = false
             if (intent?.let { handleAuthLink(it) } != true) {
                 handleIncomingModel(intent)
             }
             maybeRunHeadlessSlice()
         }
-        setContent {
-            val darkTheme by vm.themeDark.collectAsStateWithLifecycle()
-            ElegooSlicerTheme(darkTheme = darkTheme) {
-                Surface(
-                    Modifier.fillMaxSize(),
-                    color = Color.Transparent,
-                    contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
-                ) {
-                    AppRoot(vm, darkTheme = darkTheme)
-                }
-            }
-        }
+        waitingIntents.forEach { act(it) }
+        waitingIntents.clear()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(START_INTENT_WAITING, startIntentWaiting)
     }
 
     override fun onDestroy() {
@@ -203,6 +238,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        if (isOpen) act(intent) else waitingIntents += intent
+    }
+
+    /** Acts on an intent that reached the app while it was already running. */
+    private fun act(intent: android.content.Intent) {
         setIntent(intent)
         if (InternalIntentAuth.isAuthorized(intent)) {
             if (intent.getBooleanExtra("open_preview", false)) {

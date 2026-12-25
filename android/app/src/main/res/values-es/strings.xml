@@ -907,6 +907,7 @@
     <string name="sys_slice_timed_out">Se agotó el tiempo del laminado</string>
     <string name="sys_slice_time_limit">El laminado en segundo plano alcanzó el límite de tiempo de Android</string>
     <string name="sys_slicer_engine_failed">No se pudo cargar el motor de laminado</string>
+    <string name="sys_loading_profiles">Cargando perfiles de impresora…</string>
     <string name="sys_cancelling">Cancelando…</string>
     <string name="sys_unknown_error">Error desconocido</string>
     <string name="sys_parsing_preview">Analizando vista previa del G-code %1$d%%</string>

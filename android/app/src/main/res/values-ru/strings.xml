@@ -907,6 +907,7 @@
     <string name="sys_slice_timed_out">Время слайсинга истекло</string>
     <string name="sys_slice_time_limit">Фоновый слайсинг достиг лимита времени Android</string>
     <string name="sys_slicer_engine_failed">Не удалось загрузить движок слайсера</string>
+    <string name="sys_loading_profiles">Загрузка профилей принтеров…</string>
     <string name="sys_cancelling">Отмена…</string>
     <string name="sys_unknown_error">Неизвестная ошибка</string>
     <string name="sys_parsing_preview">Разбор предпросмотра G-code %1$d%%</string>

@@ -907,6 +907,7 @@
     <string name="sys_slice_timed_out">Délai du tranchage dépassé</string>
     <string name="sys_slice_time_limit">Le tranchage en arrière-plan a atteint la limite de temps d\'Android</string>
     <string name="sys_slicer_engine_failed">Le moteur de tranchage n\'a pas pu se charger</string>
+    <string name="sys_loading_profiles">Chargement des profils d\'imprimante…</string>
     <string name="sys_cancelling">Annulation…</string>
     <string name="sys_unknown_error">Erreur inconnue</string>
     <string name="sys_parsing_preview">Analyse de l\'aperçu G-code %1$d %%</string>

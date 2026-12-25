@@ -907,6 +907,7 @@
     <string name="sys_slice_timed_out">Tempo dello slicing scaduto</string>
     <string name="sys_slice_time_limit">Lo slicing in background ha raggiunto il limite di tempo di Android</string>
     <string name="sys_slicer_engine_failed">Impossibile caricare il motore di slicing</string>
+    <string name="sys_loading_profiles">Caricamento dei profili stampante…</string>
     <string name="sys_cancelling">Annullamento…</string>
     <string name="sys_unknown_error">Errore sconosciuto</string>
     <string name="sys_parsing_preview">Analisi anteprima G-code %1$d%%</string>

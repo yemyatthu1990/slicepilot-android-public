@@ -907,6 +907,7 @@
     <string name="sys_slice_timed_out">Slicing-Zeitlimit überschritten</string>
     <string name="sys_slice_time_limit">Das Slicen im Hintergrund hat das Zeitlimit von Android erreicht</string>
     <string name="sys_slicer_engine_failed">Slicer-Engine konnte nicht geladen werden</string>
+    <string name="sys_loading_profiles">Druckerprofile werden geladen…</string>
     <string name="sys_cancelling">Wird abgebrochen…</string>
     <string name="sys_unknown_error">Unbekannter Fehler</string>
     <string name="sys_parsing_preview">G-code-Vorschau wird gelesen %1$d %%</string>
