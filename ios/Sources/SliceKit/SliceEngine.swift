@@ -45,7 +45,19 @@ public enum SliceEngine {
             ?? FileManager.default.temporaryDirectory
         let dataDir = baseDir.appendingPathComponent("SlicePilot", isDirectory: true)
         try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
-        return initialize(dataDirectory: dataDir, resourcesDirectory: resDir)
+
+        // The engine keeps a cache per vendor in `system` and trusts it while the vendor's version number
+        // stays the same, so a profile corrected in an app update would never be used. Everything in there
+        // comes from the app itself: throw it away whenever the app changed (the path changes with every install).
+        let system = dataDir.appendingPathComponent("system", isDirectory: true)
+        let stamp = system.appendingPathComponent(".app-version")
+        let info = Bundle.main.infoDictionary
+        let app = "\(info?["CFBundleShortVersionString"] ?? "") (\(info?["CFBundleVersion"] ?? "")) \(resDir.path)"
+        let isCurrent = (try? String(contentsOf: stamp, encoding: .utf8)) == app
+        if !isCurrent { try? FileManager.default.removeItem(at: system) }
+        guard initialize(dataDirectory: dataDir, resourcesDirectory: resDir) else { return false }
+        if !isCurrent { try? app.write(to: stamp, atomically: true, encoding: .utf8) }
+        return true
     }
 
     /// Returns the directory that contains the bundled `profiles/` subdirectory, if present.
