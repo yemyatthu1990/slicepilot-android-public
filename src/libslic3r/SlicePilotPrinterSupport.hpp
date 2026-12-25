@@ -62,6 +62,28 @@ inline void slicepilot_clamp_to_shared_printable_area(const DynamicPrintConfig &
     }
 }
 
+// A pose from the app, in the coordinates of the object it is for.
+struct SlicePilotObjectPose {
+    Transform3d volumes = Transform3d::Identity(); // moves the volumes the file gave the object
+    Transform3d shown   = Transform3d::Identity(); // moves what the user put on the model as the app shows it (text)
+};
+
+// The app shows an object the way the file places it, and turns, mirrors and scales it from there. The file's own turn
+// is in the instance, which the engine applies after the volumes, so the pose has to be taken back through it.
+// `pivot` is the middle of the object's mesh, `center` the middle of what the app poses: a part, or the whole model.
+inline SlicePilotObjectPose slicepilot_object_pose(const ModelObject &object, const Eigen::Matrix3d &pose, const Vec3d &pivot,
+                                                   const Vec3d &center)
+{
+    const Transform3d     placed = object.instances.empty() ? Transform3d::Identity() : object.instances.front()->get_matrix();
+    const Eigen::Matrix3d back   = placed.linear().inverse() * pose;
+    SlicePilotObjectPose  res;
+    res.volumes.linear()      = back * placed.linear();
+    res.volumes.translation() = -(res.volumes.linear() * pivot);
+    res.shown.linear()        = back;
+    res.shown.translation()   = back * (center - placed * pivot);
+    return res;
+}
+
 struct SlicePilotTowerExtents {
     double min_x = 0.0;
     double min_y = 0.0;

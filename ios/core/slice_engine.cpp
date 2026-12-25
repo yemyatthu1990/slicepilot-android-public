@@ -340,8 +340,7 @@ Transform3d matrix_from_column_major(const float m[16]) {
 void attach_text_volumes_for_object(ModelObject *obj,
                                     int object_index,
                                     bool single_object_fallback,
-                                    const Eigen::Matrix3d &lin,
-                                    const Vec3d &centered_offset,
+                                    const Transform3d &pose,
                                     const std::vector<TextModifierSpec> &modifiers) {
     if (!obj || modifiers.empty()) return;
     // The object's own solid parts, captured before any text volume joins them: the surface the
@@ -368,11 +367,7 @@ void attach_text_volumes_for_object(ModelObject *obj,
             continue;
         }
 
-        Transform3d pose_lin = Transform3d::Identity();
-        pose_lin.linear() = lin;
-        pose_lin.translation() = centered_offset;
-        const Transform3d local_mat = matrix_from_column_major(spec.matrix);
-        const Transform3d text_mat = pose_lin * local_mat;
+        const Transform3d text_mat = pose * matrix_from_column_major(spec.matrix);
 
         // Wrap the text onto the object's surface in text-local space. Solid volumes already
         // carry the pose, so text-local = text_mat^-1 * volume matrix: the pose cancels out and
@@ -455,18 +450,16 @@ void apply_part_poses(Model &model, const Vec3d &bedCenter, const std::vector<Pa
         }
         BoundingBoxf3 bb = obj->raw_mesh_bounding_box();
         if (!bb.defined) continue;
-        const Vec3d pivot = bb.center();
         const Eigen::Matrix3d lin = build_pose_linear(
             pose.rotX, pose.rotY, pose.rotZ,
             pose.mirrorX, pose.mirrorY, pose.mirrorZ,
             pose.scaleX, pose.scaleY, pose.scaleZ);
-        Transform3d pose_mat = Transform3d::Identity();
-        pose_mat.linear() = lin;
-        pose_mat.translation() = -(lin * pivot);
+        const SlicePilotObjectPose object_pose = slicepilot_object_pose(
+            *obj, lin, bb.center(), instance_world_bbox(obj, obj->instances.front()).center());
         for (ModelVolume *vol : obj->volumes) {
-            vol->set_transformation(pose_mat * vol->get_matrix());
+            vol->set_transformation(object_pose.volumes * vol->get_matrix());
         }
-        attach_text_volumes_for_object(obj, static_cast<int>(i), false, lin, Vec3d::Zero(), text_modifiers);
+        attach_text_volumes_for_object(obj, static_cast<int>(i), false, object_pose.shown, text_modifiers);
         obj->invalidate_bounding_box();
         for (ModelInstance *inst : obj->instances) {
             const BoundingBoxf3 posed = instance_world_bbox(obj, inst);
@@ -501,12 +494,10 @@ void apply_model_transform(Model &model, const Vec3d &bedCenter,
         t.scaleX, t.scaleY, t.scaleZ);
 
     BoundingBoxf3 orig_global_bb;
-    if (model.objects.size() > 1) {
-        for (ModelObject *obj : model.objects) {
-            for (ModelInstance *inst : obj->instances) {
-                BoundingBoxf3 bb = instance_world_bbox(obj, inst);
-                if (bb.defined) orig_global_bb.merge(bb);
-            }
+    for (ModelObject *obj : model.objects) {
+        for (ModelInstance *inst : obj->instances) {
+            BoundingBoxf3 bb = instance_world_bbox(obj, inst);
+            if (bb.defined) orig_global_bb.merge(bb);
         }
     }
 
@@ -514,7 +505,6 @@ void apply_model_transform(Model &model, const Vec3d &bedCenter,
         ModelObject *obj = model.objects[obj_idx];
         BoundingBoxf3 bb = obj->raw_mesh_bounding_box();
         if (!bb.defined) continue;
-        const Vec3d pivot = bb.center();
         std::vector<Vec3d> orig_inst_centers;
         if (model.objects.size() > 1 && orig_global_bb.defined) {
             orig_inst_centers.reserve(obj->instances.size());
@@ -523,22 +513,16 @@ void apply_model_transform(Model &model, const Vec3d &bedCenter,
                 orig_inst_centers.push_back(ibb.defined ? ibb.center() : Vec3d::Zero());
             }
         }
-        Transform3d pose_mat = Transform3d::Identity();
-        pose_mat.linear() = lin;
-        pose_mat.translation() = -(lin * pivot);
+        const SlicePilotObjectPose object_pose =
+            slicepilot_object_pose(*obj, lin, bb.center(), orig_global_bb.center());
         for (ModelVolume *vol : obj->volumes) {
-            vol->set_transformation(pose_mat * vol->get_matrix());
-        }
-        Vec3d centered_offset = Vec3d::Zero();
-        if (model.objects.size() > 1 && orig_global_bb.defined && !orig_inst_centers.empty()) {
-            centered_offset = lin * (orig_global_bb.center() - orig_inst_centers[0]);
+            vol->set_transformation(object_pose.volumes * vol->get_matrix());
         }
         attach_text_volumes_for_object(
             obj,
             static_cast<int>(obj_idx),
             model.objects.size() > 1,
-            lin,
-            centered_offset,
+            object_pose.shown,
             text_modifiers);
         obj->invalidate_bounding_box();
         if (model.objects.size() > 1 && orig_global_bb.defined) {

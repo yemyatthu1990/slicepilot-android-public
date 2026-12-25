@@ -31,7 +31,11 @@ class NativeSliceRegressionInstrumentedTest {
     }
 
     @After
-    fun forgetPoses() = NativeLib.nativeSetPartPoses(null, 0)
+    fun forgetPosesAndText() {
+        NativeLib.nativeSetPartPoses(null, 0)
+        setModelTransform(ModelTransform())
+        NativeLib.nativeSetTextModifiers(null, null, null, null, null, null, null, null)
+    }
 
     /** Crashlytics 7bdbf7ce: WipeTower2::prime read tools[-1] when the tower primes one filament. */
     @Test
@@ -123,11 +127,46 @@ class NativeSliceRegressionInstrumentedTest {
         }
     }
 
+    /** The app shows a part the way the file places it. A turn or a text from the user goes on top of the file's own turn. */
+    @Test
+    fun partTurnedInTheFileIsPrintedAsShown() {
+        // The file tips a 20 x 4 x 8 mm box over, so the app shows 20 x 8 x 4 mm. Turned by 90 degrees that is 8 x 20 x 4 mm.
+        val box = floatArrayOf(-10f, -2f, -4f, 10f, 2f, 4f)
+        val textOnTop = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 2f, 1f)
+        for (parts in 1..2) {
+            if (parts == 1) {
+                setModelTransform(ModelTransform(rotZ = 90f))
+            } else {
+                setPoses(CUBE to ModelTransform(rotZ = 90f, offsetX = -30f), CUBE to ModelTransform(rotZ = 90f, offsetX = 30f))
+            }
+            NativeLib.nativeSetTextModifiers(
+                intArrayOf(if (parts == 1) -1 else 0),
+                arrayOf("I"),
+                arrayOf("/system/fonts/Roboto-Regular.ttf"),
+                floatArrayOf(5f),
+                floatArrayOf(1f),
+                booleanArrayOf(false),
+                intArrayOf(0),
+                textOnTop,
+            )
+            val gcode = slice(write3mf("tipped_$parts.3mf", BAMBU_STUDIO, listOf(box), List(parts) { 0 to TIPPED_OVER }), "", filaments = TWO_FILAMENTS)
+            val walls = outerWallX(gcode)
+            assertEquals("$parts in the file: widths", List(parts) { 8 }, if (parts == 1) widths(walls) else widths(walls, 128f))
+            val top = Regex("^;Z:([\\d.]+)", RegexOption.MULTILINE).findAll(gcode).maxOf { it.groupValues[1].toFloat() }
+            assertEquals("$parts in the file: height with the text", 5f, top, 0.21f)
+        }
+    }
+
     /** A null pose leaves the part out. */
     private fun setPoses(vararg parts: Pair<MeshPart, ModelTransform?>) =
         NativeLib.nativeSetPartPoses(
             parts.map { (part, pose) -> part.poseRow(pose ?: ModelTransform(), print = pose != null) }.reduce(FloatArray::plus),
             parts.size,
+        )
+
+    private fun setModelTransform(t: ModelTransform) =
+        NativeLib.nativeSetModelTransform(
+            t.rotX, t.rotY, t.rotZ, t.mirrorX, t.mirrorY, t.mirrorZ, t.offsetX, t.offsetY, t.scaleX, t.scaleY, t.scaleZ,
         )
 
     /** How wide the pieces are that stand between [borders], from the X of their outer walls. */
@@ -306,6 +345,7 @@ class NativeSliceRegressionInstrumentedTest {
         val TWO_FILAMENTS = listOf(FILAMENT, FILAMENT)
         const val BAMBU_STUDIO = "BambuStudio-01.10.00.00"
         const val UPRIGHT = "1 0 0 0 1 0 0 0 1"
+        const val TIPPED_OVER = "1 0 0 0 0 1 0 -1 0"
 
         /** The one piece of [writeCubeStl]. */
         val CUBE = MeshPart("Cube", 0, 8, 0, 36, 0f, 0f, 0f, 20f, 20f, 20f)
