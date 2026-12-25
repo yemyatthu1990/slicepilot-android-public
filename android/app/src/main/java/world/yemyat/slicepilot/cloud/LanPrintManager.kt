@@ -358,7 +358,7 @@ class LanPrintManager {
         val hostPart = if (port == 80) printer.ip else "${printer.ip}:$port"
         val base = "http://$hostPart"
         val url = "$base/server/files/upload"
-        val trimmedKey = apiKey.trim()
+        val trimmedKey = LanPrintMonitorMoonraker.sendableKey(apiKey)
         val isU1 = printer.model.contains("Snapmaker U1", ignoreCase = true)
 
         onStatus(AppStrings.get(R.string.lan_status_uploading_to, printer.name.ifBlank { printer.ip }))
@@ -522,7 +522,7 @@ class LanPrintManager {
             val (host, explicitPort) = LanPrintMonitorMoonraker.parseHostAndPort(rawHost)
             if (host.isBlank()) return@withContext CloudResult.Err(AppStrings.get(R.string.lan_err_enter_host))
             val ports = if (explicitPort != null) listOf(explicitPort) else listOf(80, 7125)
-            val trimmedKey = apiKey.trim()
+            val trimmedKey = LanPrintMonitorMoonraker.sendableKey(apiKey)
             var authRequired = false
             var lastErr = AppStrings.get(R.string.lan_err_no_moonraker_at, host)
 

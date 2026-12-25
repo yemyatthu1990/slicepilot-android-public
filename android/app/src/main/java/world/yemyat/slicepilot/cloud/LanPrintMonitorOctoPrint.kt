@@ -86,7 +86,7 @@ class LanPrintMonitorOctoPrint : PrintMonitor {
             running = true
             currentHost = parsedHost
             currentPort = parsedPort ?: configuredPort
-            currentApiKey = accessCode.trim()
+            currentApiKey = LanPrintMonitorMoonraker.sendableKey(accessCode)
             webcamStreamUrl = null
             webcamSnapshotUrl = null
 
@@ -339,7 +339,7 @@ class LanPrintMonitorOctoPrint : PrintMonitor {
                 val (host, explicitPort) = LanPrintMonitorMoonraker.parseHostAndPort(rawHost)
                 if (host.isBlank()) return@withContext CloudResult.Err(AppStrings.get(R.string.lan_err_enter_host))
                 val ports = if (explicitPort != null) listOf(explicitPort) else listOf(80, 5000)
-                val key = apiKey.trim()
+                val key = LanPrintMonitorMoonraker.sendableKey(apiKey)
                 val client = SharedHttpClient.base.newBuilder()
                     .connectTimeout(4, TimeUnit.SECONDS)
                     .readTimeout(5, TimeUnit.SECONDS)
@@ -397,7 +397,7 @@ class LanPrintMonitorOctoPrint : PrintMonitor {
             withContext(Dispatchers.IO) {
                 val port = if (printer.port in 1..65535) printer.port else DEFAULT_PORT
                 val base = if (port == 80) "http://${printer.ip}" else "http://${printer.ip}:$port"
-                val key = apiKey.trim()
+                val key = LanPrintMonitorMoonraker.sendableKey(apiKey)
                 val client = SharedHttpClient.base.newBuilder()
                     .connectTimeout(8, TimeUnit.SECONDS)
                     .writeTimeout(180, TimeUnit.SECONDS)

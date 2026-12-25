@@ -190,6 +190,20 @@ class LanPrintMonitorMoonrakerTest {
     }
 
     @Test
+    fun parseHostAndPortDropsWhatNoRequestCanBeSentTo() {
+        // OkHttp throws on these, which crashed the app: a stray space, and the printer's name.
+        assertEquals("192.168.1.42" to null, LanPrintMonitorMoonraker.parseHostAndPort("192.168.1. 42"))
+        assertEquals("192.168.1.42" to 7125, LanPrintMonitorMoonraker.parseHostAndPort(" 192.168. 1.42 : 7125 "))
+        assertEquals("" to null, LanPrintMonitorMoonraker.parseHostAndPort("my printer"))
+        assertEquals("" to null, LanPrintMonitorMoonraker.parseHostAndPort("my printer:7125"))
+        assertEquals("" to null, LanPrintMonitorMoonraker.parseHostAndPort("http://"))
+        assertEquals("" to null, LanPrintMonitorMoonraker.parseHostAndPort("[fe80::1]:7125"))
+        // Names a request can go to stay as they are.
+        assertEquals("my_printer" to null, LanPrintMonitorMoonraker.parseHostAndPort("my_printer"))
+        assertEquals("[fe80::1]" to null, LanPrintMonitorMoonraker.parseHostAndPort("[fe80::1]"))
+    }
+
+    @Test
     fun resolveWebcamUrlHandlesCosmosRelativePortSyntax() {
         assertEquals(
             "http://192.168.1.42:8080/stream",
@@ -526,6 +540,12 @@ class LanPrintMonitorMoonrakerTest {
 
             val allowed = mgr.probeMoonraker("127.0.0.1:${server.port}", apiKey = "secret-key")
             assertTrue("Expected Ok with API key, got $allowed", allowed is CloudResult.Ok)
+
+            // OkHttp throws on characters like these, which crashed the app.
+            val invisibleSpace = mgr.probeMoonraker("127.0.0.1:${server.port}", apiKey = "secret-key\u200B")
+            assertTrue("Expected Ok with a pasted key, got $invisibleSpace", invisibleSpace is CloudResult.Ok)
+            val longDash = mgr.probeMoonraker("127.0.0.1:${server.port}", apiKey = "secret\u2013key")
+            assertTrue(LanPrintManager.isAccessCodeRejection((longDash as CloudResult.Err).message))
         }
     }
 

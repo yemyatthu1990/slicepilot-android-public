@@ -14,6 +14,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -176,7 +177,7 @@ class LanPrintMonitorMoonraker : PrintMonitor {
             running = true
             currentHost = parsedHost
             currentPort = parsedPort ?: configuredPort
-            currentApiKey = accessCode.trim()
+            currentApiKey = sendableKey(accessCode)
             isSnapmakerU1 = false
             snapmakerWakeSupported = null
             lastWebcams = null
@@ -727,7 +728,8 @@ class LanPrintMonitorMoonraker : PrintMonitor {
 
         /**
          * Parse a user-entered host/IP string such as `"192.168.1.42"`, `"192.168.1.42:7125"`,
-         * `"http://cosmos.local:80/"` into `(host, explicitPort?)`.
+         * `"http://cosmos.local:80/"` into `(host, explicitPort?)`. The host is empty when no request
+         * can be sent to it (people type the printer's name here), because OkHttp throws on those.
          */
         fun parseHostAndPort(raw: String): Pair<String, Int?> {
             var s = raw.trim()
@@ -737,12 +739,24 @@ class LanPrintMonitorMoonraker : PrintMonitor {
             if (slash >= 0) s = s.substring(0, slash)
             val colon = s.lastIndexOf(':')
             if (colon > 0 && s.indexOf(':') == colon) {
-                val host = s.substring(0, colon).trim()
+                val host = usableHost(s.substring(0, colon))
                 val port = s.substring(colon + 1).trim().toIntOrNull()?.takeIf { it in 1..65535 }
-                return host to port
+                return if (host.isEmpty()) "" to null else host to port
             }
-            return s.trim() to null
+            return usableHost(s) to null
         }
+
+        private val IPV4 = Regex("""\d{1,3}(\.\d{1,3}){3}""")
+
+        /** [typed] as a host a request can go to, or "". An IP with a stray space in it is still an IP. */
+        private fun usableHost(typed: String): String {
+            val compact = typed.filterNot { it.isWhitespace() }
+            val host = if (IPV4.matches(compact)) compact else typed.trim()
+            return if ("http://$host:80/".toHttpUrlOrNull() != null) host else ""
+        }
+
+        /** [typed] as an API key a request can carry: OkHttp throws on a pasted dash or invisible space. */
+        fun sendableKey(typed: String): String = typed.filter { it in '!'..'~' }
 
         /** True when a Moonraker webcam `service` value serves MJPEG frames [CameraStream] can decode. */
         fun isMjpegService(service: String): Boolean {
