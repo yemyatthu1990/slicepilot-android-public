@@ -1351,6 +1351,13 @@ class AppViewModel(
                     }
                 }
                 startMqtt()
+                // The message that the printer is back gets lost at times, so keep asking while it counts as offline.
+                launch {
+                    while (isActive) {
+                        selectedPrinter?.takeIf { it.id == sp.id && !it.online }?.cloudPrinter?.let { askOnline(it) }
+                        delay(30_000L)
+                    }
+                }
                 launch {
                     mqtt.printStatuses
                         .map { it[serial] }
@@ -3564,7 +3571,7 @@ class AppViewModel(
                                 failPrint(AppStrings.get(R.string.cl_bambu_sign_in_to_print_on, sp.name))
                                 return@launch
                             }
-                            if (!cp.online) {
+                            if (!cp.online && askOnline(cp) != true) {
                                 ticker.cancel()
                                 EventNotifier.trackEvent("print_skipped_printer_offline")
                                 _printSim.update {
@@ -3599,7 +3606,8 @@ class AppViewModel(
                                 failPrint(AppStrings.get(R.string.vm_sign_in_cloud_to_print, sp.name))
                                 return@launch
                             }
-                            if (!cp.online) {
+                            // Without an answer the print goes on: if the printer really is off, the start command says so.
+                            if (!cp.online && askOnline(cp) == false) {
                                 ticker.cancel()
                                 EventNotifier.trackEvent("print_skipped_printer_offline")
                                 _printSim.update {
@@ -4365,35 +4373,7 @@ class AppViewModel(
             refreshBambuPrinters()
         }
         viewModelScope.launch {
-            mqtt.onlineStatuses.collect { map ->
-                if (map.isEmpty()) return@collect
-                var changed = false
-                val updatedPrinters =
-                    _printers.value.map { p ->
-                        val nextOnline = map[p.id]
-                        if (nextOnline != null && nextOnline != p.online) {
-                            changed = true
-                            p.copy(online = nextOnline)
-                        } else {
-                            p
-                        }
-                    }
-                if (changed) {
-                    _printers.value = updatedPrinters
-                    recomputeAvailablePrinters()
-                }
-                val sel = _selectedPrinter.value
-                if (sel != null && !sel.isLocal) {
-                    val nextOnline = map[sel.cloudPrinter?.id ?: sel.id]
-                    if (nextOnline != null && nextOnline != sel.online) {
-                        _selectedPrinter.value =
-                            sel.copy(
-                                online = nextOnline,
-                                cloudPrinter = sel.cloudPrinter?.copy(online = nextOnline),
-                            )
-                    }
-                }
-            }
+            mqtt.onlineUpdates.collect { (id, online) -> setPrinterOnline(id, online) }
         }
         // App opened while the printer is printing (started by this app earlier,
         // e.g. before a swipe-away): bring the monitor up so the home print
@@ -4413,6 +4393,35 @@ class AppViewModel(
             sp.lanPrinter?.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.MOONRAKER ||
             sp.model.contains("Centauri", true) ||
             sp.model.contains("CC1", true) || sp.model.contains("CC2", true)
+
+    private fun setPrinterOnline(
+        id: String,
+        online: Boolean,
+    ) {
+        val updated = { p: CloudPrinter -> if (p.id == id) p.copy(online = online) else p }
+        _printers.update { it.map(updated) }
+        _bambuPrinters.update { it.map(updated) }
+        recomputeAvailablePrinters()
+        _selectedPrinter.update { sel ->
+            if (sel == null || sel.isLocal || (sel.cloudPrinter?.id ?: sel.id) != id) {
+                sel
+            } else {
+                sel.copy(online = online, cloudPrinter = sel.cloudPrinter?.copy(online = online))
+            }
+        }
+    }
+
+    /** Whether a cloud printer is online right now, null when there is no answer. What we know can be out of date. */
+    private suspend fun askOnline(p: CloudPrinter): Boolean? {
+        val online =
+            if (p.provider == world.yemyat.slicepilot.cloud.CloudProvider.BAMBU) {
+                (bambuCloud.listPrinters() as? CloudResult.Ok)?.value?.firstOrNull { it.id == p.id }?.online
+            } else {
+                cloud.isPrinterOnline(p.id)
+            }
+        if (online != null) setPrinterOnline(p.id, online)
+        return online
+    }
 
     /**
      * Prints started outside SlicePilot (Matrix app / cloud / Bambu Handy): open the same

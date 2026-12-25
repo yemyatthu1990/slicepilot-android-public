@@ -103,7 +103,8 @@ class ElegooCloudClient(
         path: String,
         body: JSONObject,
         authed: Boolean,
-    ): JSONObject = postRaw(gateway + path, body, authed)
+        timeoutMs: Int? = null,
+    ): JSONObject = postRaw(gateway + path, body, authed, timeoutMs)
 
     suspend fun listPrinters(): CloudResult<List<CloudPrinter>> =
         withContext(Dispatchers.IO) {
@@ -142,6 +143,29 @@ class ElegooCloudClient(
                 CloudResult.Ok(printers)
             } catch (e: Exception) {
                 CloudResult.Err(e.message ?: "device list failed")
+            }
+        }
+
+    /**
+     * Asks ELEGOO whether the printer is connected right now, null when there is no answer. The printer list
+     * and the on/offline messages can be behind; elegoo-link relies on this check too.
+     */
+    suspend fun isPrinterOnline(serial: String): Boolean? =
+        withContext(Dispatchers.IO) {
+            if (!auth.tokenUsable()) auth.refreshTokens()
+            try {
+                val json =
+                    apiPost(
+                        deviceApi + "/device-register/online-status",
+                        JSONObject().put("deviceCode", serial),
+                        authed = true,
+                        timeoutMs = 8000,
+                    )
+                val status = json.optJSONObject("data")?.opt("onlineStatus") as? Number
+                if (isSuccess(json) && status != null) status.toInt() == 1 else null
+            } catch (e: Exception) {
+                android.util.Log.w("CloudClient", "isPrinterOnline failed: ${e.message}")
+                null
             }
         }
 
@@ -674,11 +698,12 @@ class ElegooCloudClient(
         url: String,
         body: JSONObject,
         authed: Boolean,
+        timeoutMs: Int? = null,
     ): JSONObject {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
-        conn.connectTimeout = 15000
-        conn.readTimeout = 20000
+        conn.connectTimeout = timeoutMs ?: 15000
+        conn.readTimeout = timeoutMs ?: 20000
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
         baseHeaders(authed).forEach { (k, v) -> conn.setRequestProperty(k, v) }

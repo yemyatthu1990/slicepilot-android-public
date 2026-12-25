@@ -5,8 +5,11 @@ import com.hivemq.client.mqtt.MqttClient
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -52,10 +55,9 @@ class MqttManager {
     private val _printStatuses = MutableStateFlow<Map<String, PrintStatus>>(emptyMap())
     val printStatuses: StateFlow<Map<String, PrintStatus>> = _printStatuses.asStateFlow()
 
-    /** Live online/offline events from `.../device/onoffline` (`onlineStatus: 0|1`). */
-    private val onlineStatusMap = ConcurrentHashMap<String, Boolean>()
-    private val _onlineStatuses = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-    val onlineStatuses: StateFlow<Map<String, Boolean>> = _onlineStatuses.asStateFlow()
+    /** A device and whether it is online: from `.../device/onoffline` (`onlineStatus: 0|1`), and online with every report. */
+    private val _onlineUpdates = MutableSharedFlow<Pair<String, Boolean>>(extraBufferCapacity = 64)
+    val onlineUpdates: SharedFlow<Pair<String, Boolean>> = _onlineUpdates.asSharedFlow()
 
     @Volatile var connected: Boolean = false
         private set
@@ -181,7 +183,7 @@ class MqttManager {
                 .callback { publish ->
                     val payload = publish.payloadAsBytes.toString(Charsets.UTF_8)
                     Log.i("Mqtt", "MSG ${publish.topic} => ${payload.take(800)}")
-                    handle(publish.topic.toString(), payload)
+                    handle(publish.topic.toString(), payload, publish.isRetain)
                 }
                 .send()
                 .whenComplete { _, serr ->
@@ -205,23 +207,16 @@ class MqttManager {
         }
     }
 
-    private fun handle(topic: String, payload: String) {
+    internal fun handle(topic: String, payload: String, retained: Boolean) {
         Log.i("Mqtt", "msg topic=$topic len=${payload.length} head=${payload.take(160)}")
         try {
             val json = JSONObject(payload)
             val deviceCode = extractDeviceCode(json) ?: return
-            if (json.has("onlineStatus")) {
-                val isOnline =
-                    when (val v = json.opt("onlineStatus")) {
-                        is Boolean -> v
-                        is Number -> v.toInt() == 1
-                        is String -> v == "1" || v.equals("online", ignoreCase = true) || v.equals("true", ignoreCase = true)
-                        else -> false
-                    }
-                onlineStatusMap[deviceCode] = isOnline
-                _onlineStatuses.value = HashMap(onlineStatusMap)
-            }
-            extractPrintStatus(deviceCode, json)
+            // A printer that reports is online, whatever the last message about that said. An old report the
+            // broker kept for new subscribers proves nothing.
+            val reports = extractPrintStatus(deviceCode, json) && !retained
+            val online = extractOnline(json) ?: if (reports) true else null
+            if (online != null) _onlineUpdates.tryEmit(deviceCode to online)
             val info = extractFilament(json)
             if (info != null) {
                 filamentMap.compute(deviceCode) { _, existing -> mergeFilamentUpdate(existing, info) }
@@ -232,14 +227,24 @@ class MqttManager {
         }
     }
 
-    /** Merge any CC2 status node carried by a cloud MQTT message into the per-device print status. */
-    private fun extractPrintStatus(deviceCode: String, json: JSONObject) {
-        val node = findStatusNode(json, 0) ?: return
+    /** Null without a value: that says nothing, which is not the same as offline. */
+    internal fun extractOnline(json: JSONObject): Boolean? =
+        when (val v = json.opt("onlineStatus")) {
+            is Boolean -> v
+            is Number -> v.toInt() == 1
+            is String -> if (v.isBlank()) null else v == "1" || v.equals("online", ignoreCase = true) || v.equals("true", ignoreCase = true)
+            else -> null
+        }
+
+    /** Merge any CC2 status node carried by a cloud MQTT message into the per-device print status. False without one. */
+    private fun extractPrintStatus(deviceCode: String, json: JSONObject): Boolean {
+        val node = findStatusNode(json, 0) ?: return false
         val merged = printStatusMap.compute(deviceCode) { _, existing ->
             LanPrintMonitor.mergePrintStatus(existing ?: PrintStatus(), node)
-        } ?: return
+        } ?: return false
         Log.i("Mqtt", "status merged: state=${merged.state} progress=${merged.progress} layer=${merged.currentLayer}/${merged.totalLayer}")
         _printStatuses.value = HashMap(printStatusMap)
+        return true
     }
 
     /**
