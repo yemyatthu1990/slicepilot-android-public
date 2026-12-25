@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,7 +19,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
-import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONObject
@@ -435,7 +435,8 @@ class LanPrintMonitorPrusaLink : PrintMonitor {
 
                 val req = Request.Builder()
                     .url("$base$putPath")
-                    .put(gcode.asRequestBody("application/octet-stream".toMediaType()))
+                    // The printer starts what it gets, so a cancelled print has to break the upload off.
+                    .put(ProgressFileRequestBody(gcode, "application/octet-stream".toMediaType()) { ensureActive() })
                     .header("Print-After-Upload", "?1")
                     .header("Overwrite", "?1")
                     .apply {

@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,7 +18,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
@@ -412,7 +412,8 @@ class LanPrintMonitorOctoPrint : PrintMonitor {
                     .addFormDataPart(
                         "file",
                         gcode.name,
-                        gcode.asRequestBody("application/octet-stream".toMediaType()),
+                        // The printer starts what it gets, so a cancelled print has to break the upload off.
+                        ProgressFileRequestBody(gcode, "application/octet-stream".toMediaType()) { ensureActive() },
                     )
                     .build()
                 val req = Request.Builder()

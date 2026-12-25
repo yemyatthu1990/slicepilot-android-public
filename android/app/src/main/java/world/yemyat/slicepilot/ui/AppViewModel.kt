@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -3460,6 +3461,13 @@ class AppViewModel(
                         }
                     }
 
+                // Cancelling does not stop an upload by itself, and many printers start what they get.
+                // So a cancelled print ends at its next message: the next percent, or the one before the start.
+                val onStep = { msg: String ->
+                    ensureActive()
+                    applyPrintStatus(msg)
+                }
+
                 val result =
                     try {
                         if (sp.isLocal) {
@@ -3477,7 +3485,8 @@ class AppViewModel(
                                     accessCode,
                                     bedLeveling = _bedLeveling.value,
                                     cc2Monitor = lanPrintMonitor,
-                                ) { msg -> applyPrintStatus(msg) }
+                                    onStatus = onStep,
+                                )
                             if (local is CloudResult.Err && isConnectionFailure(local.message)) {
                                 if (cloudLoggedIn && sp.lanPrinter?.protocol != world.yemyat.slicepilot.cloud.PrinterProtocol.MOONRAKER) {
                                     applyPrintStatus(AppStrings.get(R.string.vm_local_upload_failed_trying_cloud))
@@ -3500,7 +3509,8 @@ class AppViewModel(
                                                 File(gp),
                                                 slots,
                                                 bedLeveling = _bedLeveling.value,
-                                            ) { msg -> applyPrintStatus(msg) }
+                                                onStatus = onStep,
+                                            )
                                     }
                                 } else if (sp.lanPrinter?.lanMode == false) {
                                     local =
@@ -3539,7 +3549,8 @@ class AppViewModel(
                                         estimatedSeconds = _gcodeStats.value?.estimatedSeconds?.toInt() ?: 0,
                                         estimatedGrams = _gcodeStats.value?.filamentGrams ?: 0f,
                                         filamentInfo = bambuCloudMqtt.filaments.value[cp.id],
-                                    ) { msg -> applyPrintStatus(msg) }
+                                        onStatus = onStep,
+                                    )
                             ) {
                                 is CloudResult.Ok -> CloudResult.Ok(Unit)
                                 is CloudResult.Err -> r
@@ -3568,7 +3579,8 @@ class AppViewModel(
                                 File(gp),
                                 slots,
                                 bedLeveling = _bedLeveling.value,
-                            ) { msg -> applyPrintStatus(msg) }
+                                onStatus = onStep,
+                            )
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         ticker.cancel()

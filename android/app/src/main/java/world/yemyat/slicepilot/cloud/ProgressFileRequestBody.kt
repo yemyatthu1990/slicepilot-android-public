@@ -10,6 +10,7 @@ import java.io.File
  * File request body that reports bytes written to the socket, so a single-POST upload
  * (Moonraker) can show real progress instead of a frozen "Uploading…" line.
  * [onProgress] fires at most once per whole percent, and once more when every byte is sent.
+ * An exception it throws breaks the upload off.
  */
 internal class ProgressFileRequestBody(
     private val file: File,

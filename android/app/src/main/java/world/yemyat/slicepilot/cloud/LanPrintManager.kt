@@ -11,6 +11,7 @@ import world.yemyat.slicepilot.tracking.EventNotifier
 import com.hivemq.client.mqtt.MqttClient
 import com.hivemq.client.mqtt.mqtt3.Mqtt3AsyncClient
 import com.hivemq.client.mqtt.mqtt3.message.auth.Mqtt3SimpleAuth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -458,6 +459,8 @@ class LanPrintManager {
                 }
             }
             CloudResult.Ok(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Moonraker upload failed", e)
             EventNotifier.trackError(
