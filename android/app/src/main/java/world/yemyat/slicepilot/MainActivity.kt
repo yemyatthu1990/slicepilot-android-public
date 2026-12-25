@@ -226,6 +226,11 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean(START_INTENT_WAITING, startIntentWaiting)
     }
 
+    override fun onResume() {
+        super.onResume()
+        SignInForegroundService.appReturned(this)
+    }
+
     override fun onDestroy() {
         if (::inAppUpdate.isInitialized) {
             inAppUpdate.dispose()

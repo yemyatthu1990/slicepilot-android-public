@@ -935,6 +935,7 @@
     <string name="sys_channel_printing">Printing</string>
     <string name="sys_channel_print_results">Print results</string>
     <string name="sys_channel_print_results_desc">Completion, cancellation and failure of prints</string>
+    <string name="sys_channel_sign_in">Sign-in</string>
     <string name="sys_safety_no_layers_title">No printable layers found</string>
     <string name="sys_safety_no_layers_detail">This G-code contains no extruded toolpaths.</string>
     <string name="sys_safety_exceeds_plate_title">Exceeds build plate</string>

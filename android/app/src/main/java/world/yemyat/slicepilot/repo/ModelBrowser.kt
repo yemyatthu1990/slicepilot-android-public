@@ -24,6 +24,7 @@ import java.net.URL
 import java.net.URLEncoder
 import world.yemyat.slicepilot.AppStrings
 import world.yemyat.slicepilot.R
+import world.yemyat.slicepilot.SignInForegroundService
 
 /** A model as returned by a repository search. */
 data class ModelListing(
@@ -505,6 +506,7 @@ class ModelBrowser(
                                     bambuAdoptSession(session.accessToken, session.refreshToken, session.uid)
                                     EventNotifier.trackEvent("makerworld_login_success", mapOf("method" to "google"))
                                 } catch (e: Exception) {
+                                    BambuSocialLogin.trackFailure("makerworld", e.message)
                                     _state.value = _state.value.copy(bambuSigningIn = false, error = readable(e))
                                 }
                             }
@@ -521,6 +523,7 @@ class ModelBrowser(
                             }
 
                             is BambuSocialLogin.CallbackResult.Error -> {
+                                BambuSocialLogin.trackFailure("makerworld", result.message)
                                 _state.value =
                                     _state.value.copy(
                                         bambuSigningIn = false,
@@ -539,6 +542,7 @@ class ModelBrowser(
         try {
             BambuSocialLogin.armAppReturnSignal()
             CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(authUrl))
+            SignInForegroundService.start(context, "makerworld") { server.answered }
             EventNotifier.trackEvent("makerworld_social_sign_in_started", mapOf("provider" to "google"))
         } catch (_: ActivityNotFoundException) {
             BambuSocialLogin.notifyAppReturned()

@@ -7616,6 +7616,7 @@ class AppViewModel(
                                     adoptBambuCloudSession(session.accessToken, session.refreshToken, session.uid)
                                     EventNotifier.trackEvent("bambu_cloud_login_success", mapOf("method" to "google"))
                                 } catch (e: Exception) {
+                                    world.yemyat.slicepilot.repo.BambuSocialLogin.trackFailure("bambu_cloud", e.message)
                                     _bambuCloudSigningIn.value = false
                                     _bambuCloudError.value = e.message ?: AppStrings.get(R.string.vm_bambu_google_sign_in_failed)
                                 }
@@ -7634,6 +7635,7 @@ class AppViewModel(
                             }
 
                             is world.yemyat.slicepilot.repo.BambuSocialLogin.CallbackResult.Error -> {
+                                world.yemyat.slicepilot.repo.BambuSocialLogin.trackFailure("bambu_cloud", result.message)
                                 _bambuCloudSigningIn.value = false
                                 _bambuCloudError.value = result.message
                             }
@@ -7653,6 +7655,7 @@ class AppViewModel(
         try {
             world.yemyat.slicepilot.repo.BambuSocialLogin.armAppReturnSignal()
             CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(authUrl))
+            world.yemyat.slicepilot.SignInForegroundService.start(context, "bambu_cloud") { server.answered }
             EventNotifier.trackEvent("bambu_cloud_social_sign_in_started", mapOf("provider" to "google"))
         } catch (_: ActivityNotFoundException) {
             world.yemyat.slicepilot.repo.BambuSocialLogin.notifyAppReturned()

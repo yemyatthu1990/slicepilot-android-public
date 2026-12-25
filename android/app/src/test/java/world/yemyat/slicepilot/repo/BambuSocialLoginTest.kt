@@ -92,6 +92,7 @@ class BambuSocialLoginTest {
             favConn.instanceFollowRedirects = false
             assertEquals(204, favConn.responseCode)
             favConn.disconnect()
+            assertFalse("a favicon is not an answer", server.answered)
 
             val cbConn =
                 URL("${server.baseUrl}/?ticket=TKT999&redirect_url=https%3A%2F%2Fbambulab.com")
@@ -103,6 +104,7 @@ class BambuSocialLoginTest {
 
             assertTrue("Expected ticket callback within 2s", latch.await(2, TimeUnit.SECONDS))
             assertEquals(BambuSocialLogin.CallbackResult.Ticket("TKT999"), captured.get())
+            assertTrue(server.answered)
         }
     }
 

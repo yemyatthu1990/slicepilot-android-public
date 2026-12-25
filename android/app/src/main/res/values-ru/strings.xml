@@ -935,6 +935,7 @@
     <string name="sys_channel_printing">Печать</string>
     <string name="sys_channel_print_results">Результаты печати</string>
     <string name="sys_channel_print_results_desc">Завершение, отмена и сбои печати</string>
+    <string name="sys_channel_sign_in">Вход</string>
     <string name="sys_safety_no_layers_title">Печатаемые слои не найдены</string>
     <string name="sys_safety_no_layers_detail">В этом G-code нет траекторий с экструзией.</string>
     <string name="sys_safety_exceeds_plate_title">Выходит за платформу печати</string>

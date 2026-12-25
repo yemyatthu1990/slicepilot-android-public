@@ -935,6 +935,7 @@
     <string name="sys_channel_printing">Drucken</string>
     <string name="sys_channel_print_results">Druckergebnisse</string>
     <string name="sys_channel_print_results_desc">Abschluss, Abbruch und Fehlschlag von Drucken</string>
+    <string name="sys_channel_sign_in">Anmeldung</string>
     <string name="sys_safety_no_layers_title">Keine druckbaren Schichten gefunden</string>
     <string name="sys_safety_no_layers_detail">Dieser G-code enthält keine Extrusionsbahnen.</string>
     <string name="sys_safety_exceeds_plate_title">Überschreitet die Druckplatte</string>

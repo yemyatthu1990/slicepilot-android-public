@@ -175,6 +175,10 @@
             android:exported="false"
             android:foregroundServiceType="dataSync"
             android:stopWithTask="false" />
+        <service
+            android:name=".SignInForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
 
         <!-- Pulled in by the Agora full-sdk: screen-sharing service + assistant
              activity. Unused here; removed so the merged manifest does not

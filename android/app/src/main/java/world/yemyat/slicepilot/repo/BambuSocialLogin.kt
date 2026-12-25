@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import world.yemyat.slicepilot.AppStrings
 import world.yemyat.slicepilot.R
+import world.yemyat.slicepilot.tracking.EventNotifier
 
 /**
  * Bambu Lab / MakerWorld third-party OAuth (Google, Apple, Facebook) support.
@@ -143,6 +144,15 @@ object BambuSocialLogin {
                 attempt++
             }
         }
+    }
+
+    /** Records why a browser sign-in failed. A message with an address in it is left out: that can hold the ticket. */
+    fun trackFailure(
+        source: String,
+        reason: String?,
+    ) {
+        val text = reason.orEmpty().takeUnless { "://" in it }.orEmpty().take(90)
+        EventNotifier.trackEvent("browser_sign_in_failed", mapOf("source" to source, "reason" to text))
     }
 
     /**
@@ -351,6 +361,9 @@ class BambuLoopbackServer(
     private val socket: ServerSocket = openLoopbackSocket(preferredPort)
     private val closed = AtomicBoolean(false)
     private val delivered = AtomicBoolean(false)
+
+    /** True once the browser came back with a ticket, a token or an error. */
+    val answered: Boolean get() = delivered.get()
 
     val port: Int = socket.localPort
     val baseUrl: String = "http://localhost:$port"

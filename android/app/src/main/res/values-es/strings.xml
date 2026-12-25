@@ -935,6 +935,7 @@
     <string name="sys_channel_printing">Impresión</string>
     <string name="sys_channel_print_results">Resultados de impresión</string>
     <string name="sys_channel_print_results_desc">Finalización, cancelación y fallos de impresiones</string>
+    <string name="sys_channel_sign_in">Inicio de sesión</string>
     <string name="sys_safety_no_layers_title">No se encontraron capas imprimibles</string>
     <string name="sys_safety_no_layers_detail">Este G-code no contiene trayectorias con extrusión.</string>
     <string name="sys_safety_exceeds_plate_title">Excede la placa de impresión</string>

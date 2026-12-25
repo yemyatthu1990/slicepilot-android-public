@@ -935,6 +935,7 @@
     <string name="sys_channel_printing">Stampa</string>
     <string name="sys_channel_print_results">Risultati di stampa</string>
     <string name="sys_channel_print_results_desc">Completamento, annullamento e fallimento delle stampe</string>
+    <string name="sys_channel_sign_in">Accesso</string>
     <string name="sys_safety_no_layers_title">Nessuno strato stampabile trovato</string>
     <string name="sys_safety_no_layers_detail">Questo G-code non contiene percorsi di estrusione.</string>
     <string name="sys_safety_exceeds_plate_title">Supera il piatto di stampa</string>

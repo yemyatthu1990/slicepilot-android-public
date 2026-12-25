@@ -49,6 +49,7 @@ import world.yemyat.slicepilot.ui.theme.ButtonSize
 import world.yemyat.slicepilot.ui.theme.Space
 import androidx.compose.ui.res.stringResource
 import world.yemyat.slicepilot.R
+import world.yemyat.slicepilot.SignInForegroundService
 
 private const val TAG = "MakerWorldWeb"
 
@@ -476,6 +477,7 @@ fun MakerWorldWebViewScreen(
                 sessionRef.value(session.accessToken, session.refreshToken, session.uid)
             } catch (e: Exception) {
                 Log.w(TAG, "ticket exchange failed", e)
+                BambuSocialLogin.trackFailure("makerworld_web", e.message)
                 authStatus = null
                 authError = e.message ?: context.getString(R.string.br_mw_sign_in_failed)
             }
@@ -506,6 +508,7 @@ fun MakerWorldWebViewScreen(
                     is BambuSocialLogin.CallbackResult.DirectToken ->
                         finishDirectTokenSignIn(result.accessToken, result.refreshToken)
                     is BambuSocialLogin.CallbackResult.Error -> {
+                        BambuSocialLogin.trackFailure("makerworld_web", result.message)
                         coroutineScope.launch {
                             authStatus = null
                             authError = result.message
@@ -517,11 +520,14 @@ fun MakerWorldWebViewScreen(
         return server
     }
 
-    fun launchCustomTab(targetUrl: String) {
+    /** Returns false when there is no browser. */
+    fun launchCustomTab(targetUrl: String): Boolean {
         try {
             CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(targetUrl))
+            return true
         } catch (_: ActivityNotFoundException) {
             authError = context.getString(R.string.br_no_browser)
+            return false
         }
     }
 
@@ -697,7 +703,9 @@ fun MakerWorldWebViewScreen(
                                         authError = null
                                         authStatus = context.getString(R.string.br_finish_in_browser)
                                         BambuSocialLogin.armAppReturnSignal()
-                                        launchCustomTab(rewritten)
+                                        if (launchCustomTab(rewritten)) {
+                                            SignInForegroundService.start(context, "makerworld_web") { server.answered }
+                                        }
                                     }
                                 },
                                 onTicketLogin = { ticket -> finishTicketSignIn(ticket) },

@@ -935,6 +935,7 @@
     <string name="sys_channel_printing">Impression</string>
     <string name="sys_channel_print_results">Résultats d\'impression</string>
     <string name="sys_channel_print_results_desc">Fin, annulation et échec des impressions</string>
+    <string name="sys_channel_sign_in">Connexion</string>
     <string name="sys_safety_no_layers_title">Aucune couche imprimable trouvée</string>
     <string name="sys_safety_no_layers_detail">Ce G-code ne contient aucun parcours d\'extrusion.</string>
     <string name="sys_safety_exceeds_plate_title">Dépasse le plateau</string>
