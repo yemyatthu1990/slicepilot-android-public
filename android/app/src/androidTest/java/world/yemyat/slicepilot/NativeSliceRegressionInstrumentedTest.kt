@@ -97,6 +97,25 @@ class NativeSliceRegressionInstrumentedTest {
         assertEquals("copy to", 162.1f, copied.max(), 1f)
     }
 
+    /** "Skip a part" during a print goes by object name, so every copy needs a name of its own around its own moves. */
+    @Test
+    fun everyCopyCanBeSkippedDuringThePrint() {
+        setPoses(CUBE to ModelTransform(offsetX = -20f), CUBE.copy(copyOf = 0) to ModelTransform(offsetX = 20f))
+        val gcode = slice(writeCubeStl("labelled_cube.stl", ascii = false), "exclude_object=1\n")
+        val extrusion = Regex("""^G1 X([\d.]+) Y\S+ E\.?\d""")
+        val sides = HashMap<String, MutableSet<String>>()
+        var name: String? = null
+        for (line in gcode.lineSequence()) {
+            if (line.startsWith("EXCLUDE_OBJECT_START NAME=")) name = line.substringAfter("NAME=")
+            if (line.startsWith("EXCLUDE_OBJECT_END")) name = null
+            val x = extrusion.find(line)?.groupValues?.get(1)?.toFloat() ?: continue
+            name?.let { sides.getOrPut(it, ::HashSet) += if (x < 128f) "left" else "right" }
+        }
+        val defined = Regex("^EXCLUDE_OBJECT_DEFINE NAME=(\\S+)", RegexOption.MULTILINE).findAll(gcode).map { it.groupValues[1] }.toList()
+        assertEquals("one name per piece", 2, defined.toSet().size)
+        assertEquals("moves under each name: $sides", listOf(setOf("left"), setOf("right")), defined.map { sides[it] })
+    }
+
     /** Poses that do not match the file are ignored, so with copies among them the slice has to fail, not print one piece. */
     @Test
     fun copiesThatDoNotMatchTheFileFailTheSlice() {
