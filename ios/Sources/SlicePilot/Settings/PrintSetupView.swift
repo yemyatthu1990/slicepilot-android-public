@@ -294,7 +294,7 @@ struct PrintSetupView: View {
                         totalLayers: max(1, stats.layerCount ?? 1),
                         estimatedSeconds: stats.estimatedSeconds,
                         bedLeveling: sliceFlow.bedLeveling,
-                        slots: vm.activePrintSlots(filamentCount: stats.filamentCount)
+                        slots: vm.activePrintSlots(filamentCount: stats.filamentCount, supportsUseTool1: stats.supportsUseTool1)
                     )
                     vm.recordNextPlateForActivePrint()
                     vm.sliceOnScreen = false

@@ -127,6 +127,8 @@ class GcodeStats(
     val filamentType: String?,
     val filamentColor: String?,
     val nozzleDiameter: Float?,
+    /** Whether the supports print with the file's second filament; null when it doesn't say. */
+    val supportsUseTool1: Boolean? = null,
 ) {
     /** Filaments the file was sliced with (`filament_type = PLA;PETG` is two); null when it doesn't say. */
     val filamentCount: Int?
@@ -210,10 +212,15 @@ object GcodePreviewParser {
         var ftype: String? = null
         var fcolor: String? = null
         var nozzle: Float? = null
+        var support: String? = null
+        var supportInterface: String? = null
+        fun complete() =
+            est != null && mm != null && grams != null && layers != null && ftype != null && fcolor != null && nozzle != null &&
+                support != null && supportInterface != null
         file.bufferedReader().useLines { lines ->
             for (raw in lines) {
                 if (raw.isEmpty() || raw[0] != ';') {
-                    if (est != null && mm != null && grams != null && layers != null && ftype != null && fcolor != null && nozzle != null) break
+                    if (complete()) break
                     continue
                 }
                 val line = raw.trimStart(';', ' ')
@@ -231,11 +238,14 @@ object GcodePreviewParser {
                     line.startsWith("filament_type") -> ftype = line.substringAfter('=').trim()
                     isFilamentColourKey(line) -> fcolor = line.substringAfter('=').trim().ifBlank { null }
                     line.startsWith("nozzle_diameter") -> nozzle = FastFloatParser.parseOrNull(line.substringAfter('=').trim().substringBefore(',').substringBefore(';'))
+                    line.startsWith("support_filament =") -> support = line.substringAfter('=').trim()
+                    line.startsWith("support_interface_filament =") -> supportInterface = line.substringAfter('=').trim()
                 }
-                if (est != null && mm != null && grams != null && layers != null && ftype != null && fcolor != null && nozzle != null) break
+                if (complete()) break
             }
         }
-        return GcodeStats(est, mm, grams, layers, ftype, fcolor, nozzle)
+        val supportsUseTool1 = if (support == null && supportInterface == null) null else support == "2" || supportInterface == "2"
+        return GcodeStats(est, mm, grams, layers, ftype, fcolor, nozzle, supportsUseTool1)
     }
 
     private fun parseFloatSum(raw: String): Float? {

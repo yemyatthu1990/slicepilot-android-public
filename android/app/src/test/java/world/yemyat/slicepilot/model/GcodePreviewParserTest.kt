@@ -86,6 +86,23 @@ class GcodePreviewParserTest {
     }
 
     @Test
+    fun `knows whether the supports print with the second filament`() {
+        fun supports(vararg lines: String): Boolean? {
+            val tmp = File.createTempFile("support_tool_test", ".gcode")
+            return try {
+                tmp.writeText("G1 X1 Y1\n" + lines.joinToString("\n") + "\n")
+                GcodePreviewParser.parseStats(tmp).supportsUseTool1
+            } finally {
+                tmp.delete()
+            }
+        }
+        assertEquals(true, supports("; support_filament = 2", "; support_interface_filament = 2"))
+        assertEquals(true, supports("; support_filament = 0", "; support_interface_filament = 2"))
+        assertEquals(false, supports("; support_filament = 0", "; support_interface_filament = 0"))
+        assertEquals(null, supports("; support_style = snug"))
+    }
+
+    @Test
     fun `parses colon LAYER markers, G2 G3 arcs, and G91 relative Z`() {
         val tmp = File.createTempFile("arcs_and_rel_test", ".gcode")
         try {

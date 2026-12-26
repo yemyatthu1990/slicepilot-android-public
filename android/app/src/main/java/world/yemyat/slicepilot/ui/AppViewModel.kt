@@ -3405,9 +3405,12 @@ class AppViewModel(
     /**
      * The spool each tool of the G-code draws from. [filaments] is how many the file was sliced with
      * (null = unknown): a one-filament file has no tool 1, whatever support spool is saved by now.
+     * [supports] is whether its supports print with tool 1. The file decides that: supports can be
+     * switched off by the time it is printed, or were only on for a project that is closed again.
      */
     private fun currentPrintSlots(
         filaments: Int? = _gcodeStats.value?.filamentCount,
+        supports: Boolean = _gcodeStats.value?.supportsUseTool1 ?: _config.value.supportEnabled,
     ): List<world.yemyat.slicepilot.cloud.PrintSlot> {
         if (isMultiColourActive()) {
             val assignments = activeMultiColourAssignments()
@@ -3428,7 +3431,7 @@ class AppViewModel(
                     .PrintSlot(t = 0, canvasId = canvas, trayId = tray),
             )
         // Multi-material support spool: tool 1 draws from the support spool's Canvas tray.
-        if (filaments != 1 && cfg.supportEnabled && cfg.supportFilamentPreset != null && supportMaterialAvailable()) {
+        if (filaments != 1 && supports && cfg.supportFilamentPreset != null && supportMaterialAvailable()) {
             return slots +
                 world.yemyat.slicepilot.cloud.PrintSlot(
                     t = 1,
@@ -6472,7 +6475,7 @@ class AppViewModel(
                         )
                     val hasAfc = lanPrintMonitorMoonraker.hasAfc || reportedPrinterTrays().isNotEmpty()
                     val slots =
-                        if (hasAfc || multiColourActive || dualSupport) currentPrintSlots(filamentArray.size) else emptyList()
+                        if (hasAfc || multiColourActive || dualSupport) currentPrintSlots(filamentArray.size, dualSupport) else emptyList()
                     append(
                         world.yemyat.slicepilot.cloud.CosmosGcodeOverrides.buildIniOverrides(
                             isCosmos = isCosmos,

@@ -2149,7 +2149,7 @@ final class PrintSetupViewModel: ObservableObject {
             )
             let hasAfc = !reportedPrinterTrays().isEmpty
             let filamentCount = multiColourActive ? multiAssignments.count : (dualSupport ? 2 : 1)
-            let slots = (hasAfc || multiColourActive || dualSupport) ? activePrintSlots(filamentCount: filamentCount) : []
+            let slots = (hasAfc || multiColourActive || dualSupport) ? activePrintSlots(filamentCount: filamentCount, supportsUseTool1: dualSupport) : []
             let cosmosIni = CosmosGcodeOverrides.buildIniOverrides(
                 isCosmos: isCosmos,
                 hasAfc: hasAfc,
@@ -2185,8 +2185,10 @@ final class PrintSetupViewModel: ObservableObject {
     /// Physical AMS/Canvas slot mapping (`slot_map`) to hand to the printer when starting a print.
     /// Mirrors Android `AppViewModel.kt:2317 currentPrintSlots()`. `filamentCount` is how many the file
     /// was sliced with (nil = unknown): a one-filament file has no tool 1, whatever support spool is
-    /// saved by now.
-    func activePrintSlots(filamentCount: Int?) -> [PrintSlot] {
+    /// saved by now. `supportsUseTool1` is whether its supports print with tool 1 (nil = unknown). The
+    /// file decides that: supports can be switched off by the time it is printed, or were only on for a
+    /// project that is closed again.
+    func activePrintSlots(filamentCount: Int?, supportsUseTool1: Bool?) -> [PrintSlot] {
         let multi = activeMultiColourAssignments()
         if multi.count > 1 {
             return MultiColourMapping.toPrintSlots(multi)
@@ -2200,7 +2202,7 @@ final class PrintSetupViewModel: ObservableObject {
             PrintSlot(t: 0, canvasId: canvas, trayId: trayId),
         ]
         if filamentCount != 1,
-           config.supportEnabled,
+           supportsUseTool1 ?? config.supportEnabled,
            config.supportFilamentPreset?.isEmpty == false,
            supportMaterialAvailable() {
             slots.append(PrintSlot(

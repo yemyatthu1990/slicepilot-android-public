@@ -16,6 +16,8 @@ public struct GcodeStats: Hashable, Sendable {
     public let filamentColor: String?
     public let filamentColors: [String]
     public let nozzleDiameter: Float?
+    /// Whether the supports print with the file's second filament; nil when it doesn't say.
+    public let supportsUseTool1: Bool?
     public let fileSizeBytes: Int64
 
     public init(
@@ -27,6 +29,7 @@ public struct GcodeStats: Hashable, Sendable {
         filamentColor: String? = nil,
         filamentColors: [String] = [],
         nozzleDiameter: Float? = nil,
+        supportsUseTool1: Bool? = nil,
         fileSizeBytes: Int64 = 0
     ) {
         self.estimatedSeconds = estimatedSeconds
@@ -37,6 +40,7 @@ public struct GcodeStats: Hashable, Sendable {
         self.filamentColor = filamentColor
         self.filamentColors = filamentColors
         self.nozzleDiameter = nozzleDiameter
+        self.supportsUseTool1 = supportsUseTool1
         self.fileSizeBytes = fileSizeBytes
     }
 
@@ -73,6 +77,7 @@ public enum GcodeStatsParser {
         var fcolor: String?
         var fcolors: [String] = []
         var nozzle: Float?
+        var supportsUseTool1: Bool?
 
         lines.forEach { raw in
             guard raw.hasPrefix(";") else { return }
@@ -138,6 +143,8 @@ public enum GcodeStatsParser {
                         .map(String.init) ?? ""
                     nozzle = Float(val)
                 }
+            } else if line.hasPrefix("support_filament =") || line.hasPrefix("support_interface_filament =") {
+                supportsUseTool1 = supportsUseTool1 == true || line.hasSuffix("= 2")
             }
         }
 
@@ -151,6 +158,7 @@ public enum GcodeStatsParser {
             filamentColor: fcolor,
             filamentColors: fcolors,
             nozzleDiameter: nozzle,
+            supportsUseTool1: supportsUseTool1,
             fileSizeBytes: size
         )
     }

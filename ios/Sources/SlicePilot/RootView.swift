@@ -178,7 +178,7 @@ struct RootView: View {
                         totalLayers: max(1, stats.layerCount ?? 1),
                         estimatedSeconds: stats.estimatedSeconds,
                         bedLeveling: historySliceFlow.bedLeveling,
-                        slots: printSetup.activePrintSlots(filamentCount: stats.filamentCount)
+                        slots: printSetup.activePrintSlots(filamentCount: stats.filamentCount, supportsUseTool1: stats.supportsUseTool1)
                     )
                     showHistoryGcodePreview = false
                     Task { @MainActor in

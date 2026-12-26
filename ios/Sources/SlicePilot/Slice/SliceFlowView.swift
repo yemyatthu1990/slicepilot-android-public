@@ -673,7 +673,7 @@ struct SliceFlowView: View {
                 BambuAuthControlPrePrintBanner(
                     printerVM: setup.printerVM,
                     gcodePath: gcodePath,
-                    slots: setup.activePrintSlots(filamentCount: stats.filamentCount),
+                    slots: setup.activePrintSlots(filamentCount: stats.filamentCount, supportsUseTool1: stats.supportsUseTool1),
                     estimatedSeconds: stats.estimatedSeconds ?? 0,
                     estimatedGrams: stats.filamentGrams ?? 0
                 )
