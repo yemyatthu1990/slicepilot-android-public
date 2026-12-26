@@ -188,7 +188,7 @@ final class SliceFlowViewModel: ObservableObject {
             guard let self, !Task.isCancelled else { return }
             let err = SliceEngine.lastError
             if !err.isEmpty {
-                self.phase = .failed(message: err)
+                self.phase = .failed(message: SliceErrorText.localize(err))
             } else if FileManager.default.fileExists(atPath: outURL.path) {
                 let parsed: (GcodeStats, GcodeToolpath) = await Task.detached(priority: .userInitiated) {
                     let stats = GcodeStatsParser.parse(url: outURL)

@@ -27,3 +27,15 @@ public enum SliceStageText {
         return phase
     }
 }
+
+/// The engine's errors are English sentences too. Those a user can do something about have a text of their own.
+public enum SliceErrorText {
+    public static func localize(_ raw: String) -> String {
+        switch raw {
+        case "Not enough memory":
+            String(localized: "This device doesn't have enough memory to slice this. Try fewer models at once or a larger layer height.")
+        default:
+            raw
+        }
+    }
+}

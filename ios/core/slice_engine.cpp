@@ -11,6 +11,7 @@
 #include <cfloat>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -28,6 +29,7 @@
 
 #ifdef __APPLE__
 #include <malloc/malloc.h>
+#include <os/proc.h>
 #endif
 
 #include "libslic3r/AppConfig.hpp"
@@ -182,6 +184,46 @@ void report_progress(int step, const std::string &text, int percent) {
     }
     if (fn) fn(step, text.c_str(), percent, ctx);
 }
+
+// SliceErrorText in the app has a text for it.
+constexpr const char *kNotEnoughMemory = "Not enough memory";
+
+#ifdef __APPLE__
+// iOS closes an app that uses too much memory, without a word to the user. While this lives, a slice that gets close to
+// the limit is stopped instead, and `ran_out` says so once it is gone.
+class LowMemoryStop {
+public:
+    explicit LowMemoryStop(bool &ran_out) : m_watcher([this, &ran_out] { ran_out = watch(); }) {}
+    ~LowMemoryStop() {
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_done = true;
+        }
+        m_wake.notify_one();
+        m_watcher.join();
+    }
+
+private:
+    bool watch() {
+        // The slice goes on for a moment until it notices that it was stopped.
+        constexpr size_t kReserve = size_t(100) << 20;
+        std::unique_lock<std::mutex> lock(m_mutex);
+        while (!m_wake.wait_for(lock, std::chrono::milliseconds(50), [this] { return m_done; })) {
+            const size_t left = os_proc_available_memory();  // 0 where there is no limit
+            if (left == 0 || left > kReserve) continue;
+            SLICE_LOGE("Only %zu MB of memory left, stopping the slice", left >> 20);
+            cancel();
+            return true;
+        }
+        return false;
+    }
+
+    std::mutex m_mutex;
+    std::condition_variable m_wake;
+    bool m_done = false;
+    std::thread m_watcher;  // last, it uses the others
+};
+#endif
 
 std::string json_escape(const std::string &in) {
     std::string out;
@@ -1261,7 +1303,11 @@ Model load_plate_file(const std::string &model_path, DynamicPrintConfig &embedde
 
 void run_slice_worker(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig config, std::string overrides_ini,
                       std::string out_path, size_t bundle_filaments, bool multi_colour) {
+    bool ran_out_of_memory = false;
     try {
+#ifdef __APPLE__
+        LowMemoryStop low_memory_stop(ran_out_of_memory);
+#endif
         constexpr int kLoadFrom = 2, kLoadTo = 14;  // percent
         report_progress(0, "Loading model", 0);
         Model model;
@@ -1417,7 +1463,11 @@ void run_slice_worker(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig
     } catch (const CanceledException &) {
         SLICE_LOGI("Slice cancelled");
         std::lock_guard<std::mutex> lock(g_state.mutex);
-        g_state.cancelled = true;
+        if (ran_out_of_memory) {
+            g_state.error = kNotEnoughMemory;
+        } else {
+            g_state.cancelled = true;
+        }
     } catch (const Slic3r::SlicingErrors &e) {
         constexpr size_t kMaxMessages = 3;
         std::string reason;
@@ -1434,7 +1484,7 @@ void run_slice_worker(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig
         set_error(reason);
     } catch (const std::exception &e) {
         SLICE_LOGE("Slice failed (%s): %s", typeid(e).name(), e.what());
-        set_error(e.what());
+        set_error(ran_out_of_memory ? kNotEnoughMemory : e.what());
     }
     std::unique_ptr<Print> done_print;
     {

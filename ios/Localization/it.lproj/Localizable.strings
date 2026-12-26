@@ -1062,6 +1062,7 @@
 "This PrintPal model is no longer available." = "Questo modello PrintPal non è più disponibile.";
 "This ZIP has no STL or 3MF file in it." = "Questo ZIP non contiene file STL o 3MF.";
 "This design includes multiple customizable templates. Pick the one you want to personalize." = "Questo design include più modelli personalizzabili. Scegli quale modificare.";
+"This device doesn't have enough memory to slice this. Try fewer models at once or a larger layer height." = "Questo dispositivo non ha abbastanza memoria per questo slicing. Prova con meno modelli alla volta o con un'altezza layer maggiore.";
 "This face points at the plate, so the model would stand on the raised letters. Engrave instead, or turn the model." = "Questa faccia è rivolta al piatto, quindi il modello poggerebbe sulle lettere in rilievo. Incidi invece, o ruota il modello.";
 "This is a paid model. Buy it on printpal.io to download it." = "Questo modello è a pagamento. Acquistalo su printpal.io per scaricarlo.";
 "This is a protected MakerWorld design. Open it in MakerWorld's editor once to customize and send directly back to SlicePilot." = "Questo è un design MakerWorld protetto. Aprilo una volta nell'editor di MakerWorld per personalizzarlo e rimandarlo direttamente a SlicePilot.";
