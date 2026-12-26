@@ -52,6 +52,7 @@ func archivePaths() -> [String] {
         "libqhullcpp.a",
         "libqhullstatic_r.a",
         "libpng16.a",  // identical copy of libpng.a
+        "libtbbmalloc.a",  // ios_stubs.cpp has its functions
     ])
     if let items = try? fm.contentsOfDirectory(at: prefixLibDir, includingPropertiesForKeys: nil) {
         let rest = items

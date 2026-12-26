@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <locale>
 #include <string>
@@ -118,3 +119,9 @@ std::locale generator::generate(const std::string & /*id*/) const {
 
 }  // namespace locale
 }  // namespace boost
+
+// 5. TBB's allocator on top of the system heap (Package.swift leaves libtbbmalloc.a out). The engine keeps its points
+//    and clipping nodes there. TBB's own version holds on to freed memory for each thread, and iOS counts that as used
+//    by the app and closes an app that uses too much: a big model took hundreds of MB more.
+extern "C" void *scalable_malloc(size_t size) { return std::malloc(size); }
+extern "C" void scalable_free(void *ptr) { std::free(ptr); }
