@@ -179,6 +179,8 @@ final class SliceFlowViewModel: ObservableObject {
 
         pollTask?.cancel()
         pollTask = Task { [weak self] in
+            ScreenAwake.begin()
+            defer { ScreenAwake.end() }
             while SliceEngine.isRunning {
                 if Task.isCancelled { return }
                 try? await Task.sleep(for: .milliseconds(120))

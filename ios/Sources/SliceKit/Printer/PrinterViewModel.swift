@@ -885,12 +885,6 @@ public final class PrinterViewModel: ObservableObject {
 
     // MARK: - Upload & Start Print (All 4 Transports + Demo)
 
-    /// Sends running now. The phone must not lock itself meanwhile: iOS would suspend the app, which cuts
-    /// the upload off and misses what the printer says about its download.
-    private var activeSends = 0 {
-        didSet { UIApplication.shared.isIdleTimerDisabled = activeSends > 0 }
-    }
-
     public func sendGcodeToPrinter(
         gcodeURL: URL,
         totalLayers: Int,
@@ -903,8 +897,9 @@ public final class PrinterViewModel: ObservableObject {
             throw LanPrinterError.message(String(localized: "No printer connected."))
         }
         printNotifications.begin(justStarted: true)
-        activeSends += 1
-        defer { activeSends -= 1 }
+        // A suspended app cuts the upload off and misses what the printer says about its download.
+        ScreenAwake.begin()
+        defer { ScreenAwake.end() }
         if demoMode {
             startDemoPrint(
                 filename: gcodeURL.lastPathComponent,
