@@ -174,7 +174,7 @@ public enum GcodeToolpathParser {
     /// width and layer height for solid 3D ribbon rendering), travel moves, feedrate speed
     /// ranges, present feature types, and thermal/bounds safety metrics.
     public static func parse(url: URL, defaultWidth: Float = 0.45) -> GcodeToolpath {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+        guard let lines = GcodeLines(url: url) else {
             return GcodeToolpath(layers: [], minX: 0, minY: 0, maxX: 0, maxY: 0, maxZ: 0)
         }
 
@@ -182,7 +182,7 @@ public enum GcodeToolpathParser {
         // fits keeps every layer, every feature and 0.25 mm detail. Only files whose estimated
         // segment count overflows the budget shed detail, least visible first (infill hides
         // inside the walls, then chord length, then inner walls).
-        let estimatedSegments = text.utf8.count / bytesPerSegmentEstimate
+        let estimatedSegments = lines.byteCount / bytesPerSegmentEstimate
         let budget = maxTotalSegments
         var minSegLenSq: Float = estimatedSegments > budget * 2 ? 0.25 : 0.0625
         var dropInfill = estimatedSegments > budget
@@ -350,7 +350,7 @@ public enum GcodeToolpathParser {
             curTravels.append(GcodeTravelSegment(x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1))
         }
 
-        text.enumerateLines { raw, _ in
+        lines.forEach { raw in
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
             guard !trimmed.isEmpty else { return }
 

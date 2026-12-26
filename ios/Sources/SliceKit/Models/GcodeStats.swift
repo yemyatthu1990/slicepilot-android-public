@@ -60,7 +60,7 @@ public enum GcodeStatsParser {
     /// Parses ElegooSlicer / OrcaSlicer / PrusaSlicer comment metadata from a sliced G-code file.
     public static func parse(url: URL) -> GcodeStats {
         let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+        guard let lines = GcodeLines(url: url) else {
             return GcodeStats(fileSizeBytes: size)
         }
 
@@ -74,7 +74,7 @@ public enum GcodeStatsParser {
         var fcolors: [String] = []
         var nozzle: Float?
 
-        text.enumerateLines { raw, _ in
+        lines.forEach { raw in
             guard raw.hasPrefix(";") else { return }
             let line = raw.drop(while: { $0 == ";" || $0 == " " })
             if line.hasPrefix("LAYER_CHANGE") {
