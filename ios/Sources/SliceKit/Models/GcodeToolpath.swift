@@ -169,6 +169,8 @@ public enum GcodeToolpathParser {
     /// the low end keeps the up-front estimate on the safe side.
     private static let bytesPerSegmentEstimate = 24
     private static let maxTravelPerLayer = 800
+    /// Written instead of the engine's own `T<colour>` when the file names the printer's slots.
+    private static let colourChange = "MANUAL_TOOL_CHANGE T"
 
     /// Parses a sliced `.gcode` file into per-layer 3D extruded segments (carrying real line
     /// width and layer height for solid 3D ribbon rendering), travel moves, feedrate speed
@@ -398,6 +400,10 @@ public enum GcodeToolpathParser {
                     let kind = comment[comment.index(after: colon)...].trimmingCharacters(in: .whitespaces).lowercased()
                     inCustomStartEnd = kind.contains("custom")
                     currentPart = classifyFeature(kind)
+                } else if upper.hasPrefix(colourChange), let t = UInt8(upper.dropFirst(colourChange.count)) {
+                    // The `T<n>` before it names a slot of the printer; this is the colour.
+                    penDown = false
+                    currentTool = t
                 } else if let eq = comment.firstIndex(of: "="),
                           ["FILAMENT_COLOUR", "FILAMENT_COLOR"].contains(comment[..<eq].trimmingCharacters(in: .whitespaces).uppercased()) {
                     // Exact key: `filament_colour_type = 1;1` follows in the config footer and

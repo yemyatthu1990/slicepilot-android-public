@@ -182,6 +182,9 @@ object GcodePreviewParser {
     private const val HEADER_SEGMENTS = "SLICEPILOT_PREVIEW_SEGMENTS:"
     private const val HEADER_SHELL_SEGMENTS = "SLICEPILOT_PREVIEW_SHELL_SEGMENTS:"
 
+    /** Written instead of the engine's own `T<colour>` when the file names the printer's slots. */
+    private const val COLOUR_CHANGE = "MANUAL_TOOL_CHANGE T"
+
     // Near the top of a strided print every layer is built, and the newest one that falls
     // between drawn layers is held back, so the last layer is always drawn. The margin
     // covers a header layer count that is a few layers above what the parser sees.
@@ -794,6 +797,12 @@ object GcodePreviewParser {
                             inCustomFeature = (t == "custom")
                             part = classifyFeature(t)
                         }
+                        // The `T<n>` before it names a slot of the printer; this is the colour.
+                        trimmedUpper.startsWith(COLOUR_CHANGE) ->
+                            trimmedUpper.substring(COLOUR_CHANGE.length).trim().toIntOrNull()?.let {
+                                flushAnchor()
+                                tool = it
+                            }
                     }
                     continue
                 }

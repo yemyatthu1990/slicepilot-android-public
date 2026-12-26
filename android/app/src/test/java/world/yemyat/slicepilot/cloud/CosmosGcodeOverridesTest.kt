@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import world.yemyat.slicepilot.model.BundledProfileCatalog.ToolGcode
 
 class CosmosGcodeOverridesTest {
     @Test
@@ -74,6 +75,7 @@ class CosmosGcodeOverridesTest {
             )
         assertTrue(ini.contains("TOOL=2"))
         assertTrue(ini.contains("change_filament_gcode=M106 S0\\nM106 P2 S0\\nT[next_extruder] PURGE_LENGTH=[flush_length]"))
+        assertFalse(ini.contains("manual_filament_change"))
     }
 
     @Test
@@ -94,6 +96,53 @@ class CosmosGcodeOverridesTest {
         assertTrue(ini.contains("{if next_extruder == 0}T2{elsif next_extruder == 1}T0{else}T[next_extruder]{endif} PURGE_LENGTH=[flush_length]"))
         assertTrue(ini.contains("purge_in_prime_tower=0"))
         assertTrue(ini.contains("filament_start_gcode=\"\";\"\""))
+        // Without it the engine adds `T0`/`T1` behind `T2`/`T0` and the printer swaps again.
+        assertTrue(ini.lines().contains("manual_filament_change=1"))
+    }
+
+    @Test
+    fun coloursInTheSlotsOfTheirOwnNumbersKeepTheEnginesCommands() {
+        val inOrder = listOf(PrintSlot(t = 0, canvasId = 0, trayId = 0), PrintSlot(t = 1, canvasId = 0, trayId = 1))
+        val centauri = CosmosGcodeOverrides.buildIniOverrides(true, hasAfc = true, multiColour = true, dualSupport = false, slots = inOrder, filamentCount = 2)
+        assertFalse(centauri.contains("manual_filament_change"))
+        val voron =
+            CosmosGcodeOverrides.buildIniOverrides(
+                false, hasAfc = true, multiColour = true, dualSupport = false, slots = inOrder, filamentCount = 2, ownGcode = ToolGcode("PRINT_START", ""),
+            )
+        assertEquals("exclude_object=1\n", voron)
+    }
+
+    @Test
+    fun otherKlipperPrintersGetTheSlotsInTheirOwnGcode() {
+        val slots = listOf(PrintSlot(t = 0, canvasId = 0, trayId = 2), PrintSlot(t = 1, canvasId = 0, trayId = 0))
+        val voron = ToolGcode(start = "PRINT_START BED=[bed_temperature_initial_layer_single]\n; T[initial_tool] note\n", change = "")
+        assertEquals(
+            """
+            exclude_object=1
+            manual_filament_change=1
+            machine_start_gcode=PRINT_START BED=[bed_temperature_initial_layer_single]\n; T[initial_tool] note\n{if initial_extruder == 0}T2{elsif initial_extruder == 1}T0{else}T[initial_extruder]{endif}\n; MANUAL_TOOL_CHANGE T[initial_extruder]
+            change_filament_gcode={if next_extruder == 0}T2{elsif next_extruder == 1}T0{else}T[next_extruder]{endif}
+
+            """.trimIndent(),
+            CosmosGcodeOverrides.buildIniOverrides(false, hasAfc = true, multiColour = true, dualSupport = false, slots = slots, filamentCount = 2, ownGcode = voron),
+        )
+        // G-code that loads the filament itself gets the slot in that place, and the colour behind it.
+        val own = ToolGcode(start = "START_PRINT\nT[initial_no_support_extruder]\nG92 E0", change = "G1 X0\nT{next_extruder} ; change\nM104 S{nozzle_temperature[next_extruder]}")
+        val support = CosmosGcodeOverrides.buildIniOverrides(false, hasAfc = true, multiColour = false, dualSupport = true, slots = slots, filamentCount = 2, ownGcode = own)
+        assertTrue(support.contains("START_PRINT\\n{if initial_no_support_extruder == 0}T2{elsif initial_no_support_extruder == 1}T0{else}T[initial_no_support_extruder]{endif}\\n; MANUAL_TOOL_CHANGE T[initial_no_support_extruder]\\nG92 E0\\n{if initial_extruder"))
+        assertTrue(support.contains("change_filament_gcode=G1 X0\\n{if next_extruder == 0}T2{elsif next_extruder == 1}T0{else}T[next_extruder]{endif} ; change\\n; MANUAL_TOOL_CHANGE T[next_extruder]\\nM104 S{nozzle_temperature[next_extruder]}\n"))
+    }
+
+    @Test
+    fun otherKlipperPrintersLoadTheSlotOfAOneColourPrint() {
+        val ini =
+            CosmosGcodeOverrides.buildIniOverrides(
+                false, hasAfc = true, multiColour = false, dualSupport = false, slots = listOf(PrintSlot(t = 0, canvasId = 0, trayId = 2)), ownGcode = ToolGcode("PRINT_START", "M600"),
+            )
+        assertEquals(
+            "exclude_object=1\nmachine_start_gcode=PRINT_START\\n{if initial_extruder == 0}T2{else}T[initial_extruder]{endif}\\n; MANUAL_TOOL_CHANGE T[initial_extruder]\n",
+            ini,
+        )
     }
 
     @Test

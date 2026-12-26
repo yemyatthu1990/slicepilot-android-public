@@ -929,7 +929,7 @@ class OpenCentauriPrinterSimulationTest {
                             errors.add("Unexpected toolchange $op without AFC")
                         } else if (tool !in 0..3) {
                             errors.add("Invalid AFC tool $op")
-                        } else {
+                        } else if (loadedTools.lastOrNull() != tool) { // AFC only logs "already loaded" for the loaded one
                             loadedTools.add(tool)
                             val purge =
                                 parts.drop(1)
@@ -957,6 +957,11 @@ class OpenCentauriPrinterSimulationTest {
      * Expand libslic3r INI overrides (`CosmosGcodeOverrides.buildIniOverrides`) into a realistic
      * sliced G-code file the way `libslic3r`'s `ConfigOptionString::deserialize` + `PlaceholderParser`
      * expand `machine_start_gcode`, `change_filament_gcode`, `layer_change_gcode`, `machine_end_gcode`.
+     *
+     * With more than one filament the engine also changes to the first one after the start G-code, and
+     * it adds its own `T<colour>` to every change whose G-code didn't end up at that very number
+     * (`custom_gcode_changes_tool`). `manual_filament_change` makes that a comment and leaves out the
+     * change G-code of the first one.
      */
     private fun renderSimulatedSlicedGcode(
         ini: String,
@@ -998,10 +1003,29 @@ class OpenCentauriPrinterSimulationTest {
         val layerChange = unescape(map.getValue("layer_change_gcode"))
             .replace("[total_layer_count]", "10")
             .replace("{layer_num+1}", "2")
+        val byHand = map["manual_filament_change"] == "1"
+
+        fun changeTo(next: Int, flushLen: Float, first: Boolean = false): String {
+            val custom =
+                if (byHand && first) {
+                    ""
+                } else {
+                    evalConditionals(changeTemplate, "next_extruder", next)
+                        .replace("[next_extruder]", next.toString())
+                        .replace("[flush_length]", flushLen.toString())
+                }
+            val lastTool = Regex("""(?m)^\s*T(\d+)""").findAll(custom).lastOrNull()?.groupValues?.get(1)?.toInt()
+            return when {
+                byHand -> "$custom\n; MANUAL_TOOL_CHANGE T$next"
+                lastTool == next -> custom
+                else -> "$custom\nT$next"
+            }
+        }
 
         return buildString {
             appendLine("; filament_colour = #FFFFFF;#111111")
             appendLine(start)
+            if (swaps.isNotEmpty()) appendLine(changeTo(initialExtruder, 0f, first = true))
             appendLine(";LAYER_CHANGE")
             appendLine(";Z:0.2")
             appendLine("G90")
@@ -1016,11 +1040,7 @@ class OpenCentauriPrinterSimulationTest {
                 appendLine(layerChange)
                 appendLine(";LAYER_CHANGE")
                 appendLine(";Z:0.4")
-                val change =
-                    evalConditionals(changeTemplate, "next_extruder", nextExt)
-                        .replace("[next_extruder]", nextExt.toString())
-                        .replace("[flush_length]", flushLen.toString())
-                appendLine(change)
+                appendLine(changeTo(nextExt, flushLen))
                 appendLine("G1 X80 Y80 Z0.4 E1.5 F1800")
             }
             appendLine(end)

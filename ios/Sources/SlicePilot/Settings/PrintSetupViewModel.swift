@@ -1941,6 +1941,7 @@ final class PrintSetupViewModel: ObservableObject {
     private struct BundledMachineMetadata: Sendable {
         let volume: PrintVolume?
         let extruderCount: Int
+        var toolGcode: CosmosGcodeOverrides.ToolGcode?
     }
 
     private static let bundledMachineMetadata: [String: BundledMachineMetadata] = {
@@ -1980,7 +1981,7 @@ final class PrintSetupViewModel: ObservableObject {
                 return nil
             }
 
-            for (name, _) in rawByName {
+            for (name, obj) in rawByName {
                 var volume: PrintVolume? = nil
                 if let area = resolve(name, key: "printable_area") as? [String], !area.isEmpty {
                     var minX: Float = .greatestFiniteMagnitude
@@ -2019,7 +2020,17 @@ final class PrintSetupViewModel: ObservableObject {
                 } else {
                     extruders = 1
                 }
-                result[normalizeProfileName(name)] = BundledMachineMetadata(volume: volume, extruderCount: extruders)
+
+                // Bambu's machines `include` their G-code from template files, which isn't followed here.
+                var toolGcode: CosmosGcodeOverrides.ToolGcode?
+                if obj["instantiation"] as? String == "true", resolve(name, key: "include") == nil, nozzleCount == 1,
+                   "\(resolve(name, key: "manual_filament_change") ?? "")" != "1",
+                   let start = resolve(name, key: "machine_start_gcode") as? String,
+                   let change = (resolve(name, key: "change_filament_gcode") ?? "") as? String {
+                    toolGcode = CosmosGcodeOverrides.ToolGcode(start: start, change: change)
+                }
+                result[normalizeProfileName(name)] =
+                    BundledMachineMetadata(volume: volume, extruderCount: extruders, toolGcode: toolGcode)
             }
         }
         return result
@@ -2213,6 +2224,11 @@ final class PrintSetupViewModel: ObservableObject {
                 machineProfile: printerName
             )
             let hasAfc = !reportedPrinterTrays().isEmpty
+            // Another printer that reports its spools gets the picked slots in its own G-code. Nil for
+            // several nozzles, for machines whose filament is changed by hand, and for Bambu's.
+            let ownGcode = hasAfc && spoolsAreInGcode
+                ? Self.bundledMachineMetadata[Self.normalizeProfileName(printerName)]?.toolGcode
+                : nil
             let filamentCount = multiColourActive ? multiAssignments.count : (dualSupport ? 2 : 1)
             let slots = (hasAfc || multiColourActive || dualSupport) ? activePrintSlots(filamentCount: filamentCount, supportsUseTool1: dualSupport) : []
             let cosmosIni = CosmosGcodeOverrides.buildIniOverrides(
@@ -2221,7 +2237,8 @@ final class PrintSetupViewModel: ObservableObject {
                 multiColour: multiColourActive,
                 dualSupport: dualSupport,
                 slots: slots,
-                filamentCount: filamentCount
+                filamentCount: filamentCount,
+                ownGcode: ownGcode
             ).trimmingCharacters(in: .newlines)
             if !cosmosIni.isEmpty { lines.append(cosmosIni) }
         }

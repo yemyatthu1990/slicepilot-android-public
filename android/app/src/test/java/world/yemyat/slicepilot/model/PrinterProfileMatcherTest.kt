@@ -4,6 +4,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -201,6 +202,17 @@ class PrinterProfileMatcherTest {
         assertNotNull(cc2)
         assertEquals(256f, cc2!!.volume!!.first, 0.5f)
         assertEquals(4, cc2.extruderCount)
+
+        // The G-code that loads the filaments: only of machines that feed one nozzle by themselves.
+        val voron = loadVendor("Voron")["voron 2.4 350 0.4 nozzle"]!!.toolGcode!!
+        assertTrue(voron.start, voron.start.contains("\nPRINT_START EXTRUDER="))
+        assertEquals("", voron.change)
+        val k1Max = creality["creality k1 max (0.4 nozzle)"]!!.toolGcode!!
+        assertTrue(k1Max.start, k1Max.start.contains("\nT[initial_no_support_extruder]\n"))
+        assertTrue(k1Max.change, k1Max.change.startsWith("G2 Z"))
+        assertNull("four nozzles", u1.toolGcode)
+        assertNull("swapped by hand", elegoo["elegoo neptune 4 max 0.4 nozzle"]!!.toolGcode)
+        assertNull("G-code from template files", a1Mini.toolGcode)
     }
 
     @Test

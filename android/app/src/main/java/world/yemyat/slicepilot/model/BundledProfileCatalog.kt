@@ -11,6 +11,12 @@ import org.json.JSONObject
  * Voron, Qidi, Custom, Elegoo) all report accurate dimensions and tool counts.
  */
 object BundledProfileCatalog {
+    /** The G-code of a one-nozzle machine that loads the filaments: at the start, and at each change. */
+    data class ToolGcode(
+        val start: String,
+        val change: String,
+    )
+
     data class MachineMetadata(
         val minX: Float,
         val minY: Float,
@@ -18,6 +24,7 @@ object BundledProfileCatalog {
         val maxY: Float,
         val height: Float,
         val extruderCount: Int,
+        val toolGcode: ToolGcode? = null,
     ) {
         val volume: Triple<Float, Float, Float>?
             get() =
@@ -46,6 +53,12 @@ object BundledProfileCatalog {
         if (profileName.isBlank()) return 1
         return loadMetadata(context)[normalizeKey(profileName)]?.extruderCount ?: 1
     }
+
+    /** Null for several nozzles, for machines whose filament is changed by hand, and for Bambu's. */
+    fun toolGcodeFor(
+        context: Context,
+        profileName: String,
+    ): ToolGcode? = loadMetadata(context)[normalizeKey(profileName)]?.toolGcode
 
     private fun loadMetadata(context: Context): Map<String, MachineMetadata> {
         cachedMetadata?.let { return it }
@@ -118,7 +131,7 @@ object BundledProfileCatalog {
         }
 
         val out = mutableMapOf<String, MachineMetadata>()
-        for ((name, _) in byName) {
+        for ((name, obj) in byName) {
             var minX = Float.MAX_VALUE
             var minY = Float.MAX_VALUE
             var maxX = -Float.MAX_VALUE
@@ -152,6 +165,13 @@ object BundledProfileCatalog {
                     else -> 1
                 }
 
+            // Bambu's machines `include` their G-code from template files, which isn't followed here.
+            val loadsFilaments =
+                obj.optString("instantiation") == "true" && resolveOpt(name, "include") == null && nozzleCount == 1 &&
+                    resolveOpt(name, "manual_filament_change")?.toString()?.trim() != "1"
+            val start = resolveOpt(name, "machine_start_gcode") as? String
+            val change = (resolveOpt(name, "change_filament_gcode") ?: "") as? String
+
             val hasBounds = maxX > minX && maxY > minY && height > 0f
             out[normalizeKey(name)] =
                 MachineMetadata(
@@ -161,6 +181,7 @@ object BundledProfileCatalog {
                     maxY = if (hasBounds) maxY else 0f,
                     height = if (hasBounds) height else 0f,
                     extruderCount = extruders,
+                    toolGcode = if (loadsFilaments && start != null && change != null) ToolGcode(start, change) else null,
                 )
         }
         return out

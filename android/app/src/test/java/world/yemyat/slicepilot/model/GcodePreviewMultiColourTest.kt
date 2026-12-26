@@ -53,6 +53,36 @@ class GcodePreviewMultiColourTest {
     }
 
     @Test
+    fun `a file with the printer's slots keeps the colours of the model`() {
+        val tmp = File.createTempFile("multicolour_slots", ".gcode")
+        try {
+            // Colour 1 is in slot 3 and colour 2 in slot 1: `T2`/`T0` are for the printer.
+            tmp.writeText(
+                """
+                M83
+                T2
+                ; MANUAL_TOOL_CHANGE T0
+                ;LAYER_CHANGE
+                ;TYPE:Outer wall
+                G1 X0 Y0 Z0.2
+                G1 X10 Y0 E1.0
+                T0 PURGE_LENGTH=110.5
+                ; MANUAL_TOOL_CHANGE T1
+                G1 X10 Y10 Z0.2
+                G1 X20 Y10 E1.0
+                ; filament_colour = #FF0000;#00FF00
+                """.trimIndent(),
+            )
+            val parts = PreviewGeometry.gcodeParts(GcodePreviewParser.parse(tmp), PreviewGeometry.GCODE_DEFAULT_COLOR)
+            assertEquals(setOf(0, 1), parts.map { it.tool }.toSet())
+            assertEquals(1f, parts.first { it.tool == 0 }.color[0], 0.01f)
+            assertEquals(1f, parts.first { it.tool == 1 }.color[1], 0.01f)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Test
     fun `filament_colour_type in the config footer does not overwrite the tool colours`() {
         val tmp = File.createTempFile("multicolour_footer", ".gcode")
         try {

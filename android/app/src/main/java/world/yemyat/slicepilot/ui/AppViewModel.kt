@@ -6686,6 +6686,7 @@ class AppViewModel(
                 //   on-printer processor to save RAM).
                 // - Replace stock Elegoo start/end/toolchange G-code (M729/M6211/G180 emergency-stop
                 //   in COSMOS) with COSMOS PRINT_START/PRINT_END and AFC T<n> PURGE_LENGTH commands.
+                // - Name the picked slots in the G-code of other printers that report their spools.
                 if (selectedPrinter?.lanPrinter?.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.MOONRAKER) {
                     val sp = selectedPrinter
                     val isCosmos =
@@ -6694,7 +6695,8 @@ class AppViewModel(
                             printerModel = sp?.model.orEmpty(),
                             machineProfile = printer,
                         )
-                    val hasAfc = lanPrintMonitorMoonraker.hasAfc || reportedPrinterTrays().isNotEmpty()
+                    val reportsSpools = reportedPrinterTrays().isNotEmpty()
+                    val hasAfc = lanPrintMonitorMoonraker.hasAfc || reportsSpools
                     val slots = if (hasAfc || multiColourActive || dualSupport) printSlots else emptyList()
                     append(
                         world.yemyat.slicepilot.cloud.CosmosGcodeOverrides.buildIniOverrides(
@@ -6704,6 +6706,12 @@ class AppViewModel(
                             dualSupport = dualSupport,
                             slots = slots,
                             filamentCount = filamentArray.size,
+                            ownGcode =
+                                if (reportsSpools && spoolsAreInGcode()) {
+                                    world.yemyat.slicepilot.model.BundledProfileCatalog.toolGcodeFor(context, printer)
+                                } else {
+                                    null
+                                },
                         ),
                     )
                 }
