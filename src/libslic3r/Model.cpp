@@ -470,8 +470,15 @@ Model Model::read_from_file(const std::string&                                  
         //FIXME options & LoadStrategy::CheckVersion ?
         //BBS: is_xxx is used for is_bbs_3mf when load 3mf
         std::string generator;
-        result = load_bbs_3mf(input_file.c_str(), config, config_substitutions, &model, plate_data, project_presets, is_xxx, nullptr, generator, file_version, proFn, options, project, plate_id);
-        if (!result || model.objects.empty()) {
+        Import3mfProgressFn progress;
+        if (proFn)
+            progress = [&proFn, &is_cb_cancel](int stage, int current, int total, bool &cancel) {
+                proFn(stage, current, total, cancel);
+                is_cb_cancel |= cancel;
+            };
+        result = load_bbs_3mf(input_file.c_str(), config, config_substitutions, &model, plate_data, project_presets, is_xxx, nullptr, generator, file_version, progress, options, project, plate_id);
+        // A cancelled import fails too, but the other importer is for files this one can't read.
+        if (!is_cb_cancel && (!result || model.objects.empty())) {
             Model temp_model;
             if (load_3mf(input_file.c_str(), *config, *config_substitutions, &temp_model, false)) {
                 model = std::move(temp_model);
