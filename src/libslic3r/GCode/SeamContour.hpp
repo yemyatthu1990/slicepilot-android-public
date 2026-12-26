@@ -10,6 +10,11 @@
 
 namespace Slic3r::SeamContour {
 
+struct Box {
+    Vec2d min = Vec2d::Zero();
+    Vec2d max = Vec2d::Zero();
+};
+
 // Geometry is immutable during string construction; finalized state is deliberately absent.
 struct Contour {
     std::vector<Vec2d> points;
@@ -19,6 +24,7 @@ struct Contour {
     double nozzle = 0.4;
     Vec2d min = Vec2d::Zero();
     Vec2d max = Vec2d::Zero();
+    std::vector<Box> blocks; // SlicePilot: of each EDGES_PER_BLOCK consecutive edges, filled by the Resolver.
 };
 using Layers = std::vector<std::vector<Contour>>;
 

@@ -191,9 +191,16 @@ bool ExPolygon::overlaps(const ExPolygon &other) const
 
 bool overlaps(const ExPolygons& expolys1, const ExPolygons& expolys2)
 {
+    // SlicePilot: islands whose boxes are apart do not overlap. Layers can have hundreds of islands each, and testing
+    // every pair took minutes for a detailed model.
+    std::vector<BoundingBox> bboxes2;
+    bboxes2.reserve(expolys2.size());
+    for (const ExPolygon& expoly2 : expolys2)
+        bboxes2.emplace_back(get_extents(expoly2));
     for (const ExPolygon& expoly1 : expolys1) {
-        for (const ExPolygon& expoly2 : expolys2) {
-            if (expoly1.overlaps(expoly2))
+        const BoundingBox bbox1 = get_extents(expoly1);
+        for (size_t i = 0; i < expolys2.size(); ++i) {
+            if (bbox1.overlap(bboxes2[i]) && expoly1.overlaps(expolys2[i]))
                 return true;
         }
     }
