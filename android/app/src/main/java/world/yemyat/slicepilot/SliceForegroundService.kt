@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import world.yemyat.slicepilot.model.GcodePreview
 import world.yemyat.slicepilot.model.GcodePreviewParser
 import world.yemyat.slicepilot.model.GcodeStats
+import world.yemyat.slicepilot.repo.FileSpool
 import world.yemyat.slicepilot.tracking.EventNotifier
 import world.yemyat.slicepilot.tracking.TrackingBootstrap
 import java.io.File
@@ -43,6 +44,8 @@ data class SliceServiceState(
     val stats: GcodeStats? = null,
     val error: String? = null,
     val autoPrint: Boolean = false,
+    /** The spools the job is sliced for, to be kept with its G-code. */
+    val spools: List<FileSpool> = emptyList(),
 )
 
 data class SliceTransform(
@@ -127,6 +130,7 @@ class SliceForegroundService : Service() {
             filaments: Array<String>? = null,
             multiColour: Boolean = false,
             outPath: String,
+            spools: List<FileSpool>,
             autoPrint: Boolean,
             transform: SliceTransform,
             partPoseRows: FloatArray? = null,
@@ -191,6 +195,7 @@ class SliceForegroundService : Service() {
                     progress = 0f,
                     status = AppStrings.get(R.string.vm_starting),
                     autoPrint = autoPrint,
+                    spools = spools,
                 )
             startService(context, intent)
         }
@@ -420,6 +425,7 @@ class SliceForegroundService : Service() {
                 progress = 0f,
                 status = AppStrings.get(R.string.vm_starting),
                 autoPrint = autoPrint,
+                spools = it.spools,
             )
         }
         if (notificationsUsable(this)) {

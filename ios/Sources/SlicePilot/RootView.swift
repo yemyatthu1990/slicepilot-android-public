@@ -171,14 +171,14 @@ struct RootView: View {
                 setup: printSetup,
                 gcodeHistory: library.gcodeHistory,
                 onClose: { showHistoryGcodePreview = false },
-                onStartPrint: { gcodePath, stats in
+                onStartPrint: { gcodePath, stats, slots in
                     let job = PrintMonitorJob(
                         fileName: URL(fileURLWithPath: gcodePath).lastPathComponent,
                         gcodePath: gcodePath,
                         totalLayers: max(1, stats.layerCount ?? 1),
                         estimatedSeconds: stats.estimatedSeconds,
                         bedLeveling: historySliceFlow.bedLeveling,
-                        slots: printSetup.activePrintSlots(filamentCount: stats.filamentCount, supportsUseTool1: stats.supportsUseTool1)
+                        slots: slots
                     )
                     showHistoryGcodePreview = false
                     Task { @MainActor in
@@ -258,7 +258,12 @@ struct RootView: View {
     }
 
     private func openGcodePreview(path: String, printerProfile: String?, isArchived: Bool) {
-        historySliceFlow.openExistingGcode(path: path, printerProfile: printerProfile, isArchived: isArchived)
+        historySliceFlow.openExistingGcode(
+            path: path,
+            printerProfile: printerProfile,
+            spools: library.gcodeHistory.spools(of: path),
+            isArchived: isArchived
+        )
         showHistoryGcodePreview = true
     }
 

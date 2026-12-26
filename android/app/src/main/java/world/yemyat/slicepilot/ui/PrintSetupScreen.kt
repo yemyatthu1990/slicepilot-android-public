@@ -1933,140 +1933,21 @@ private fun AmsFilamentMapSection(
         }
 
         visibleRows.forEach { assignment ->
-            var menuOpen by remember(assignment.modelIndex) { mutableStateOf(false) }
-            val modelDot = filamentColor(assignment.modelColorHex) ?: scheme.primary
-            val spoolDot = filamentColor(assignment.spoolColorHex) ?: modelDot
-            val slotTag = MultiColourMapping.formatSlotTag(assignment.slot, multiCanvas)
-            val tray = trayBySlot[assignment.slot]
-            val spoolWord = stringResource(R.string.ps_spool)
-            val slotSummary =
-                if (tray != null) {
-                    "$slotTag \u00b7 ${tray.type.ifBlank { tray.name.ifBlank { spoolWord } }}"
-                } else {
-                    stringResource(R.string.ps_slot_n_type, assignment.slot.trayId + 1, assignment.spoolType)
-                }
-
             // A colour the plate being sliced does not use is still mappable, just faded.
             val onThisPlate = currentPlate == null || assignment.modelIndex in currentPlate.second
             val usedOn = plateNamesByFilament[assignment.modelIndex].orEmpty()
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .alpha(if (onThisPlate) 1f else 0.5f)
-                        .clip(RoundedCornerShape(Radius.sm))
-                        .background(scheme.surfaceVariant.copy(alpha = 0.45f))
-                        .border(1.dp, LanternGold.copy(alpha = 0.16f), RoundedCornerShape(Radius.sm))
-                        .clickable { menuOpen = true }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Box(
-                    Modifier
-                        .size(18.dp)
-                        .clip(CircleShape)
-                        .background(modelDot)
-                        .border(1.dp, scheme.outline.copy(alpha = 0.35f), CircleShape),
-                )
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        stringResource(R.string.ps_colour_n, assignment.modelIndex + 1),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = scheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        when {
-                            !onThisPlate -> stringResource(R.string.ps_not_on_plate, assignment.modelType, currentPlate?.first.toString())
-                            usedOn.isNotEmpty() -> "${assignment.modelType} \u00b7 ${usedOn.joinToString(", ")}"
-                            else -> assignment.modelType
-                        },
-                        fontSize = 11.sp,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = scheme.onSurfaceVariant,
-                )
-                Box {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = scheme.surface,
-                        border = BorderStroke(1.dp, LanternGold.copy(alpha = 0.25f)),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(spoolDot)
-                                    .border(1.dp, scheme.outline.copy(alpha = 0.35f), CircleShape),
-                            )
-                            Text(
-                                slotSummary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.onSurface,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    DropdownMenu(
-                        expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false },
-                    ) {
-                        slots.forEach { candidate ->
-                            val ct = trayBySlot[candidate]
-                            val tag = MultiColourMapping.formatSlotTag(candidate, multiCanvas)
-                            val cDot = filamentColor(ct?.colorHex)
-                            val label =
-                                if (ct != null) {
-                                    "$tag \u00b7 ${ct.type.ifBlank { ct.name.ifBlank { spoolWord } }}"
-                                } else {
-                                    stringResource(R.string.ps_slot_n, candidate.trayId + 1)
-                                }
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        if (cDot != null) {
-                                            Box(
-                                                Modifier
-                                                    .size(14.dp)
-                                                    .clip(CircleShape)
-                                                    .background(cDot)
-                                                    .border(1.dp, scheme.outline.copy(alpha = 0.35f), CircleShape),
-                                            )
-                                        }
-                                        Text(
-                                            label,
-                                            fontWeight = if (candidate == assignment.slot) FontWeight.Bold else FontWeight.Normal,
-                                        )
-                                    }
-                                },
-                                onClick = {
-                                    menuOpen = false
-                                    onSelectSlot(assignment.modelIndex, candidate)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
+            FilamentSlotRow(
+                assignment = assignment,
+                subtitle =
+                    when {
+                        !onThisPlate -> stringResource(R.string.ps_not_on_plate, assignment.modelType, currentPlate?.first.toString())
+                        usedOn.isNotEmpty() -> "${assignment.modelType} \u00b7 ${usedOn.joinToString(", ")}"
+                        else -> assignment.modelType
+                    },
+                trays = reportedTrays,
+                onSelectSlot = { onSelectSlot(assignment.modelIndex, it) },
+                modifier = Modifier.alpha(if (onThisPlate) 1f else 0.5f),
+            )
         }
 
         // One Filament profile row per spool the map uses: a tray only reports its type, so

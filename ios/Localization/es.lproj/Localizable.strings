@@ -183,6 +183,7 @@
 "Chamber" = "Cámara";
 "Change loaded filament" = "Cambiar filamento cargado";
 "Check code" = "Código de verificación";
+"Check the spools" = "Revisa las bobinas";
 "Check your email" = "Revisa tu correo";
 "China" = "China";
 "Choose colour" = "Elegir color";
@@ -942,6 +943,7 @@
 "Sliced G-code file is empty — please slice again." = "El archivo G-code laminado está vacío; vuelve a laminar.";
 "Sliced G-code file is empty." = "El archivo G-code laminado está vacío.";
 "Sliced file not found — please slice again." = "No se encontró el archivo laminado; vuelve a laminar.";
+"Sliced for %@, not %@" = "Laminado para %1$@, no para %2$@";
 "Sliced from \"%@\" %@ — it cannot be printed after this." = "Laminado de «%1$@» el %2$@: después no se podrá imprimir.";
 "Slicer printer profile" = "Perfil de impresora slicer";
 "Slicer profile" = "Perfil de slicer";
@@ -1040,6 +1042,8 @@
 "The printer did not announce a camera stream." = "La impresora no anunció ninguna transmisión de cámara.";
 "The printer didn't report its loaded AMS spools — mapping to Slots 1–4 directly." = "La impresora no reportó bobinas AMS — asignando a ranuras 1–4.";
 "The printer didn't report its loaded filament — pick the slot it should load from." = "La impresora no reportó el filamento cargado — elige la ranura.";
+"The printer doesn't have the spools this file was sliced for, and it can't swap them for a finished file. Put them back in, or slice the model again." = "La impresora no tiene las bobinas para las que se laminó este archivo y no puede cambiarlas en un archivo ya laminado. Vuelve a ponerlas o lamina el modelo de nuevo.";
+"The printer doesn't have the spools this file was sliced for. Choose which ones to print from." = "La impresora no tiene las bobinas para las que se laminó este archivo. Elige con cuáles imprimir.";
 "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry." = "La impresora tiene demasiados clientes LAN conectados. Desactiva y vuelve a activar el modo LAN en la pantalla de la impresora y reinténtalo.";
 "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)" = "La impresora rechazó la conexión LAN en el puerto %lld. Cierra Anycubic Slicer Next u otras apps LAN, desactiva y vuelve a activar el modo LAN en la impresora y reinténtalo. (%@)";
 "The printer rejected the access code. Enter the code shown on its screen." = "La impresora rechazó el código de acceso. Introduce el código que aparece en su pantalla.";

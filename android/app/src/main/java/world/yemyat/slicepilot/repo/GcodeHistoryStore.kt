@@ -14,6 +14,19 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
+ * The spool one filament of a g-code prints from: tool T[tool] draws from [trayId] of [canvasId].
+ * [type] and [colorHex] are what that spool was (blank / null when the printer didn't say), so a
+ * print from the shelf can tell whether it is still there.
+ */
+data class FileSpool(
+    val tool: Int,
+    val canvasId: Int,
+    val trayId: Int,
+    val type: String = "",
+    val colorHex: String? = null,
+)
+
+/**
  * One g-code the app sliced. [gcodePath] lives in private storage (`filesDir/gcodes`),
  * not in `cacheDir` where the slicer writes it: a cache file is disposable — Android
  * evicts it and discarding the model deletes it — while the g-code is the thing a print
@@ -32,6 +45,8 @@ data class GcodeHistoryEntry(
     val printer: String?,
     val sizeBytes: Long,
     val slicedAt: Long,
+    /** The spools it was sliced for, or last printed from; empty for a file from before they were kept. */
+    val spools: List<FileSpool> = emptyList(),
 )
 
 /**
@@ -66,10 +81,12 @@ class GcodeHistoryStore(
      * The new entry has no picture yet: [renderMissingThumbs] draws it, because parsing a
      * g-code costs and slicing already takes long enough.
      */
+    @Synchronized
     fun record(
         gcodeFile: File,
         modelPath: String?,
         printer: String?,
+        spools: List<FileSpool> = emptyList(),
     ): String? {
         val absolute = gcodeFile.absolutePath
         _entries.value.firstOrNull { it.gcodePath == absolute }?.let { known ->
@@ -101,6 +118,7 @@ class GcodeHistoryStore(
                 printer = printer,
                 sizeBytes = target.length(),
                 slicedAt = System.currentTimeMillis(),
+                spools = spools,
             )
         _entries.value = prune(listOf(entry) + _entries.value)
         writeManifest()
@@ -108,12 +126,31 @@ class GcodeHistoryStore(
     }
 
     /** Give an entry its picture; null leaves the row to its fallback glyph. */
+    @Synchronized
     fun setThumb(
         entry: GcodeHistoryEntry,
         path: String?,
     ) {
         if (entry.thumbPath == path || path != null && !File(path).exists()) return
         _entries.value = _entries.value.map { if (it.id == entry.id) it.copy(thumbPath = path) else it }
+        writeManifest()
+    }
+
+    /** The spools kept with the g-code at [path]; empty when there are none. */
+    fun spoolsOf(path: String?): List<FileSpool> =
+        _entries.value
+            .firstOrNull { it.gcodePath == path }
+            ?.spools
+            .orEmpty()
+
+    /** Other spools were picked for the g-code at [path]. */
+    @Synchronized
+    fun setSpools(
+        path: String,
+        spools: List<FileSpool>,
+    ) {
+        if (_entries.value.none { it.gcodePath == path && it.spools != spools }) return
+        _entries.value = _entries.value.map { if (it.gcodePath == path) it.copy(spools = spools) else it }
         writeManifest()
     }
 
@@ -158,6 +195,7 @@ class GcodeHistoryStore(
     }
 
     /** Forget an entry, its g-code, and its picture. */
+    @Synchronized
     fun remove(id: String) {
         val entry = _entries.value.firstOrNull { it.id == id } ?: return
         _entries.value = _entries.value.filterNot { it.id == id }
@@ -222,6 +260,7 @@ class GcodeHistoryStore(
                                 printer = o.optString("printer").takeIf { it.isNotBlank() },
                                 sizeBytes = o.optLong("sizeBytes"),
                                 slicedAt = o.optLong("slicedAt"),
+                                spools = readSpools(o.optJSONArray("spools")),
                             )
                         }
                         // G-code Android evicted while the app was away: forget the listing too.
@@ -246,7 +285,8 @@ class GcodeHistoryStore(
                         .put("modelPath", e.modelPath ?: "")
                         .put("printer", e.printer ?: "")
                         .put("sizeBytes", e.sizeBytes)
-                        .put("slicedAt", e.slicedAt),
+                        .put("slicedAt", e.slicedAt)
+                        .put("spools", writeSpools(e.spools)),
                 )
             }
             manifest.writeText(arr.toString())
@@ -254,6 +294,33 @@ class GcodeHistoryStore(
             Log.w(TAG, "manifest write failed", e)
         }
     }
+
+    /** `t` / `canvas_id` / `tray_id` as in the `slot_map` a print starts with. */
+    private fun writeSpools(spools: List<FileSpool>): JSONArray =
+        JSONArray().apply {
+            spools.forEach {
+                put(
+                    JSONObject()
+                        .put("t", it.tool)
+                        .put("canvas_id", it.canvasId)
+                        .put("tray_id", it.trayId)
+                        .put("type", it.type)
+                        .put("color", it.colorHex ?: ""),
+                )
+            }
+        }
+
+    private fun readSpools(arr: JSONArray?): List<FileSpool> =
+        (0 until (arr?.length() ?: 0)).mapNotNull { i ->
+            val o = arr?.optJSONObject(i) ?: return@mapNotNull null
+            FileSpool(
+                tool = o.optInt("t", i),
+                canvasId = o.optInt("canvas_id"),
+                trayId = o.optInt("tray_id"),
+                type = o.optString("type"),
+                colorHex = o.optString("color").takeIf { it.isNotBlank() },
+            )
+        }
 
     private companion object {
         const val TAG = "GcodeHistory"

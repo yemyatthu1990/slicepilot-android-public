@@ -129,6 +129,11 @@ class GcodeStats(
     val nozzleDiameter: Float?,
     /** Whether the supports print with the file's second filament; null when it doesn't say. */
     val supportsUseTool1: Boolean? = null,
+    /**
+     * The tools that really print. A file lists every filament of its project, also those that only
+     * another plate uses; null when it doesn't say.
+     */
+    val usedTools: Set<Int>? = null,
 ) {
     /** Filaments the file was sliced with (`filament_type = PLA;PETG` is two); null when it doesn't say. */
     val filamentCount: Int?
@@ -214,6 +219,7 @@ object GcodePreviewParser {
         var nozzle: Float? = null
         var support: String? = null
         var supportInterface: String? = null
+        var usedTools: Set<Int>? = null
         fun complete() =
             est != null && mm != null && grams != null && layers != null && ftype != null && fcolor != null && nozzle != null &&
                 support != null && supportInterface != null
@@ -232,7 +238,11 @@ object GcodePreviewParser {
                         val totalPart = line.substringAfter("total estimated time:", line.substringAfter("model printing time:")).substringBefore(';').trim()
                         est = parseTimeLabel(totalPart)
                     }
-                    line.startsWith("filament used [mm]") -> mm = parseFloatSum(line.substringAfter('=').trim())
+                    line.startsWith("filament used [mm]") -> {
+                        val used = line.substringAfter('=').trim()
+                        mm = parseFloatSum(used)
+                        usedTools = parseUsedTools(used)
+                    }
                     line.startsWith("total filament used [g]") -> grams = parseFloatSum(line.substringAfter('=').trim())
                     line.startsWith("filament used [g]") && grams == null -> grams = parseFloatSum(line.substringAfter('=').trim())
                     line.startsWith("filament_type") -> ftype = line.substringAfter('=').trim()
@@ -245,8 +255,18 @@ object GcodePreviewParser {
             }
         }
         val supportsUseTool1 = if (support == null && supportInterface == null) null else support == "2" || supportInterface == "2"
-        return GcodeStats(est, mm, grams, layers, ftype, fcolor, nozzle, supportsUseTool1)
+        return GcodeStats(est, mm, grams, layers, ftype, fcolor, nozzle, supportsUseTool1, usedTools)
     }
+
+    /** `138.63, 0.00, 196.01` is one length per filament: tools 0 and 2 print. */
+    private fun parseUsedTools(raw: String): Set<Int>? =
+        raw
+            .split(',', ';', '|')
+            .withIndex()
+            .filter { (FastFloatParser.parseOrNull(it.value) ?: 0f) > 0f }
+            .map { it.index }
+            .toSet()
+            .ifEmpty { null }
 
     private fun parseFloatSum(raw: String): Float? {
         val vals =

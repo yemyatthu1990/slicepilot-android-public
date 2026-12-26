@@ -1131,6 +1131,10 @@
     <string name="ui_length">Длина</string>
     <string name="ui_layer_of">Слой %1$d из %2$d%3$s</string>
     <string name="ui_preview_thinned_note">Большой файл: в предпросмотре показано %1$d из %2$d слоёв. G-code по-прежнему содержит все слои.</string>
+    <string name="ui_check_spools">Проверьте катушки</string>
+    <string name="ui_spools_changed">В принтере нет катушек, для которых нарезан этот файл. Выберите, с каких печатать.</string>
+    <string name="ui_spools_changed_in_gcode">В принтере нет катушек, для которых нарезан этот файл, а в готовом файле он их сменить не может. Верните их или нарежьте модель заново.</string>
+    <string name="ui_sliced_for_not">Нарезано для %1$s, а не для %2$s</string>
     <string name="ui_pause_nozzle_path">Приостановить путь сопла</string>
     <string name="ui_play_nozzle_path">Воспроизвести путь сопла</string>
     <string name="ui_probe_bed_before_printing">Зондировать стол перед печатью (~3 мин)</string>

@@ -69,6 +69,7 @@ import world.yemyat.slicepilot.model.fromSeveralFiles
 import world.yemyat.slicepilot.preview.SurfaceHit
 import world.yemyat.slicepilot.repo.CustomSlicePreset
 import world.yemyat.slicepilot.repo.CustomSlicePresetStore
+import world.yemyat.slicepilot.repo.FileSpool
 import world.yemyat.slicepilot.repo.GcodeHistoryEntry
 import world.yemyat.slicepilot.repo.GcodeHistoryStore
 import world.yemyat.slicepilot.tracking.EventNotifier
@@ -164,6 +165,15 @@ class AppViewModel(
     val gcodePreview: StateFlow<GcodePreview?> = _gcodePreview.asStateFlow()
     private val _gcodeStats = MutableStateFlow<world.yemyat.slicepilot.model.GcodeStats?>(null)
     val gcodeStats: StateFlow<world.yemyat.slicepilot.model.GcodeStats?> = _gcodeStats.asStateFlow()
+
+    /** The spools kept with the G-code at [gcodePath]; [fileSpools] is what it prints from. */
+    private val _keptSpools = MutableStateFlow<List<FileSpool>>(emptyList())
+    val keptSpools: StateFlow<List<FileSpool>> = _keptSpools.asStateFlow()
+
+    private val _spoolCheck = MutableStateFlow<SpoolCheck?>(null)
+
+    /** The spools to pick on the preview, asked for by Print or opened from the file's spool chips. */
+    val spoolCheck: StateFlow<SpoolCheck?> = _spoolCheck.asStateFlow()
 
     private val _modelLoading = MutableStateFlow(false)
     val modelLoading: StateFlow<Boolean> = _modelLoading.asStateFlow()
@@ -2373,7 +2383,7 @@ class AppViewModel(
             val sp = selectedPrinter
             val modelCode = sp?.cloudPrinter?.modelCode.orEmpty().ifBlank { "BL-P001" }
             val nozzle = sp?.cloudPrinter?.nozzleDiameter ?: 0.4f
-            val slots = currentPrintSlots()
+            val slots = filePrintSlots()
             val filamentInfo = sp?.id?.let { bambuCloudMqtt.filaments.value[it] }
             val exportFile =
                 try {
@@ -3403,16 +3413,18 @@ class AppViewModel(
         )
 
     /**
-     * The spool each tool of the G-code draws from. [filaments] is how many the file was sliced with
-     * (null = unknown): a one-filament file has no tool 1, whatever support spool is saved by now.
-     * [supports] is whether its supports print with tool 1. The file decides that: supports can be
-     * switched off by the time it is printed, or were only on for a project that is closed again.
+     * The spool each tool draws from by the settings and the open model: what a slice is made for, and
+     * the only answer for a file that kept no spools of its own ([filePrintSlots]).
+     * [filaments] is how many the file was sliced with (null = unknown): a one-filament file has no
+     * tool 1, whatever support spool is saved by now. [supports] is whether its supports print with
+     * tool 1. The file decides that: supports can be switched off by the time it is printed, or were
+     * only on for a project that is closed again.
      */
     private fun currentPrintSlots(
         filaments: Int? = _gcodeStats.value?.filamentCount,
         supports: Boolean = _gcodeStats.value?.supportsUseTool1 ?: _config.value.supportEnabled,
     ): List<world.yemyat.slicepilot.cloud.PrintSlot> {
-        if (isMultiColourActive()) {
+        if (filaments != 1 && isMultiColourActive()) {
             val assignments = activeMultiColourAssignments()
             if (assignments.size > 1) {
                 return MultiColourMapping.toPrintSlots(assignments)
@@ -3442,7 +3454,95 @@ class AppViewModel(
         return slots
     }
 
-    fun startPrint(context: android.content.Context) {
+    /** The spools the open G-code is to print from; empty when only the settings can say. */
+    fun fileSpools(): List<FileSpool> =
+        FileSpools.ofFile(_keptSpools.value, _gcodeStats.value, reportedPrinterTrays(), slotsInGcode = spoolsAreInGcode())
+
+    /** The `slot_map` for the open G-code. */
+    private fun filePrintSlots(): List<world.yemyat.slicepilot.cloud.PrintSlot> {
+        val spools = fileSpools()
+        if (spools.isEmpty()) return currentPrintSlots()
+        return MultiColourMapping.toPrintSlots(FileSpools.assign(spools, _gcodeStats.value, traysForFile()))
+    }
+
+    /**
+     * Klipper swaps spools by the commands in the G-code, so a finished file can't get other ones. The
+     * Snapmaker U1 is the exception: it is told at the start of the print, like the other brands.
+     */
+    private fun spoolsAreInGcode(): Boolean =
+        selectedPrinter?.lanPrinter?.let {
+            it.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.MOONRAKER && !it.model.contains("Snapmaker U1", ignoreCase = true)
+        } == true
+
+    /** The spools the open G-code can print from; none when it names its slots itself. */
+    private fun traysForFile() = if (spoolsAreInGcode()) emptyList() else reportedPrinterTrays()
+
+    /** True when the preview can offer other spools for the open G-code. */
+    fun canPickFileSpools(): Boolean =
+        selectedPrinter != null && !spoolsAreInGcode() &&
+            reportedPrinterTrays().let { trays -> trays.size > 1 || (trays.isEmpty() && amsCapablePrinter()) }
+
+    fun openFileSpools() {
+        val spools = fileSpools()
+        if (spools.isEmpty() || !canPickFileSpools()) return
+        val trays = reportedPrinterTrays()
+        _spoolCheck.value = SpoolCheck(FileSpools.assign(spools, _gcodeStats.value, trays), trays, printing = false)
+    }
+
+    /** Asks for the spools when the printer doesn't have the ones the open G-code was sliced for. */
+    private fun askForSpools(): Boolean {
+        val spools = fileSpools()
+        val stats = _gcodeStats.value
+        val trays = reportedPrinterTrays()
+        if (!FileSpools.changed(spools, stats, trays)) return false
+        val canPick = !spoolsAreInGcode()
+        // Nothing to pick: say which slots the G-code names instead of which spools would fit.
+        val rows = FileSpools.assign(spools, stats, traysForFile())
+        _spoolCheck.value = SpoolCheck(rows, trays, printing = true, canPick = canPick)
+        _screen.value = Screen.Preview
+        EventNotifier.trackEvent(
+            "print_spools_changed",
+            mapOf("filaments" to rows.count { it.used }, "trays" to trays.size, "can_pick" to canPick),
+        )
+        return true
+    }
+
+    fun pickFileSpool(
+        modelIndex: Int,
+        slot: FilamentSlot,
+    ) {
+        val check = _spoolCheck.value ?: return
+        val rows = check.rows.map { if (it.modelIndex == modelIndex) FileSpools.move(it, slot, check.trays) else it }
+        _spoolCheck.value = check.copy(rows = rows)
+        if (!check.printing) keepFileSpools(rows)
+    }
+
+    fun dismissSpoolCheck() {
+        _spoolCheck.value = null
+    }
+
+    /** Print or Done: the spools on the sheet stay with the G-code, so it isn't asked about them again. */
+    fun confirmSpoolCheck(context: android.content.Context) {
+        val check = _spoolCheck.value ?: return
+        _spoolCheck.value = null
+        if (check.canPick) keepFileSpools(check.rows)
+        if (check.printing) startPrint(context, spoolsChecked = true)
+    }
+
+    private fun keepFileSpools(rows: List<ResolvedFilamentAssignment>) {
+        val spools = FileSpools.of(rows)
+        _keptSpools.value = spools
+        viewModelScope.launch {
+            // A fresh slice gets its place in Files a moment after its preview is shown.
+            awaitSliceFinalized()
+            if (_keptSpools.value == spools) gcodePath?.let { gcodeHistory.setSpools(it, spools) }
+        }
+    }
+
+    fun startPrint(
+        context: android.content.Context,
+        spoolsChecked: Boolean = false,
+    ) {
         if (!_demoMode.value && selectedPrinter == null) {
             // Sliced from a profile with nothing connected: connect first, keep the G-code.
             EventNotifier.trackEvent("print_needs_printer", mapOf("printer" to slicedForProfile.orEmpty()))
@@ -3459,6 +3559,8 @@ class AppViewModel(
             openPrintSetup()
             return
         }
+        if (!spoolsChecked && askForSpools()) return
+        val slots = filePrintSlots()
         _screen.value = Screen.Printing
         _printSim.value = PrintSimState(message = AppStrings.get(R.string.vm_preparing_print))
         printSimJob?.cancel()
@@ -3486,11 +3588,10 @@ class AppViewModel(
                     failPrint(AppStrings.get(R.string.vm_no_printer_selected))
                     return@launch
                 }
-                val slots = currentPrintSlots()
                 var lanAccessCode = ""
 
                 if (_demoMode.value) {
-                    simulateDemoPrint(sp)
+                    simulateDemoPrint(sp, slots)
                     return@launch
                 }
 
@@ -3795,8 +3896,10 @@ class AppViewModel(
             else -> 0.92f
         }
 
-    private suspend fun simulateDemoPrint(sp: ConnectedPrinter) {
-        val slots = currentPrintSlots()
+    private suspend fun simulateDemoPrint(
+        sp: ConnectedPrinter,
+        slots: List<world.yemyat.slicepilot.cloud.PrintSlot>,
+    ) {
         val amsSummary =
             if (slots.size > 1) {
                 " (AMS: " + slots.joinToString(", ") { "T${it.t + 1}→S${it.trayId + 1}" } + ")"
@@ -6459,6 +6562,9 @@ class AppViewModel(
                 support != null -> arrayOf(filament, support.profile)
                 else -> arrayOf(filament)
             }
+        val printSlots = currentPrintSlots(filamentArray.size, dualSupport)
+        val spools =
+            if (multiColourActive) FileSpools.of(multiAssignments) else FileSpools.of(printSlots, reportedPrinterTrays())
         val plateFiles = _plateFiles.value
         val out = File(cacheDir, suggestedGcodeName).absolutePath
         val jobId = (++sliceGeneration).toLong()
@@ -6589,8 +6695,7 @@ class AppViewModel(
                             machineProfile = printer,
                         )
                     val hasAfc = lanPrintMonitorMoonraker.hasAfc || reportedPrinterTrays().isNotEmpty()
-                    val slots =
-                        if (hasAfc || multiColourActive || dualSupport) currentPrintSlots(filamentArray.size, dualSupport) else emptyList()
+                    val slots = if (hasAfc || multiColourActive || dualSupport) printSlots else emptyList()
                     append(
                         world.yemyat.slicepilot.cloud.CosmosGcodeOverrides.buildIniOverrides(
                             isCosmos = isCosmos,
@@ -6618,6 +6723,7 @@ class AppViewModel(
                 filaments = filamentArray,
                 multiColour = multiColourActive,
                 outPath = out,
+                spools = spools,
                 autoPrint = autoPrint,
                 transform =
                     SliceTransform(
@@ -6805,6 +6911,8 @@ class AppViewModel(
     /** Show the g-code preview, remembering the screen back should return to. */
     private fun showPreview(returnTo: Screen) {
         previewReturnTo = returnTo
+        // A question about another file's spools must not be answered for this one.
+        _spoolCheck.value = null
         _screen.value = Screen.Preview
     }
 
@@ -6840,6 +6948,7 @@ class AppViewModel(
         // Never in place of the model that is loaded: the plate would show one file and slice another.
         if (this.modelPath == null) this.modelPath = slicedFrom
         persistSliceResult(this.gcodePath, slicedFrom ?: soleModelPath)
+        _keptSpools.value = gcodeHistory.spoolsOf(this.gcodePath)
 
         viewModelScope.launch {
             _modelLoading.value = true
@@ -6899,6 +7008,7 @@ class AppViewModel(
     private fun persistSliceResult(
         gcodePath: String?,
         modelPath: String?,
+        spools: List<FileSpool> = emptyList(),
     ) {
         // The one-slot `last_gcode_path` used to be all the app kept, and a finished
         // slice disappeared with the model that produced it. Filing it moves the file
@@ -6908,7 +7018,7 @@ class AppViewModel(
                 ?.let { path ->
                     File(path)
                         .takeIf { it.exists() }
-                        ?.let { gcodeHistory.record(it, modelPath, _config.value.printer) }
+                        ?.let { gcodeHistory.record(it, modelPath, _config.value.printer, spools) }
                         ?: path
                 }
         prefs
@@ -6942,7 +7052,10 @@ class AppViewModel(
                 _sliceProgress.value = s.progress
                 _sliceStatus.value = s.status
                 _slicing.value = s.isRunning
-                s.gcodePath?.let { gcodePath = it }
+                s.gcodePath?.let {
+                    gcodePath = it
+                    _keptSpools.value = s.spools
+                }
                 s.preview?.let { _gcodePreview.value = it }
                 s.stats?.let { _gcodeStats.value = it }
 
@@ -6983,7 +7096,7 @@ class AppViewModel(
                                 injectGcodeThumbnail(finishedGcodePath)
                             }
                             withContext(Dispatchers.IO) {
-                                runCatching { persistSliceResult(finishedGcodePath, finishedModelPath) }
+                                runCatching { persistSliceResult(finishedGcodePath, finishedModelPath, s.spools) }
                                     .onFailure { android.util.Log.w("AppViewModel", "persistSliceResult failed", it) }
                             }
                             if (autoPrint) {
@@ -8296,7 +8409,7 @@ class AppViewModel(
                     _cloudMessage.value = AppStrings.get(R.string.vm_no_sliced_file_to_print)
                     return@launch
                 }
-                simulateDemoPrint(printer.toConnectedPrinter())
+                simulateDemoPrint(printer.toConnectedPrinter(), filePrintSlots())
             }
             return
         }
@@ -8315,7 +8428,7 @@ class AppViewModel(
                             bambuCloudPrint.print(
                                 printer = printer,
                                 gcode = File(gp),
-                                slots = currentPrintSlots(),
+                                slots = filePrintSlots(),
                                 bedLeveling = _bedLeveling.value,
                                 estimatedSeconds = _gcodeStats.value?.estimatedSeconds?.toInt() ?: 0,
                                 estimatedGrams = _gcodeStats.value?.filamentGrams ?: 0f,
@@ -8326,7 +8439,7 @@ class AppViewModel(
                         is CloudResult.Err -> r
                     }
                 } else {
-                    cloudPrint.print(printer, File(gp), currentPrintSlots()) { msg -> _cloudMessage.value = msg }
+                    cloudPrint.print(printer, File(gp), filePrintSlots()) { msg -> _cloudMessage.value = msg }
                 }
             when (printRes) {
                 is CloudResult.Ok -> _cloudMessage.value = AppStrings.get(R.string.vm_print_started_on, printer.name)
@@ -8362,7 +8475,7 @@ class AppViewModel(
                             context.applicationContext,
                             File(gp),
                             lanTarget,
-                            currentPrintSlots(),
+                            filePrintSlots(),
                             accessCode,
                             cc2Monitor = lanPrintMonitor,
                         ) { msg ->

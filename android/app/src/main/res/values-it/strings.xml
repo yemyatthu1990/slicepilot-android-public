@@ -1131,6 +1131,10 @@
     <string name="ui_length">Lunghezza</string>
     <string name="ui_layer_of">Layer %1$d di %2$d%3$s</string>
     <string name="ui_preview_thinned_note">File grande: l\'anteprima mostra %1$d layer su %2$d. Il G-code contiene comunque tutti i layer.</string>
+    <string name="ui_check_spools">Controlla le bobine</string>
+    <string name="ui_spools_changed">La stampante non ha le bobine per cui è stato elaborato questo file. Scegli quali usare per la stampa.</string>
+    <string name="ui_spools_changed_in_gcode">La stampante non ha le bobine per cui è stato elaborato questo file e non può cambiarle in un file già pronto. Rimettile o esegui di nuovo lo slice del modello.</string>
+    <string name="ui_sliced_for_not">Elaborato per %1$s, non per %2$s</string>
     <string name="ui_pause_nozzle_path">Metti in pausa percorso ugello</string>
     <string name="ui_play_nozzle_path">Riproduci percorso ugello</string>
     <string name="ui_probe_bed_before_printing">Sonda il piatto prima di stampare (~3 min)</string>

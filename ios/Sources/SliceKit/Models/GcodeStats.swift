@@ -18,6 +18,9 @@ public struct GcodeStats: Hashable, Sendable {
     public let nozzleDiameter: Float?
     /// Whether the supports print with the file's second filament; nil when it doesn't say.
     public let supportsUseTool1: Bool?
+    /// The tools that really print. A file lists every filament of its project, also those that only
+    /// another plate uses; nil when it doesn't say.
+    public let usedTools: Set<Int>?
     public let fileSizeBytes: Int64
 
     public init(
@@ -30,6 +33,7 @@ public struct GcodeStats: Hashable, Sendable {
         filamentColors: [String] = [],
         nozzleDiameter: Float? = nil,
         supportsUseTool1: Bool? = nil,
+        usedTools: Set<Int>? = nil,
         fileSizeBytes: Int64 = 0
     ) {
         self.estimatedSeconds = estimatedSeconds
@@ -41,6 +45,7 @@ public struct GcodeStats: Hashable, Sendable {
         self.filamentColors = filamentColors
         self.nozzleDiameter = nozzleDiameter
         self.supportsUseTool1 = supportsUseTool1
+        self.usedTools = usedTools
         self.fileSizeBytes = fileSizeBytes
     }
 
@@ -78,6 +83,7 @@ public enum GcodeStatsParser {
         var fcolors: [String] = []
         var nozzle: Float?
         var supportsUseTool1: Bool?
+        var usedTools: Set<Int>?
 
         lines.forEach { raw in
             guard raw.hasPrefix(";") else { return }
@@ -107,7 +113,9 @@ public enum GcodeStatsParser {
                 if let secs = parseTimeLabel(beforeSemi.trimmingCharacters(in: .whitespaces)) { est = secs }
             } else if line.hasPrefix("filament used [mm]") {
                 if let eq = line.firstIndex(of: "=") {
-                    mm = parseFloatSum(String(line[line.index(after: eq)...]))
+                    let used = String(line[line.index(after: eq)...])
+                    mm = parseFloatSum(used)
+                    usedTools = parseUsedTools(used)
                 }
             } else if line.hasPrefix("total filament used [g]") {
                 if let eq = line.firstIndex(of: "=") {
@@ -159,8 +167,16 @@ public enum GcodeStatsParser {
             filamentColors: fcolors,
             nozzleDiameter: nozzle,
             supportsUseTool1: supportsUseTool1,
+            usedTools: usedTools,
             fileSizeBytes: size
         )
+    }
+
+    /// `138.63, 0.00, 196.01` is one length per filament: tools 0 and 2 print.
+    private static func parseUsedTools(_ raw: String) -> Set<Int>? {
+        let lengths = raw.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "," || $0 == ";" || $0 == "|" })
+        let used = lengths.indices.filter { (Float(lengths[$0].trimmingCharacters(in: .whitespaces)) ?? 0) > 0 }
+        return used.isEmpty ? nil : Set(used)
     }
 
     private static func parseFloatSum(_ raw: String) -> Float? {

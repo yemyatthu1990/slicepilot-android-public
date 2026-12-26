@@ -103,6 +103,24 @@ class GcodePreviewParserTest {
     }
 
     @Test
+    fun `knows which filaments really print`() {
+        fun used(line: String): Set<Int>? {
+            val tmp = File.createTempFile("used_tools_test", ".gcode")
+            return try {
+                tmp.writeText("G1 X1 Y1\n$line\n")
+                GcodePreviewParser.parseStats(tmp).usedTools
+            } finally {
+                tmp.delete()
+            }
+        }
+        assertEquals(setOf(0), used("; filament used [mm] = 1572.84"))
+        assertEquals(setOf(0, 1, 2), used("; filament used [mm] = 1572.84, 1712.87, 1862.50, 0.00"))
+        assertEquals(setOf(1), used("; filament used [mm] = 0.00, 96.01"))
+        assertEquals(null, used("; filament used [mm] = 0.00"))
+        assertEquals(null, used("; filament_type = PLA;PLA"))
+    }
+
+    @Test
     fun `parses colon LAYER markers, G2 G3 arcs, and G91 relative Z`() {
         val tmp = File.createTempFile("arcs_and_rel_test", ".gcode")
         try {

@@ -254,7 +254,8 @@ public enum MultiColourMapping {
         if modelFilaments.isEmpty { return [] }
         let sortedTrays = reportedTrays.sorted { ($0.canvasId, $0.trayId) < ($1.canvasId, $1.trayId) }
         let trayBySlot = Dictionary(
-            uniqueKeysWithValues: sortedTrays.map { (FilamentSlot(canvasId: $0.canvasId, trayId: $0.trayId), $0) }
+            sortedTrays.map { (FilamentSlot(canvasId: $0.canvasId, trayId: $0.trayId), $0) },
+            uniquingKeysWith: { $1 }
         )
         let pool = availableSlots(reported: sortedTrays)
         var claimedSlots = Set<FilamentSlot>()
@@ -339,7 +340,7 @@ public enum MultiColourMapping {
     }
 
     /// `MultiColourMapping.kt:226` - "PLA+", "PLA Basic", "PLA Matte", "PLA Silk" all count as PLA.
-    static func typesCompatible(_ modelType: String, _ trayType: String) -> Bool {
+    public static func typesCompatible(_ modelType: String, _ trayType: String) -> Bool {
         let a = modelType.trimmingCharacters(in: .whitespaces).uppercased()
         let b = trayType.trimmingCharacters(in: .whitespaces).uppercased()
         if a.isEmpty || b.isEmpty { return true }

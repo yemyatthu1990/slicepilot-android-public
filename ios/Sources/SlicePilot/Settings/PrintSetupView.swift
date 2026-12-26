@@ -273,28 +273,15 @@ struct PrintSetupView: View {
                 setup: vm,
                 gcodeHistory: gcodeHistory,
                 onClose: { vm.sliceOnScreen = false },
-                onStartPrint: { gcodePath, stats in
-                    if vm.selectedPrinter == nil {
-                        FirebaseTelemetry.logEvent("print_needs_printer")
-                        vm.sliceOnScreen = false
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(350))
-                            showConnect = true
-                        }
-                        return
-                    }
-                    if let sliced = slicedForProfile, let now = vm.config.printer, !now.isEmpty, sliced != now {
-                        vm.sliceOnScreen = false
-                        resliceNotice = String(localized: "This G-code was sliced for \(sliced). Slice again for \(now) before printing.")
-                        return
-                    }
+                canPrint: { canPrintSlice() },
+                onStartPrint: { gcodePath, stats, slots in
                     let job = PrintMonitorJob(
                         fileName: URL(fileURLWithPath: gcodePath).lastPathComponent,
                         gcodePath: gcodePath,
                         totalLayers: max(1, stats.layerCount ?? 1),
                         estimatedSeconds: stats.estimatedSeconds,
                         bedLeveling: sliceFlow.bedLeveling,
-                        slots: vm.activePrintSlots(filamentCount: stats.filamentCount, supportsUseTool1: stats.supportsUseTool1)
+                        slots: slots
                     )
                     vm.recordNextPlateForActivePrint()
                     vm.sliceOnScreen = false
@@ -978,9 +965,29 @@ struct PrintSetupView: View {
             partPoseRows: partRows,
             partCount: vm.mesh?.partsForRendering.count ?? 0,
             allowModelShift: vm.allowModelShift,
+            spools: vm.sliceSpools(),
             gcodeHistory: gcodeHistory
         )
         vm.sliceOnScreen = true
+    }
+
+    /// Whether the G-code on screen can go to the printer. Closes it to say what to do first when it can't.
+    private func canPrintSlice() -> Bool {
+        if vm.selectedPrinter == nil {
+            FirebaseTelemetry.logEvent("print_needs_printer")
+            vm.sliceOnScreen = false
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                showConnect = true
+            }
+            return false
+        }
+        if let sliced = slicedForProfile, let now = vm.config.printer, !now.isEmpty, sliced != now {
+            vm.sliceOnScreen = false
+            resliceNotice = String(localized: "This G-code was sliced for \(sliced). Slice again for \(now) before printing.")
+            return false
+        }
+        return true
     }
 }
 
@@ -1636,105 +1643,11 @@ private struct AmsFilamentMapSection: View {
             }
 
             ForEach(visibleRows, id: \.modelIndex) { assignment in
-                let modelDot = filamentColor(assignment.modelColorHex) ?? colors.primary
-                let spoolDot = filamentColor(assignment.spoolColorHex) ?? modelDot
-                let slotTag = MultiColourMapping.formatSlotTag(assignment.slot, multiCanvas: multiCanvas)
-                let tray = trayBySlot[assignment.slot]
-                let slotSummary: String = {
-                    if let tray {
-                        let name = !tray.type.isEmpty ? tray.type : (!tray.name.isEmpty ? tray.name : String(localized: "Spool"))
-                        return "\(slotTag) · \(name)"
-                    }
-                    return String(localized: "Slot \(assignment.slot.trayId + 1) · \(assignment.spoolType)")
-                }()
-
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(modelDot)
-                        .frame(width: 18, height: 18)
-                        .overlay(Circle().strokeBorder(colors.outline.opacity(0.35), lineWidth: 1))
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Colour \(assignment.modelIndex + 1)")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(colors.onSurface)
-                            .lineLimit(1)
-                        Text(rowSubtitle(assignment))
-                            .font(.system(size: 11))
-                            .foregroundStyle(colors.onSurfaceVariant)
-                            .lineLimit(2)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 13))
-                        .foregroundStyle(colors.onSurfaceVariant)
-
-                    Menu {
-                        // An inline picker: iOS checks the current slot itself, which leaves each
-                        // item's one image free for the spool's colour (Android: a dot per slot).
-                        Picker(
-                            "Spool for colour \(assignment.modelIndex + 1)",
-                            selection: Binding(
-                                get: { assignment.slot },
-                                set: { onSelectSlot(assignment.modelIndex, $0) }
-                            )
-                        ) {
-                            ForEach(slots, id: \.self) { candidate in
-                                let ct = trayBySlot[candidate]
-                                let tag = MultiColourMapping.formatSlotTag(candidate, multiCanvas: multiCanvas)
-                                let label: String = {
-                                    if let ct {
-                                        let name = !ct.type.isEmpty ? ct.type : (!ct.name.isEmpty ? ct.name : String(localized: "Spool"))
-                                        return "\(tag) · \(name)"
-                                    }
-                                    return String(localized: "Slot \(candidate.trayId + 1)")
-                                }()
-                                Group {
-                                    if let color = filamentColor(ct?.colorHex) {
-                                        Label {
-                                            Text(label)
-                                        } icon: {
-                                            swatchMenuImage(color)
-                                        }
-                                    } else {
-                                        Text(label)
-                                    }
-                                }
-                                .tag(candidate)
-                            }
-                        }
-                        .pickerStyle(.inline)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(spoolDot)
-                                .frame(width: 12, height: 12)
-                                .overlay(Circle().strokeBorder(colors.outline.opacity(0.35), lineWidth: 1))
-                            Text(slotSummary)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(colors.onSurface)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(colors.surface, in: RoundedRectangle(cornerRadius: 10, style: .circular))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .circular)
-                                .strokeBorder(Color.LanternGold.opacity(0.25), lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(
-                    colors.surfaceVariant.opacity(0.45),
-                    in: RoundedRectangle(cornerRadius: Radius.sm, style: .circular)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: Radius.sm, style: .circular)
-                        .strokeBorder(Color.LanternGold.opacity(0.16), lineWidth: 1)
+                FilamentSlotRow(
+                    assignment: assignment,
+                    subtitle: rowSubtitle(assignment),
+                    trays: reportedTrays,
+                    onSelectSlot: { onSelectSlot(assignment.modelIndex, $0) }
                 )
                 // A colour the plate being sliced does not use is still mappable, just faded.
                 .opacity(isOnCurrentPlate(assignment) ? 1 : 0.5)

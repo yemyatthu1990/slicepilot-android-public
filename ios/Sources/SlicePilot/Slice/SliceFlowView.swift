@@ -31,6 +31,11 @@ final class SliceFlowViewModel: ObservableObject {
     @Published var savedToHistory: Bool = false
     @Published var previewPrinterProfile: String? = nil
 
+    /// The spools kept with the G-code on screen; `PrintSetupViewModel.fileSpools` is what it prints from.
+    @Published private(set) var keptSpools: [FileSpool] = []
+    /// The spools to pick on the preview, asked for by Print or opened from the file's spool chips.
+    @Published var spoolCheck: SpoolCheck?
+
     // Preview viewport controls owned by the ViewModel so state persists reliably across SwiftUI updates.
     @Published var selectedLayer: Double = 1
     @Published var colorMode: GcodeColorMode = .filament
@@ -91,12 +96,28 @@ final class SliceFlowViewModel: ObservableObject {
         playTask = nil
     }
 
+    func pickSpool(_ modelIndex: Int, slot: FilamentSlot) {
+        guard let check = spoolCheck else { return }
+        spoolCheck?.rows = check.rows.map {
+            $0.modelIndex == modelIndex ? FileSpools.move($0, to: slot, trays: check.trays) : $0
+        }
+    }
+
+    /// The picked spools stay with the G-code, so it isn't asked about again.
+    func keepSpools(of gcodePath: String, in history: GcodeHistoryStore) {
+        guard let rows = spoolCheck?.rows else { return }
+        keptSpools = FileSpools.of(rows)
+        history.setSpools(keptSpools, of: gcodePath)
+    }
+
     /// Reopen an existing G-code file (from Files → G-code history or a local `.gcode` pick)
     /// directly in preview mode without running the slicer.
-    func openExistingGcode(path: String, printerProfile: String?, isArchived: Bool = false) {
+    func openExistingGcode(path: String, printerProfile: String?, spools: [FileSpool], isArchived: Bool = false) {
         pollTask?.cancel()
         previewPrinterProfile = printerProfile
         savedToHistory = isArchived
+        keptSpools = spools
+        spoolCheck = nil
         phase = .slicing(progress: 0.5, stage: String(localized: "Loading G-code preview…"))
         let url = URL(fileURLWithPath: path)
         guard FileManager.default.fileExists(atPath: path) else {
@@ -129,10 +150,13 @@ final class SliceFlowViewModel: ObservableObject {
         partPoseRows: [Float]?,
         partCount: Int,
         allowModelShift: Bool = false,
+        spools: [FileSpool],
         gcodeHistory: GcodeHistoryStore? = nil
     ) {
         savedToHistory = false
         previewPrinterProfile = printerName
+        keptSpools = spools
+        spoolCheck = nil
         phase = .slicing(progress: 0.02, stage: String(localized: "Loading model"))
 
         SliceEngine.setModelTransform(modelTransform)
@@ -209,7 +233,8 @@ final class SliceFlowViewModel: ObservableObject {
                 if let archivedPath = gcodeHistory?.record(
                     gcodeFile: outURL,
                     modelPath: several ? nil : modelPath,
-                    printer: printerName
+                    printer: printerName,
+                    spools: spools
                 ) {
                     finalPath = archivedPath
                     self.savedToHistory = true
@@ -234,13 +259,17 @@ struct SliceFlowView: View {
     @ObservedObject var setup: PrintSetupViewModel
     let gcodeHistory: GcodeHistoryStore
     var onClose: () -> Void
-    var onStartPrint: (String, GcodeStats) -> Void
+    /// Asked before anything else when Print is tapped; says itself why it can't print yet.
+    var canPrint: () -> Bool = { true }
+    var onStartPrint: (String, GcodeStats, [PrintSlot]) -> Void
 
     @Environment(\.appColorScheme) private var colors
     @State private var showCancelConfirm = false
     @State private var showSafetyConfirm: Bool = false
     @State private var pendingPrintPayload: (path: String, stats: GcodeStats, warnings: [GcodeSafetyWarning])?
     @State private var progressStalled: Bool = false
+    /// Print's question about the spools is answered; it prints as soon as the sheet is gone.
+    @State private var printAfterCheck = false
 
     var body: some View {
         Group {
@@ -267,7 +296,11 @@ struct SliceFlowView: View {
             Button("Print anyway", role: .destructive) {
                 if let p = pendingPrintPayload {
                     pendingPrintPayload = nil
-                    onStartPrint(p.path, p.stats)
+                    // Let the alert finish dismissing: the spools may have to be asked about next.
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(350))
+                        startPrint(p.path, p.stats)
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {
@@ -278,8 +311,43 @@ struct SliceFlowView: View {
                 Text(warnings.map { "• \($0.title): \($0.detail)" }.joined(separator: "\n"))
             }
         }
+        .sheet(item: $vm.spoolCheck, onDismiss: {
+            let prints = printAfterCheck
+            printAfterCheck = false
+            guard prints, case let .preview(gcodePath, stats, _) = vm.phase else { return }
+            onStartPrint(gcodePath, stats, setup.filePrintSlots(vm.keptSpools, stats: stats))
+        }) { check in
+            FileSpoolsSheet(
+                check: check,
+                onPick: { modelIndex, slot in
+                    vm.pickSpool(modelIndex, slot: slot)
+                    if !check.printing { keepSpools() }
+                },
+                onConfirm: {
+                    if check.canPick { keepSpools() }
+                    printAfterCheck = check.printing
+                    vm.spoolCheck = nil
+                },
+                onDismiss: { vm.spoolCheck = nil }
+            )
+        }
         .onDisappear {
             vm.stopPlayback()
+        }
+    }
+
+    private func keepSpools() {
+        guard case let .preview(gcodePath, _, _) = vm.phase else { return }
+        vm.keepSpools(of: gcodePath, in: gcodeHistory)
+    }
+
+    /// Prints the G-code on screen, after asking for its spools when the printer has other ones now.
+    private func startPrint(_ gcodePath: String, _ stats: GcodeStats) {
+        guard canPrint() else { return }
+        if let check = setup.askForSpools(vm.keptSpools, stats: stats) {
+            vm.spoolCheck = check
+        } else {
+            onStartPrint(gcodePath, stats, setup.filePrintSlots(vm.keptSpools, stats: stats))
         }
     }
 
@@ -429,6 +497,10 @@ struct SliceFlowView: View {
         )
         let hasCriticalWarning = safetyWarnings.contains { $0.severity == .critical }
         let darkViewport = colors.background == .NightBackground
+        let fileSpools = setup.fileSpools(vm.keptSpools, stats: stats)
+        let canPickSpools = !fileSpools.isEmpty && setup.canPickFileSpools()
+        // A file also lists the filaments of its other plates and of a printer's unused nozzles.
+        let colours = stats.filamentColors.enumerated().filter { stats.usedTools?.contains($0.offset) ?? true }
 
         return GeometryReader { proxy in
             let isTwoPane = AdaptiveLayout.useTwoPane(for: proxy.size.width)
@@ -561,22 +633,9 @@ struct SliceFlowView: View {
                     StatCell(label: String(localized: "Layers"), value: "\(totalLayers)")
                 }
 
-                if stats.filamentColors.count > 1 && vm.colorMode == .filament {
-                    HStack(spacing: 8) {
-                        ForEach(Array(stats.filamentColors.prefix(8).enumerated()), id: \.offset) { idx, hex in
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(filamentColor(hex) ?? colors.primary)
-                                    .frame(width: 10, height: 10)
-                                Text(verbatim: "T\(idx + 1)")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(colors.onSurface)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(colors.surfaceVariant.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .circular))
-                        }
-                    }
+                // One colour needs no legend, but it can still print from another spool.
+                if (colours.count > 1 && vm.colorMode == .filament) || canPickSpools {
+                    spoolChips(colours, stats: stats, spools: fileSpools, canPick: canPickSpools)
                 }
 
                 HStack {
@@ -673,7 +732,7 @@ struct SliceFlowView: View {
                 BambuAuthControlPrePrintBanner(
                     printerVM: setup.printerVM,
                     gcodePath: gcodePath,
-                    slots: setup.activePrintSlots(filamentCount: stats.filamentCount, supportsUseTool1: stats.supportsUseTool1),
+                    slots: setup.filePrintSlots(vm.keptSpools, stats: stats),
                     estimatedSeconds: stats.estimatedSeconds ?? 0,
                     estimatedGrams: stats.filamentGrams ?? 0
                 )
@@ -715,7 +774,7 @@ struct SliceFlowView: View {
                                 pendingPrintPayload = (gcodePath, stats, safetyWarnings)
                                 showSafetyConfirm = true
                             } else {
-                                onStartPrint(gcodePath, stats)
+                                startPrint(gcodePath, stats)
                             }
                         },
                         role: .Primary,
@@ -756,6 +815,49 @@ struct SliceFlowView: View {
                     controlsPanel
                         .frame(maxWidth: AdaptiveLayout.mediumSingleColumnMaxWidth)
                         .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    /// The file's colours and the spools they print from; a tap lists the other spools.
+    private func spoolChips(
+        _ colours: [(offset: Int, element: String)],
+        stats: GcodeStats,
+        spools: [FileSpool],
+        canPick: Bool
+    ) -> some View {
+        let multiCanvas = Set(setup.reportedPrinterTrays().map(\.canvasId)).count > 1
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(colours.prefix(8), id: \.offset) { idx, hex in
+                    let tag = spools.first { $0.tool == idx }.map {
+                        "→" + MultiColourMapping.formatSlotTag(
+                            FilamentSlot(canvasId: $0.canvasId, trayId: $0.trayId), multiCanvas: multiCanvas
+                        )
+                    } ?? ""
+                    let chip = HStack(spacing: 5) {
+                        Circle()
+                            .fill(filamentColor(hex) ?? colors.primary)
+                            .frame(width: 10, height: 10)
+                        Text(verbatim: "T\(idx + 1)\(tag)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(colors.onSurface)
+                        if canPick {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(colors.onSurfaceVariant)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(colors.surfaceVariant.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .circular))
+                    if canPick {
+                        Button { vm.spoolCheck = setup.openFileSpools(vm.keptSpools, stats: stats) } label: { chip }
+                            .buttonStyle(.plain)
+                    } else {
+                        chip
+                    }
                 }
             }
         }
@@ -904,7 +1006,8 @@ struct SliceFlowView: View {
         if let archivedPath = gcodeHistory.record(
             gcodeFile: URL(fileURLWithPath: gcodePath),
             modelPath: setup.soleModelPath,
-            printer: vm.previewPrinterProfile ?? setup.config.printer ?? setup.selectedPrinter?.model
+            printer: vm.previewPrinterProfile ?? setup.config.printer ?? setup.selectedPrinter?.model,
+            spools: vm.keptSpools
         ) {
             // Point the preview phase at the archived path because `record()` moves tmp files in.
             vm.phase = .preview(gcodePath: archivedPath, stats: stats, toolpath: toolpath)

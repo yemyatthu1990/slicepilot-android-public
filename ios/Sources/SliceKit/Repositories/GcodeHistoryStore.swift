@@ -1,5 +1,40 @@
 import Foundation
 
+/// The spool one filament of a g-code prints from: tool T[tool] draws from `trayId` of `canvasId`.
+/// `type` and `colorHex` are what that spool was (empty / nil when the printer didn't say), so a print
+/// from the shelf can tell whether it is still there. `repo/GcodeHistoryStore.kt FileSpool`.
+public struct FileSpool: Hashable, Sendable {
+    public let tool: Int
+    public let canvasId: Int
+    public let trayId: Int
+    public let type: String
+    public let colorHex: String?
+
+    public init(tool: Int, canvasId: Int, trayId: Int, type: String = "", colorHex: String? = nil) {
+        self.tool = tool
+        self.canvasId = canvasId
+        self.trayId = trayId
+        self.type = type
+        self.colorHex = colorHex
+    }
+
+    /// `t` / `canvas_id` / `tray_id` as in the `slot_map` a print starts with.
+    fileprivate var manifestObject: [String: Any] {
+        ["t": tool, "canvas_id": canvasId, "tray_id": trayId, "type": type, "color": colorHex ?? ""]
+    }
+
+    fileprivate init(manifestObject o: [String: Any], index: Int) {
+        let color = o["color"] as? String ?? ""
+        self.init(
+            tool: (o["t"] as? NSNumber)?.intValue ?? index,
+            canvasId: (o["canvas_id"] as? NSNumber)?.intValue ?? 0,
+            trayId: (o["tray_id"] as? NSNumber)?.intValue ?? 0,
+            type: o["type"] as? String ?? "",
+            colorHex: color.isEmpty ? nil : color
+        )
+    }
+}
+
 /// One g-code the app sliced. `repo/GcodeHistoryStore.kt:22 GcodeHistoryEntry` — ported in the
 /// same file as its store, the way Kotlin keeps them together (where `FavoriteModel` sits in
 /// `Models/ModelBrowser.swift` only because `BrowseState` needed that type first).
@@ -25,6 +60,9 @@ public struct GcodeHistoryEntry: Hashable, Sendable, Identifiable {
     public let sizeBytes: Int64
     public let slicedAt: Int64
 
+    /// The spools it was sliced for, or last printed from; empty for a file from before they were kept.
+    public let spools: [FileSpool]
+
     public init(
         id: String,
         modelName: String,
@@ -33,7 +71,8 @@ public struct GcodeHistoryEntry: Hashable, Sendable, Identifiable {
         modelPath: String?,
         printer: String?,
         sizeBytes: Int64,
-        slicedAt: Int64
+        slicedAt: Int64,
+        spools: [FileSpool] = []
     ) {
         self.id = id
         self.modelName = modelName
@@ -43,6 +82,7 @@ public struct GcodeHistoryEntry: Hashable, Sendable, Identifiable {
         self.printer = printer
         self.sizeBytes = sizeBytes
         self.slicedAt = slicedAt
+        self.spools = spools
     }
 
     /// The JSON record Kotlin's `JSONObject(...)` builds in `writeManifest`, field for field.
@@ -56,6 +96,7 @@ public struct GcodeHistoryEntry: Hashable, Sendable, Identifiable {
             "printer": printer ?? "",
             "sizeBytes": sizeBytes,
             "slicedAt": slicedAt,
+            "spools": spools.map(\.manifestObject),
         ]
     }
 }
@@ -131,7 +172,7 @@ public final class GcodeHistoryStore: ObservableObject {
     /// canonical g-code instead of two copies. Re-registering a known path returns it as is. The
     /// new entry has no picture yet: `renderMissingThumbs()` draws it."
     @discardableResult
-    public func record(gcodeFile: URL, modelPath: String?, printer: String?) -> String? {
+    public func record(gcodeFile: URL, modelPath: String?, printer: String?, spools: [FileSpool] = []) -> String? {
         let absolute = gcodeFile.path
         if let known = entries.first(where: { $0.gcodePath == absolute }) { return known.gcodePath }
 
@@ -160,7 +201,8 @@ public final class GcodeHistoryStore: ObservableObject {
             modelPath: modelPath.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil },
             printer: printer,
             sizeBytes: Self.fileSize(target),
-            slicedAt: Self.nowMillis()
+            slicedAt: Self.nowMillis(),
+            spools: spools
         )
         entries = prune([entry] + entries)
         writeManifest()
@@ -171,7 +213,19 @@ public final class GcodeHistoryStore: ObservableObject {
     /// `setThumb` — "Give an entry its picture; null leaves the row to its fallback glyph."
     public func setThumb(_ entry: GcodeHistoryEntry, path: String?) {
         if entry.thumbPath == path || path != nil && !FileManager.default.fileExists(atPath: path!) { return }
-        entries = entries.map { $0.id == entry.id ? Self.copy($0, thumbPath: path) : $0 }
+        entries = entries.map { $0.id == entry.id ? Self.copy($0, thumbPath: path, spools: $0.spools) : $0 }
+        writeManifest()
+    }
+
+    /// `spoolsOf` — the spools kept with the g-code at `path`; empty when there are none.
+    public func spools(of path: String) -> [FileSpool] {
+        entries.first { $0.gcodePath == path }?.spools ?? []
+    }
+
+    /// `setSpools` — other spools were picked for the g-code at `path`.
+    public func setSpools(_ spools: [FileSpool], of path: String) {
+        guard entries.contains(where: { $0.gcodePath == path && $0.spools != spools }) else { return }
+        entries = entries.map { $0.gcodePath == path ? Self.copy($0, thumbPath: $0.thumbPath, spools: spools) : $0 }
         writeManifest()
     }
 
@@ -313,17 +367,20 @@ public final class GcodeHistoryStore: ObservableObject {
                 modelPath: rawModel.flatMap { fm.fileExists(atPath: $0) ? $0 : nil },
                 printer: (object["printer"] as? String)?.isEmpty == false ? object["printer"] as? String : nil,
                 sizeBytes: (object["sizeBytes"] as? NSNumber)?.int64Value ?? 0,
-                slicedAt: (object["slicedAt"] as? NSNumber)?.int64Value ?? 0
+                slicedAt: (object["slicedAt"] as? NSNumber)?.int64Value ?? 0,
+                spools: (object["spools"] as? [[String: Any]] ?? []).enumerated().map {
+                    FileSpool(manifestObject: $1, index: $0)
+                }
             )
         }
     }
 
-    /// Kotlin's `data class` copy for the one field `setThumb` changes.
-    private static func copy(_ entry: GcodeHistoryEntry, thumbPath: String?) -> GcodeHistoryEntry {
+    /// Kotlin's `data class` copy for the fields `setThumb` and `setSpools` change.
+    private static func copy(_ entry: GcodeHistoryEntry, thumbPath: String?, spools: [FileSpool]) -> GcodeHistoryEntry {
         GcodeHistoryEntry(
             id: entry.id, modelName: entry.modelName, gcodePath: entry.gcodePath,
             thumbPath: thumbPath, modelPath: entry.modelPath, printer: entry.printer,
-            sizeBytes: entry.sizeBytes, slicedAt: entry.slicedAt
+            sizeBytes: entry.sizeBytes, slicedAt: entry.slicedAt, spools: spools
         )
     }
 

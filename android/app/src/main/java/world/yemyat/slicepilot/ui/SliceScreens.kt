@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
@@ -278,6 +279,9 @@ fun SlicePreviewScreen(
     var showCriticalPrintConfirm by remember { mutableStateOf(false) }
 
     val stats by vm.gcodeStats.collectAsStateWithLifecycle()
+    val keptSpools by vm.keptSpools.collectAsStateWithLifecycle()
+    val printerFilaments by vm.filaments.collectAsStateWithLifecycle()
+    val spoolCheck by vm.spoolCheck.collectAsStateWithLifecycle()
     val bedLeveling by vm.bedLeveling.collectAsStateWithLifecycle()
     val selectedPrinter by vm.selectedPrinterState.collectAsStateWithLifecycle()
     val printStatus by vm.printStatus.collectAsStateWithLifecycle()
@@ -598,25 +602,37 @@ fun SlicePreviewScreen(
                             }
                             Spacer(Modifier.height(2.dp))
                         }
-                        if (preview.filamentColors.size > 1) {
-                            val activeAssignments = remember(preview.filamentColors) { vm.activeMultiColourAssignments() }
+                        val trays = remember(printerFilaments, selectedPrinter) { vm.reportedPrinterTrays() }
+                        val fileSpools = remember(keptSpools, stats, trays, selectedPrinter) { vm.fileSpools() }
+                        val canPickSpools = remember(fileSpools, trays, selectedPrinter) { fileSpools.isNotEmpty() && vm.canPickFileSpools() }
+                        // A file also lists the filaments of its other plates and of a printer's unused nozzles.
+                        val colours =
+                            remember(preview.filamentColors, stats) {
+                                preview.filamentColors.withIndex().filter { stats?.usedTools?.contains(it.index) ?: true }
+                            }
+                        // One colour needs no legend, but it can still print from another spool.
+                        if (colours.size > 1 || canPickSpools) {
+                            val multiCanvas = remember(trays) { trays.map { it.canvasId }.distinct().size > 1 }
                             Row(
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                preview.filamentColors.take(8).forEachIndexed { idx, hex ->
+                                colours.take(8).forEach { (idx, hex) ->
                                     val dot = filamentColor(hex) ?: MaterialTheme.colorScheme.primary
                                     val slotTag =
-                                        activeAssignments.firstOrNull { it.modelIndex == idx }?.let {
-                                            "→S${it.slot.trayId + 1}"
+                                        fileSpools.firstOrNull { it.tool == idx }?.let {
+                                            "→" + MultiColourMapping.formatSlotTag(FilamentSlot(it.canvasId, it.trayId), multiCanvas)
                                         }.orEmpty()
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier =
+                                                Modifier
+                                                    .clickable(enabled = canPickSpools) { vm.openFileSpools() }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         ) {
@@ -634,6 +650,14 @@ fun SlicePreviewScreen(
                                                 maxLines = 1,
                                                 softWrap = false,
                                             )
+                                            if (canPickSpools) {
+                                                Icon(
+                                                    Icons.Filled.ArrowDropDown,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(14.dp),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -898,6 +922,15 @@ fun SlicePreviewScreen(
                 }
             }
         }
+    }
+
+    spoolCheck?.let { check ->
+        FileSpoolsSheet(
+            check = check,
+            onPick = { tool, slot -> vm.pickFileSpool(tool, slot) },
+            onConfirm = { vm.confirmSpoolCheck(context) },
+            onDismiss = { vm.dismissSpoolCheck() },
+        )
     }
 
     if (showCriticalPrintConfirm) {

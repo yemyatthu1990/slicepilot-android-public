@@ -183,6 +183,7 @@
 "Chamber" = "Chamber";
 "Change loaded filament" = "Change loaded filament";
 "Check code" = "Check code";
+"Check the spools" = "Check the spools";
 "Check your email" = "Check your email";
 "China" = "China";
 "Choose colour" = "Choose colour";
@@ -942,6 +943,7 @@
 "Sliced G-code file is empty — please slice again." = "Sliced G-code file is empty — please slice again.";
 "Sliced G-code file is empty." = "Sliced G-code file is empty.";
 "Sliced file not found — please slice again." = "Sliced file not found — please slice again.";
+"Sliced for %@, not %@" = "Sliced for %1$@, not %2$@";
 "Sliced from \"%@\" %@ — it cannot be printed after this." = "Sliced from \"%@\" %@ — it cannot be printed after this.";
 "Slicer printer profile" = "Slicer printer profile";
 "Slicer profile" = "Slicer profile";
@@ -1040,6 +1042,8 @@
 "The printer did not announce a camera stream." = "The printer did not announce a camera stream.";
 "The printer didn't report its loaded AMS spools — mapping to Slots 1–4 directly." = "The printer didn't report its loaded AMS spools — mapping to Slots 1–4 directly.";
 "The printer didn't report its loaded filament — pick the slot it should load from." = "The printer didn't report its loaded filament — pick the slot it should load from.";
+"The printer doesn't have the spools this file was sliced for, and it can't swap them for a finished file. Put them back in, or slice the model again." = "The printer doesn't have the spools this file was sliced for, and it can't swap them for a finished file. Put them back in, or slice the model again.";
+"The printer doesn't have the spools this file was sliced for. Choose which ones to print from." = "The printer doesn't have the spools this file was sliced for. Choose which ones to print from.";
 "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry." = "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry.";
 "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)" = "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)";
 "The printer rejected the access code. Enter the code shown on its screen." = "The printer rejected the access code. Enter the code shown on its screen.";

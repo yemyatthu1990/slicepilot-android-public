@@ -2247,14 +2247,15 @@ final class PrintSetupViewModel: ObservableObject {
         return []
     }
 
-    /// Physical AMS/Canvas slot mapping (`slot_map`) to hand to the printer when starting a print.
-    /// Mirrors Android `AppViewModel.kt:2317 currentPrintSlots()`. `filamentCount` is how many the file
+    /// The spool each tool draws from by the settings and the open model: what a slice is made for, and
+    /// the only answer for a file that kept no spools of its own (`filePrintSlots`).
+    /// Mirrors Android `AppViewModel.kt currentPrintSlots()`. `filamentCount` is how many the file
     /// was sliced with (nil = unknown): a one-filament file has no tool 1, whatever support spool is
     /// saved by now. `supportsUseTool1` is whether its supports print with tool 1 (nil = unknown). The
     /// file decides that: supports can be switched off by the time it is printed, or were only on for a
     /// project that is closed again.
     func activePrintSlots(filamentCount: Int?, supportsUseTool1: Bool?) -> [PrintSlot] {
-        let multi = activeMultiColourAssignments()
+        let multi = filamentCount == 1 ? [] : activeMultiColourAssignments()
         if multi.count > 1 {
             return MultiColourMapping.toPrintSlots(multi)
         }
@@ -2277,6 +2278,70 @@ final class PrintSetupViewModel: ObservableObject {
             ))
         }
         return slots
+    }
+
+    // MARK: - The spools of a finished G-code (AppViewModel.kt fileSpools)
+
+    /// The spools a slice is made for, to be kept with its G-code.
+    func sliceSpools() -> [FileSpool] {
+        let multi = activeMultiColourAssignments()
+        if multi.count > 1 { return FileSpools.of(multi) }
+        let support = activeSupportMaterial != nil
+        let slots = activePrintSlots(filamentCount: support ? 2 : 1, supportsUseTool1: support)
+        return FileSpools.of(slots, trays: reportedPrinterTrays())
+    }
+
+    /// The spools a G-code is to print from; empty when only the settings can say.
+    func fileSpools(_ kept: [FileSpool], stats: GcodeStats) -> [FileSpool] {
+        FileSpools.ofFile(kept, stats: stats, trays: reportedPrinterTrays(), slotsInGcode: spoolsAreInGcode)
+    }
+
+    /// The `slot_map` for a G-code.
+    func filePrintSlots(_ kept: [FileSpool], stats: GcodeStats) -> [PrintSlot] {
+        let spools = fileSpools(kept, stats: stats)
+        if spools.isEmpty {
+            return activePrintSlots(filamentCount: stats.filamentCount, supportsUseTool1: stats.supportsUseTool1)
+        }
+        return MultiColourMapping.toPrintSlots(FileSpools.assign(spools, stats: stats, trays: traysForFile()))
+    }
+
+    /// Klipper swaps spools by the commands in the G-code, so a finished file can't get other ones. The
+    /// Snapmaker U1 is the exception: it is told at the start of the print, like the other brands.
+    private var spoolsAreInGcode: Bool {
+        guard let printer = selectedPrinter, printer.localProtocol == .moonraker else { return false }
+        return !printer.model.localizedCaseInsensitiveContains("Snapmaker U1")
+    }
+
+    /// The spools a G-code can print from; none when it names its slots itself.
+    private func traysForFile() -> [LoadedTray] { spoolsAreInGcode ? [] : reportedPrinterTrays() }
+
+    /// True when the preview can offer other spools for a G-code.
+    func canPickFileSpools() -> Bool {
+        guard selectedPrinter != nil, !spoolsAreInGcode else { return false }
+        let trays = reportedPrinterTrays()
+        return trays.count > 1 || (trays.isEmpty && amsCapablePrinter())
+    }
+
+    /// The spools of a G-code to pick by hand; nil when there is nothing to pick.
+    func openFileSpools(_ kept: [FileSpool], stats: GcodeStats) -> SpoolCheck? {
+        let spools = fileSpools(kept, stats: stats)
+        guard !spools.isEmpty, canPickFileSpools() else { return nil }
+        let trays = reportedPrinterTrays()
+        return SpoolCheck(rows: FileSpools.assign(spools, stats: stats, trays: trays), trays: trays, printing: false)
+    }
+
+    /// What to ask before a G-code prints; nil when the printer has the spools it was sliced for.
+    func askForSpools(_ kept: [FileSpool], stats: GcodeStats) -> SpoolCheck? {
+        let spools = fileSpools(kept, stats: stats)
+        let trays = reportedPrinterTrays()
+        guard FileSpools.changed(spools, stats: stats, trays: trays) else { return nil }
+        let canPick = !spoolsAreInGcode
+        // Nothing to pick: say which slots the G-code names instead of which spools would fit.
+        let rows = FileSpools.assign(spools, stats: stats, trays: traysForFile())
+        FirebaseTelemetry.logEvent("print_spools_changed", parameters: [
+            "filaments": String(rows.filter(\.used).count), "trays": String(trays.count), "can_pick": String(canPick),
+        ])
+        return SpoolCheck(rows: rows, trays: trays, printing: true, canPick: canPick)
     }
 
     /// The native slice call this screen would start: the selected presets plus every override, exactly
