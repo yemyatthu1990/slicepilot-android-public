@@ -26,6 +26,10 @@
 #include <typeinfo>
 #include <vector>
 
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#endif
+
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Color.hpp"
 #include "libslic3r/Config.hpp"
@@ -1360,6 +1364,8 @@ void run_slice_worker(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig
             throw CanceledException();
         }
         auto print = std::make_unique<Print>();
+        // The app doesn't show G-code path conflicts, and looking for them on a full plate needs hundreds of MB.
+        print->set_skip_conflict_check(true);
         print->set_status_callback([](const PrintBase::SlicingStatus &status) {
             bool changed = false;
             {
@@ -1437,6 +1443,11 @@ void run_slice_worker(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig
         done_print = std::move(g_state.print);
     }
     destroy_print(std::move(done_print));
+#ifdef __APPLE__
+    // iOS counts freed memory as used by the app until the allocator returns it, and closes an app that uses too much.
+    // Next the app reads the G-code and shows its preview, which need memory of their own.
+    malloc_zone_pressure_relief(nullptr, 0);
+#endif
     g_state.running = false;
 }
 

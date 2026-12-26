@@ -2949,6 +2949,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
 
     m_processor.initialize(path_tmp);
     m_processor.set_print(print);
+    m_processor.set_viewer_data(result != nullptr);
     GCodeOutputStream file(boost::nowide::fopen(path_tmp.c_str(), "wb"), m_processor);
     if (! file.is_open()) {
         // TRN %1% is a file path.
@@ -3057,13 +3058,15 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
         m_processor.result().filament_printable_reuslt = FilamentPrintableResult(conflict_filament, bed_type_to_gcode_string(m_config.curr_bed_type));
     }
     // check gcode is valid in machine printabele area and multi_extruder printabele area
-    int extruder_size = m_print->config().nozzle_diameter.values.size();
-    std::vector<Polygons> extruder_unprintable_polys   = m_print->get_extruder_unprintable_polygons();
-    Pointfs               plate_printable_area         = m_print->config().printable_area.values;
-    Pointfs               wrapping_exclude_area_points = m_print->config().wrapping_exclude_area.values;
-    m_processor.check_multi_extruder_gcode_valid(extruder_size, plate_printable_area, m_print->config().printable_height.value, wrapping_exclude_area_points,
-                                                 extruder_unprintable_polys, m_print->get_extruder_printable_height(),  m_print->get_filament_maps(),
-                                                 m_print->get_physical_unprintable_filaments(m_print->get_slice_used_filaments(false)));
+    if (m_processor.has_viewer_data()) {
+        int extruder_size = m_print->config().nozzle_diameter.values.size();
+        std::vector<Polygons> extruder_unprintable_polys   = m_print->get_extruder_unprintable_polygons();
+        Pointfs               plate_printable_area         = m_print->config().printable_area.values;
+        Pointfs               wrapping_exclude_area_points = m_print->config().wrapping_exclude_area.values;
+        m_processor.check_multi_extruder_gcode_valid(extruder_size, plate_printable_area, m_print->config().printable_height.value, wrapping_exclude_area_points,
+                                                     extruder_unprintable_polys, m_print->get_extruder_printable_height(),  m_print->get_filament_maps(),
+                                                     m_print->get_physical_unprintable_filaments(m_print->get_slice_used_filaments(false)));
+    }
 
     // Hand the per-filament nozzle grouping to the processor BEFORE finalize, so the
     // pre-heat injector's second pass can resolve filament->nozzle->extruder (get_nozzle_from_id /
@@ -3458,7 +3461,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     update_layer_related_config(0);
 
     DoExport::init_gcode_processor(print.config(), m_processor, print.get_layered_nozzle_group_result());
-    set_mass_locator(m_processor, print);
+    // SlicePilot: the masses are shown in the G-code viewer only, as is the check of the moves in do_export().
+    if (m_processor.has_viewer_data())
+        set_mass_locator(m_processor, print);
     print.set_status(80, Slic3r::format(_(L("Generating G-code: preparing processor (%1%)")), std::string("0")));
     const bool is_bbl_printers = print.is_BBL_printer();
     const bool skip_config_block = print.config().gcode_skip_config_block;
@@ -5262,6 +5267,24 @@ static auto precomputed_layers_source(size_t &next_index, size_t layer_count, bo
                });
 }
 
+// How many layers process_layers() works on at once. A layer waits with the search trees over the outlines below it, which
+// take some 400 bytes for each outline point, until the generator gets to it. The generator takes one layer at a time, so
+// more than a few waiting layers of a detailed model cost memory and gain nothing.
+template<typename LayersAt>
+static size_t layers_in_flight(size_t layer_count, LayersAt layers_at)
+{
+    constexpr size_t MAX_POINTS = 400000;
+    size_t           most       = 1;
+    for (size_t i = 0; i < layer_count; ++i) {
+        size_t points = 0;
+        for (const GCode::LayerToPrint &layer : layers_at(i))
+            if (layer.object_layer != nullptr && layer.object_layer->lower_layer != nullptr)
+                points += count_points(layer.object_layer->lower_layer->lslices);
+        most = std::max(most, points);
+    }
+    return std::clamp<size_t>(MAX_POINTS / most, 3, 12);
+}
+
 // Whether the overhang fan can switch on for any filament.
 static bool overhang_fan_enabled(const PrintConfig &config, bool cooling_markers)
 {
@@ -5280,9 +5303,10 @@ void GCode::process_layers(
 {
     // The pipeline is variable: The vase mode filter is optional.
     size_t layer_to_print_idx = 0;
+    const auto layers_at = [&layers_to_print](size_t index) -> const std::vector<LayerToPrint> & { return layers_to_print[index].second; };
+    const size_t in_flight = layers_in_flight(layers_to_print.size(), layers_at);
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
-        overhang_fan_enabled(print.config(), m_enable_cooling_markers),
-        [&layers_to_print](size_t index) -> const std::vector<LayerToPrint> & { return layers_to_print[index].second; });
+        overhang_fan_enabled(print.config(), m_enable_cooling_markers), layers_at);
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
         [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print](PrecomputedLayer precomputed) -> LayerResult {
             if (precomputed.index == size_t(-1))
@@ -5363,13 +5387,13 @@ void GCode::process_layers(
 
     // The pipeline elements are joined using const references, thus no copying is performed.
     if (m_spiral_vase && m_pressure_equalizer)
-        tbb::parallel_pipeline(12, source & generator & spiral_mode & pressure_equalizer & cooling & fan_mover & output);
+        tbb::parallel_pipeline(in_flight, source & generator & spiral_mode & pressure_equalizer & cooling & fan_mover & output);
     else if (m_spiral_vase)
-    	tbb::parallel_pipeline(12, source & generator & spiral_mode & cooling & fan_mover & output);
+    	tbb::parallel_pipeline(in_flight, source & generator & spiral_mode & cooling & fan_mover & output);
     else if	(m_pressure_equalizer)
-        tbb::parallel_pipeline(12, source & generator & pressure_equalizer & cooling & fan_mover & pa_processor_filter & output);
+        tbb::parallel_pipeline(in_flight, source & generator & pressure_equalizer & cooling & fan_mover & pa_processor_filter & output);
     else
-    	tbb::parallel_pipeline(12, source & generator & cooling & fan_mover & pa_processor_filter & output);
+    	tbb::parallel_pipeline(in_flight, source & generator & cooling & fan_mover & pa_processor_filter & output);
     // The estimator's precomputed data points into this print's layers.
     m_extrusion_quality_estimator.set_precomputed_layers({});
 
@@ -5389,9 +5413,10 @@ void GCode::process_layers(
 {
     // The pipeline is variable: The vase mode filter is optional.
     size_t layer_to_print_idx = 0;
+    const auto layers_at = [&layers_to_print](size_t index) { return std::vector<LayerToPrint>{layers_to_print[index]}; };
+    const size_t in_flight = layers_in_flight(layers_to_print.size(), layers_at);
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
-        overhang_fan_enabled(print.config(), m_enable_cooling_markers),
-        [&layers_to_print](size_t index) { return std::vector<LayerToPrint>{layers_to_print[index]}; });
+        overhang_fan_enabled(print.config(), m_enable_cooling_markers), layers_at);
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
         [this, &print, &tool_ordering, &layers_to_print, single_object_idx, prime_extruder](PrecomputedLayer precomputed) -> LayerResult {
             if (precomputed.index == size_t(-1))
@@ -5461,13 +5486,13 @@ void GCode::process_layers(
 
     // The pipeline elements are joined using const references, thus no copying is performed.
     if (m_spiral_vase && m_pressure_equalizer)
-        tbb::parallel_pipeline(12, source & generator & spiral_mode & pressure_equalizer & cooling & fan_mover & output);
+        tbb::parallel_pipeline(in_flight, source & generator & spiral_mode & pressure_equalizer & cooling & fan_mover & output);
     else if (m_spiral_vase)
-    	tbb::parallel_pipeline(12, source & generator & spiral_mode & cooling & fan_mover & output);
+    	tbb::parallel_pipeline(in_flight, source & generator & spiral_mode & cooling & fan_mover & output);
     else if	(m_pressure_equalizer)
-        tbb::parallel_pipeline(12, source & generator & pressure_equalizer & cooling & fan_mover & pa_processor_filter & output);
+        tbb::parallel_pipeline(in_flight, source & generator & pressure_equalizer & cooling & fan_mover & pa_processor_filter & output);
     else
-    	tbb::parallel_pipeline(12, source & generator & cooling & fan_mover & pa_processor_filter & output);
+    	tbb::parallel_pipeline(in_flight, source & generator & cooling & fan_mover & pa_processor_filter & output);
     // The estimator's precomputed data points into this print's layers.
     m_extrusion_quality_estimator.set_precomputed_layers({});
 }

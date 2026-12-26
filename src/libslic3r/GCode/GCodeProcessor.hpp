@@ -891,7 +891,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
             // additional_time is attributed to the first block matching target_move_type
             // (EMoveType::Noop matches any block, i.e. the first processed block).
-            void calculate_time(GCodeProcessorResult& result, PrintEstimatedStatistics::ETimeMode mode, size_t keep_last_n_blocks = 0, float additional_time = 0.0f, EMoveType target_move_type = EMoveType::Noop, bool is_final = false);
+            // SlicePilot: actual_speeds is false when no viewer shows them, see GCodeProcessor::keep_moves().
+            void calculate_time(GCodeProcessorResult& result, PrintEstimatedStatistics::ETimeMode mode, size_t keep_last_n_blocks = 0, float additional_time = 0.0f, EMoveType target_move_type = EMoveType::Noop, bool is_final = false, bool actual_speeds = true);
         };
 
         struct UsedFilaments  // filaments per ColorChange
@@ -1156,6 +1157,13 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 }
             }
 
+            // SlicePilot: the stored vertex, if any, and its shift when the moves before it are dropped.
+            std::optional<size_t> move_id() const { return m_move_id; }
+            void on_moves_dropped(size_t count) {
+                if (m_move_id.has_value())
+                    *m_move_id -= count;
+            }
+
             // Returns the index of the move erased from the list, if any.
             std::optional<size_t> update(float height) {
                 if (!m_move_id.has_value() || !m_custom_gcode_per_print_z_id.has_value())
@@ -1177,6 +1185,29 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 m_move_id.reset();
                 m_custom_gcode_per_print_z_id.reset();
             }
+        };
+
+        // SlicePilot: extrusion segment counts for the in-app G-code preview, so it can pick its level of detail and one
+        // layer stride before reading the moves instead of guessing from the file size. The first is every extrusion
+        // move, the second what the preview draws at reduced detail: no inner walls, sparse/solid/gap infill or custom
+        // G-code, and moves along a path merged until they are 1 mm long. Keep it in step with keepCurrentFeature() and
+        // currentMinSegLen() in the Android GcodePreviewParser.
+        class PreviewSegments
+        {
+            size_t        m_segments{ 0 };
+            size_t        m_shell_segments{ 0 };
+            float         m_merged_length{ 0.0f }; // of the moves merged so far and not counted yet
+            ExtrusionRole m_last_role{ erNone };
+            unsigned int  m_last_line{ 0 };
+            Vec3f         m_last_position{ Vec3f::Zero() };
+
+            void count_merged();
+
+        public:
+            void add(const GCodeProcessorResult::MoveVertex& move);
+            size_t segments() const { return m_segments; }
+            // With the moves merged so far.
+            size_t shell_segments() const { return m_shell_segments + (m_merged_length > 0.0f ? 1 : 0); }
         };
 
 #if ENABLE_GCODE_VIEWER_DATA_CHECKING
@@ -1440,6 +1471,13 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         Print* m_print{ nullptr };
 
+        // SlicePilot: whether the result goes to a G-code viewer. The viewer's list of moves takes more memory than
+        // everything else in a print, and more than a phone gives an app, so an export without a viewer keeps only the
+        // moves it still works on, see drop_settled_moves(), and leaves out the other data a viewer alone reads.
+        bool m_viewer_data{ true };
+        // Of the dropped moves.
+        PreviewSegments m_preview_segments;
+
         GCodeProcessorResult m_result;
         static unsigned int s_result_id;
 
@@ -1472,6 +1510,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         void apply_config(const PrintConfig& config);
         void configure_exclusion_volume_path_check(const PrintConfig &config);
         void set_print(Print* print) { m_print = print; }
+        // SlicePilot: call before the export starts, as reset() leaves it alone.
+        void set_viewer_data(bool viewer_data) { m_viewer_data = viewer_data; }
+        bool has_viewer_data() const { return m_viewer_data; }
         // Locates extrusions in the objects and bodies it numbers, those objects listed beforehand.
         void set_mass_locator(MassLocator locator, std::vector<GCodeProcessorResult::ObjectMass> objects)
         {
@@ -1786,6 +1827,10 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         void process_filaments(CustomGCode::Type code);
 
         void calculate_time(GCodeProcessorResult& result, size_t keep_last_n_blocks = 0, float additional_time = 0.0f, EMoveType target_move_type = EMoveType::Noop, bool is_final = false);
+
+        // SlicePilot: whether the list of moves is kept whole, for a viewer or the pre-heat injector.
+        bool keep_moves() const { return m_viewer_data || m_enable_pre_heating; }
+        void drop_settled_moves();
 
         // Simulates firmware st_synchronize() call
         void simulate_st_synchronize(float additional_time = 0.0f, EMoveType target_move_type = EMoveType::Noop);

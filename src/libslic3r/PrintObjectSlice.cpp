@@ -669,14 +669,31 @@ bool groupingVolumes(std::vector<VolumeSlices> objSliceByVolume, std::vector<gro
 }
 
 //BBS: filter the members of "objSliceByVolume" such that only "model_part" are included
-std::vector<VolumeSlices> findPartVolumes(const std::vector<VolumeSlices>& objSliceByVolume, ModelVolumePtrs model_volumes) {
+// SlicePilot: moves their slices out of "objSliceByVolume"
+std::vector<VolumeSlices> findPartVolumes(std::vector<VolumeSlices>& objSliceByVolume, ModelVolumePtrs model_volumes) {
     std::vector<VolumeSlices> outPut;
-    for (const auto& vs : objSliceByVolume) {
+    for (auto& vs : objSliceByVolume) {
         for (const auto& mv : model_volumes) {
-            if (vs.volume_id == mv->id() && mv->is_model_part()) outPut.push_back(vs);
+            if (vs.volume_id == mv->id() && mv->is_model_part()) outPut.push_back(std::move(vs));
         }
     }
     return outPut;
+}
+
+// SlicePilot: the slices groupingVolumesForBrim() reads: all layers of the parts to compare them with each other if
+// there are several, else the first layer. The slices of a big model take a lot of memory, so copy no more than that.
+static std::vector<VolumeSlices> slices_for_brim(const std::vector<VolumeSlices>& objSliceByVolume, const ModelVolumePtrs& model_volumes)
+{
+    const bool several_parts = std::count_if(model_volumes.begin(), model_volumes.end(), [](const ModelVolume* mv) { return mv->is_model_part(); }) > 1;
+    std::vector<VolumeSlices> out;
+    for (const VolumeSlices& vs : objSliceByVolume) {
+        const bool all_layers = several_parts && std::any_of(model_volumes.begin(), model_volumes.end(), [&vs](const ModelVolume* mv) {
+            return vs.volume_id == mv->id() && mv->is_model_part();
+        });
+        const auto end = all_layers || vs.slices.empty() ? vs.slices.end() : vs.slices.begin() + 1;
+        out.push_back({ vs.volume_id, { vs.slices.begin(), end } });
+    }
+    return out;
 }
 
 void applyNegtiveVolumes(ModelVolumePtrs model_volumes, const std::vector<VolumeSlices>& objSliceByVolume, std::vector<groupedVolumeSlices>& groups, double resolution) {
@@ -874,9 +891,10 @@ void groupingVolumesForBrim(PrintObject* object, LayerPtrs& layers, int firstLay
         return;
 
     const auto           scaled_resolution = scaled<double>(object->print()->config().resolution.value);
-    auto partsObjSliceByVolume = findPartVolumes(object->firstLayerObjSliceMod(), object->model_object()->volumes);
-    groupingVolumes(partsObjSliceByVolume, object->firstLayerObjGroupsMod(), scaled_resolution, firstLayerReplacedBy);
-    applyNegtiveVolumes(object->model_object()->volumes, object->firstLayerObjSliceMod(), object->firstLayerObjGroupsMod(), scaled_resolution);
+    // SlicePilot: nothing else reads these slices, so they are freed here, see slices_for_brim()
+    auto objSliceByVolume = std::exchange(object->firstLayerObjSliceMod(), {});
+    groupingVolumes(findPartVolumes(objSliceByVolume, object->model_object()->volumes), object->firstLayerObjGroupsMod(), scaled_resolution, firstLayerReplacedBy);
+    applyNegtiveVolumes(object->model_object()->volumes, objSliceByVolume, object->firstLayerObjGroupsMod(), scaled_resolution);
 
     // BBS: the actual first layer slices stored in layers are re-sorted by volume group and will be used to generate brim
     reGroupingLayerPolygons(object->firstLayerObjGroupsMod(), layers.front()->lslices, scaled_resolution);
@@ -1405,7 +1423,7 @@ void PrintObject::slice_volumes()
     //firstLayerObjSliceByVolume = findPartVolumes(objSliceByVolume, this->model_object()->volumes);
     //groupingVolumes(objSliceByVolumeParts, firstLayerObjSliceByGroups, scaled_resolution);
     //applyNegtiveVolumes(this->model_object()->volumes, objSliceByVolume, firstLayerObjSliceByGroups, scaled_resolution);
-    firstLayerObjSliceByVolume = objSliceByVolume;
+    firstLayerObjSliceByVolume = slices_for_brim(objSliceByVolume, this->model_object()->volumes);
 
     m_print->set_status(7, L("Assigning regions"));
     std::vector<std::vector<ExPolygons>> region_slices =

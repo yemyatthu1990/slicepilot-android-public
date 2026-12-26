@@ -1517,6 +1517,8 @@ void run_slice(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig config
         if (g_state.cancel_requested.load(std::memory_order_acquire))
             throw CanceledException();
         auto print = std::make_unique<Print>();
+        // The app doesn't show G-code path conflicts, and looking for them on a full plate needs hundreds of MB.
+        print->set_skip_conflict_check(true);
         print->set_status_callback([](const PrintBase::SlicingStatus &status) {
             bool changed = false;
             {

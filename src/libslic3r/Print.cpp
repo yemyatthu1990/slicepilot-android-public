@@ -4026,7 +4026,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             break;
         }
     }
-    if(!m_no_check /*&& !has_adaptive_layer_height*/)
+    if(!m_no_check && !m_skip_conflict_check /*&& !has_adaptive_layer_height*/)
     {
         using Clock                 = std::chrono::high_resolution_clock;
         auto            startTime   = Clock::now();

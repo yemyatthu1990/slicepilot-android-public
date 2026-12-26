@@ -575,7 +575,7 @@ size_t GCodeProcessor::TimeMachine::plan_klipper(bool lazy)
     return flush_count;
 }
 
-void GCodeProcessor::TimeMachine::calculate_time(GCodeProcessorResult& result, PrintEstimatedStatistics::ETimeMode mode, size_t keep_last_n_blocks, float additional_time, EMoveType target_move_type, bool is_final)
+void GCodeProcessor::TimeMachine::calculate_time(GCodeProcessorResult& result, PrintEstimatedStatistics::ETimeMode mode, size_t keep_last_n_blocks, float additional_time, EMoveType target_move_type, bool is_final, bool actual_speeds)
 {
     if (!enabled)
         return;
@@ -654,8 +654,14 @@ void GCodeProcessor::TimeMachine::calculate_time(GCodeProcessorResult& result, P
         if (block.layer_id == 1)
             first_layer_time += block_time;
 
+        // SlicePilot: without them, only the blocks they would be detected for go into the cache below, as with them.
+        if (mode == PrintEstimatedStatistics::ETimeMode::Normal && !actual_speeds) {
+            const EMoveType type = result.moves[block.move_id].type;
+            if (type != EMoveType::Extrude && type != EMoveType::Travel && type != EMoveType::Wipe)
+                continue;
+        }
         // detect actual speed moves required to render toolpaths using actual speed
-        if (mode == PrintEstimatedStatistics::ETimeMode::Normal) {
+        else if (mode == PrintEstimatedStatistics::ETimeMode::Normal) {
             GCodeProcessorResult::MoveVertex& curr_move = result.moves[block.move_id];
             if (curr_move.type != EMoveType::Extrude &&
                 curr_move.type != EMoveType::Travel &&
@@ -855,20 +861,22 @@ template<typename T>
 }
 
 namespace {
-// Writes G-code to a file in blocks and records in lines_ends the file offset after every '\n'
+// Writes G-code to a file in blocks and records in lines_ends, unless it is null, the file offset after every '\n'
 class GCodeFileWriter
 {
 public:
-    GCodeFileWriter(FilePtr& out, const std::string& out_path, std::vector<size_t>& lines_ends, const char* error_message)
+    GCodeFileWriter(FilePtr& out, const std::string& out_path, std::vector<size_t>* lines_ends, const char* error_message)
         : m_out(out), m_out_path(out_path), m_lines_ends(lines_ends), m_error_message(error_message)
     {}
     ~GCodeFileWriter() { assert(m_buffer.empty() || std::uncaught_exceptions() > 0); }
 
     void append(std::string_view text)
     {
-        const size_t text_pos = m_file_pos + m_buffer.size();
-        for (size_t i = text.find('\n'); i != std::string_view::npos; i = text.find('\n', i + 1))
-            m_lines_ends.emplace_back(text_pos + i + 1);
+        if (m_lines_ends != nullptr) {
+            const size_t text_pos = m_file_pos + m_buffer.size();
+            for (size_t i = text.find('\n'); i != std::string_view::npos; i = text.find('\n', i + 1))
+                m_lines_ends->emplace_back(text_pos + i + 1);
+        }
         m_buffer += text;
         if (m_buffer.size() >= GCodeProcessor::Output_Block_Size)
             flush();
@@ -891,7 +899,7 @@ public:
 private:
     FilePtr&             m_out;
     const std::string&   m_out_path;
-    std::vector<size_t>& m_lines_ends;
+    std::vector<size_t>* m_lines_ends;
     const char*          m_error_message;
     std::string          m_buffer;
     size_t               m_file_pos{0};
@@ -964,18 +972,21 @@ private:
     // map of gcode line ids from original to final
     // used to update m_result.moves[].gcode_id
     std::vector<std::pair<size_t, size_t>> m_gcode_lines_map;
+    // SlicePilot: whether there are moves to update, else the map stays empty
+    bool m_map_lines{true};
 
     size_t m_times_cache_id{0};
 
 public:
-    ExportLines(EWriteType type, const std::array<GCodeProcessor::TimeMachine, static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count)>& machines, GCodeFileWriter& writer)
+    ExportLines(EWriteType type, const std::array<GCodeProcessor::TimeMachine, static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count)>& machines, GCodeFileWriter& writer, bool map_lines)
 #ifndef NDEBUG
         : m_statistics(*this)
         , m_write_type(type)
         , m_machines(machines)
-        , m_writer(writer){}
+        , m_writer(writer)
+        , m_map_lines(map_lines){}
 #else
-        : m_write_type(type), m_machines(machines), m_writer(writer)
+        : m_write_type(type), m_machines(machines), m_writer(writer), m_map_lines(map_lines)
     {}
 #endif // NDEBUG
 
@@ -983,7 +994,8 @@ public:
         unsigned int update(const std::string& line, size_t lines_counter, size_t g1_lines_counter)
     {
         unsigned int ret = 0;
-        m_gcode_lines_map.push_back({lines_counter, 0});
+        if (m_map_lines)
+            m_gcode_lines_map.push_back({lines_counter, 0});
 
         if (GCodeReader::GCodeLine::cmd_is(line, "G0") || GCodeReader::GCodeLine::cmd_is(line, "G1") ||
             GCodeReader::GCodeLine::cmd_is(line, "G2") || GCodeReader::GCodeLine::cmd_is(line, "G3") ||
@@ -1038,7 +1050,7 @@ public:
         } else
             m_writer.append(line);
         ++m_added_lines_counter;
-        if (!ignore_from_move) {
+        if (m_map_lines && !ignore_from_move) {
             assert(!m_gcode_lines_map.empty());
             m_gcode_lines_map.back().second = m_added_lines_counter;
         }
@@ -1093,8 +1105,10 @@ public:
 #endif // NDEBUG
                 m_size += out_line.length();
                 // synchronize gcode lines map
-                for (auto map_it = m_gcode_lines_map.rbegin(); map_it != m_gcode_lines_map.rbegin() + rev_it_dist - 1; ++map_it) {
-                    ++map_it->second;
+                if (m_map_lines) {
+                    for (auto map_it = m_gcode_lines_map.rbegin(); map_it != m_gcode_lines_map.rbegin() + rev_it_dist - 1; ++map_it) {
+                        ++map_it->second;
+                    }
                 }
 
                 ++m_added_lines_counter;
@@ -1163,8 +1177,50 @@ public:
 
     size_t get_size() const { return m_size; }
 
-    void reserve(size_t lines_count) { m_gcode_lines_map.reserve(lines_count); }
+    void reserve(size_t lines_count)
+    {
+        if (m_map_lines)
+            m_gcode_lines_map.reserve(lines_count);
+    }
 };
+
+void GCodeProcessor::PreviewSegments::count_merged()
+{
+    if (m_merged_length > 0.0f)
+        ++m_shell_segments;
+    m_merged_length = 0.0f;
+}
+
+void GCodeProcessor::PreviewSegments::add(const GCodeProcessorResult::MoveVertex& move)
+{
+    // Seams and the vertices added inside a move to show its acceleration are not moves of the G-code.
+    if (move.internal_only || move.type == EMoveType::Seam)
+        return;
+    const ExtrusionRole role   = move.type == EMoveType::Extrude ? move.extrusion_role : erNone;
+    const float         length = (move.position - m_last_position).norm();
+    // The segments of an arc share its line. The preview splits an arc itself and merges none of it.
+    const bool          arc    = move.gcode_id == m_last_line;
+    if (role != m_last_role || arc)
+        count_merged();
+    m_last_role     = role;
+    m_last_line     = move.gcode_id;
+    m_last_position = move.position;
+    if (move.type != EMoveType::Extrude)
+        return;
+    ++m_segments;
+    switch (role) {
+    case erPerimeter:
+    case erInternalInfill:
+    case erSolidInfill:
+    case erGapFill:
+    case erCustom: break;
+    default:
+        m_merged_length += length;
+        if (arc || m_merged_length >= (role == erSupportMaterial || role == erSupportTransition ? 1.35f : 1.0f))
+            count_merged();
+        break;
+    }
+}
 
 void GCodeProcessor::run_post_process()
 {
@@ -1261,9 +1317,9 @@ void GCodeProcessor::run_post_process()
 
     m_result.lines_ends.clear();
     // m_result.lines_ends.emplace_back(std::vector<size_t>());
-    GCodeFileWriter writer(out, out_path, m_result.lines_ends, "GCode processor post process export failed.\nIs the disk full?");
+    GCodeFileWriter writer(out, out_path, m_viewer_data ? &m_result.lines_ends : nullptr, "GCode processor post process export failed.\nIs the disk full?");
     ExportLines export_line(m_result.backtrace_enabled ? ExportLines::EWriteType::ByTime : ExportLines::EWriteType::BySize,
-        m_time_processor.machines, writer);
+        m_time_processor.machines, writer, keep_moves());
     // The line map holds an entry for each line of the file, and the first pass counted them
     export_line.reserve(m_line_id);
 
@@ -1331,56 +1387,13 @@ void GCodeProcessor::run_post_process()
                 char buf[128];
                 sprintf(buf, "; total layer number: %u\n", m_layer_id);
                 export_line.append_line(buf);
-                // SlicePilot: extrusion segment counts for the in-app G-code preview, so it can pick its level
-                // of detail and one layer stride before reading the moves instead of guessing from the file
-                // size. The first is every extrusion move, the second what the preview draws at reduced detail:
-                // no inner walls, sparse/solid/gap infill or custom G-code, and moves along a path merged until
-                // they are 1 mm long. Keep it in step with keepCurrentFeature() and currentMinSegLen() in the
-                // Android GcodePreviewParser.
-                size_t        preview_segments       = 0;
-                size_t        preview_shell_segments = 0;
-                float         merged_length          = 0.0f; // of the moves merged so far and not counted yet
-                ExtrusionRole last_role              = erNone;
-                unsigned int  last_line              = 0;
-                Vec3f         last_position          = Vec3f::Zero();
-                auto          count_merged           = [&merged_length, &preview_shell_segments]() {
-                    if (merged_length > 0.0f)
-                        ++preview_shell_segments;
-                    merged_length = 0.0f;
-                };
-                for (const GCodeProcessorResult::MoveVertex& move : m_result.moves) {
-                    // Seams and the vertices added inside a move to show its acceleration are not moves of the G-code.
-                    if (move.internal_only || move.type == EMoveType::Seam)
-                        continue;
-                    const ExtrusionRole role   = move.type == EMoveType::Extrude ? move.extrusion_role : erNone;
-                    const float         length = (move.position - last_position).norm();
-                    // The segments of an arc share its line. The preview splits an arc itself and merges none of it.
-                    const bool          arc    = move.gcode_id == last_line;
-                    if (role != last_role || arc)
-                        count_merged();
-                    last_role     = role;
-                    last_line     = move.gcode_id;
-                    last_position = move.position;
-                    if (move.type != EMoveType::Extrude)
-                        continue;
-                    ++preview_segments;
-                    switch (role) {
-                    case erPerimeter:
-                    case erInternalInfill:
-                    case erSolidInfill:
-                    case erGapFill:
-                    case erCustom: break;
-                    default:
-                        merged_length += length;
-                        if (arc || merged_length >= (role == erSupportMaterial || role == erSupportTransition ? 1.35f : 1.0f))
-                            count_merged();
-                        break;
-                    }
-                }
-                count_merged();
-                sprintf(buf, "; slicepilot_preview_segments: %zu\n", preview_segments);
+                // SlicePilot: see PreviewSegments. The first move is a dummy, and the dropped ones are counted already.
+                PreviewSegments preview = m_preview_segments;
+                for (size_t i = 1; i < m_result.moves.size(); ++i)
+                    preview.add(m_result.moves[i]);
+                sprintf(buf, "; slicepilot_preview_segments: %zu\n", preview.segments());
                 export_line.append_line(buf);
-                sprintf(buf, "; slicepilot_preview_shell_segments: %zu\n", preview_shell_segments);
+                sprintf(buf, "; slicepilot_preview_shell_segments: %zu\n", preview.shell_segments());
                 export_line.append_line(buf);
                 processed = true;
             }
@@ -2109,7 +2122,7 @@ void GCodeProcessor::run_second_pass_injection()
     // The rewrite may shift byte positions (once the injector inserts lines), so rebuild lines_ends from scratch.
     // With an empty map the scanned '\n' offsets reproduce the current lines_ends exactly.
     m_result.lines_ends.clear();
-    GCodeFileWriter writer(out, out_path, m_result.lines_ends, "GCode processor pre-heat injection pass failed.\nIs the disk full?\n");
+    GCodeFileWriter writer(out, out_path, m_viewer_data ? &m_result.lines_ends : nullptr, "GCode processor pre-heat injection pass failed.\nIs the disk full?\n");
 
     // Orca: read/split lines with EOL-preserving semantics (keep the original \r and \n bytes, and
     // synthesize no trailing newline). This is required for the empty-map identity: normalizing every
@@ -3936,6 +3949,7 @@ void GCodeProcessor::reset()
     m_last_default_color_id = 0;
 
     m_options_z_corrector.reset();
+    m_preview_segments = PreviewSegments();
 
     m_detect_layer_based_on_tag = false;
 
@@ -5889,7 +5903,7 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         m_seams_detector.set_first_vertex(m_result.moves.back().position - m_extruder_offsets[filament_id] - plate_offset);
     }
 
-    if (type == EMoveType::Extrude)
+    if (type == EMoveType::Extrude && m_viewer_data)
         add_object_mass(filament_id, area_filament_cross_section * delta_pos[E]);
 
     // store move
@@ -8373,9 +8387,13 @@ void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_la
     for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
         TimeMachine& machine = m_time_processor.machines[i];
         machine.klipper = m_flavor == gcfKlipper;
-        machine.calculate_time(m_result, static_cast<PrintEstimatedStatistics::ETimeMode>(i), keep_last_n_blocks, additional_time, target_move_type, is_final);
+        machine.calculate_time(m_result, static_cast<PrintEstimatedStatistics::ETimeMode>(i), keep_last_n_blocks, additional_time, target_move_type, is_final, keep_moves());
         if (static_cast<PrintEstimatedStatistics::ETimeMode>(i) == PrintEstimatedStatistics::ETimeMode::Normal)
             actual_speed_moves = std::move(machine.actual_speed_moves);
+    }
+    if (!keep_moves()) {
+        drop_settled_moves();
+        return;
     }
 
     // actual_speed_moves holds, per block in move order, the moves to insert before the block's move and then an
@@ -8447,6 +8465,37 @@ void GCodeProcessor::calculate_time(GCodeProcessorResult& result, size_t keep_la
         }
     }
     m_options_z_corrector.on_moves_inserted(m_actual_speed_id_map);
+}
+
+void GCodeProcessor::drop_settled_moves()
+{
+    std::vector<GCodeProcessorResult::MoveVertex>& moves = m_result.moves;
+    // Dropping copies the moves left, a few hundred, so do it once in a while.
+    constexpr size_t max_moves = 8192;
+    if (moves.size() < max_moves)
+        return;
+
+    // Kept are the first move, the dummy a block without a move of its own refers to, the moves of the queued blocks,
+    // the last move and the one m_options_z_corrector takes along to the next extrusion.
+    size_t end = moves.size() - 1;
+    if (const std::optional<size_t> id = m_options_z_corrector.move_id())
+        end = std::min(end, *id);
+    for (const TimeMachine& machine : m_time_processor.machines)
+        for (const TimeBlock& block : machine.blocks)
+            if (block.move_id > 0)
+                end = std::min<size_t>(end, block.move_id);
+    if (end <= 1)
+        return;
+
+    for (size_t i = 1; i < end; ++i)
+        m_preview_segments.add(moves[i]);
+    moves.erase(moves.begin() + 1, moves.begin() + end);
+    const unsigned int dropped = static_cast<unsigned int>(end - 1);
+    for (TimeMachine& machine : m_time_processor.machines)
+        for (TimeBlock& block : machine.blocks)
+            if (block.move_id > 0)
+                block.move_id -= dropped;
+    m_options_z_corrector.on_moves_dropped(dropped);
 }
 
 void GCodeProcessor::simulate_st_synchronize(float additional_time, EMoveType target_move_type)

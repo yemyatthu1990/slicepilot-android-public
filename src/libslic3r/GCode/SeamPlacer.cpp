@@ -1722,6 +1722,8 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po, 
   const size_t overhang_total = layers.size();
   tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
                     [po, &layers, &print, &overhang_done, overhang_total](tbb::blocked_range<size_t> r) {
+                      // SlicePilot: the distancers of a detailed layer take tens of MB, so each thread only ever holds one:
+                      // of the previous layer for the overhangs, then of the layer itself for the embedding.
                       std::unique_ptr<PerimeterDistancer> prev_layer_distancer;
                       if (r.begin() > 0) { // previous layer exists
                         prev_layer_distancer = std::make_unique<PerimeterDistancer>(to_unscaled_linesf(po->layers()[r.begin() - 1]->lslices));
@@ -1735,13 +1737,11 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po, 
                           }
                         };
                         bool should_compute_layer_embedding = regions_with_perimeter > 1;
-                        std::unique_ptr<PerimeterDistancer> current_layer_distancer        = std::make_unique<PerimeterDistancer>(
-                            to_unscaled_linesf(po->layers()[layer_idx]->lslices));
 
                         auto& layer_seams = layers[layer_idx];
-                        for (SeamCandidate &perimeter_point : layer_seams.points) {
-                          Vec2f point = Vec2f { perimeter_point.position.head<2>() };
-                          if (prev_layer_distancer.get() != nullptr) {
+                        if (prev_layer_distancer.get() != nullptr) {
+                          for (SeamCandidate &perimeter_point : layer_seams.points) {
+                            Vec2f point = Vec2f { perimeter_point.position.head<2>() };
                             const auto _dist = prev_layer_distancer->distance_from_lines<true>(point.cast<double>());
                             perimeter_point.overhang = _dist
                                                        + 0.65f * perimeter_point.perimeter.flow_width
@@ -1751,14 +1751,19 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po, 
                                 perimeter_point.overhang < 0.0f ? 0.0f : perimeter_point.overhang;
                             perimeter_point.unsupported_dist = _dist + 0.4f * perimeter_point.perimeter.flow_width;
                           }
+                          prev_layer_distancer.reset();
+                        }
 
-                          if (should_compute_layer_embedding) { // search for embedded perimeter points (points hidden inside the print ,e.g. multimaterial join, best position for seam)
-                            perimeter_point.embedded_distance = current_layer_distancer->distance_from_lines<true>(point.cast<double>())
+                        if (should_compute_layer_embedding || layer_idx + 1 < r.end())
+                          prev_layer_distancer = std::make_unique<PerimeterDistancer>(to_unscaled_linesf(po->layers()[layer_idx]->lslices));
+                        if (should_compute_layer_embedding) { // search for embedded perimeter points (points hidden inside the print ,e.g. multimaterial join, best position for seam)
+                          for (SeamCandidate &perimeter_point : layer_seams.points) {
+                            Vec2f point = Vec2f { perimeter_point.position.head<2>() };
+                            perimeter_point.embedded_distance = prev_layer_distancer->distance_from_lines<true>(point.cast<double>())
                                                                 + 0.65f * perimeter_point.perimeter.flow_width;
                           }
                         }
 
-                        prev_layer_distancer.swap(current_layer_distancer);
                         size_t d = ++overhang_done;
                         print.set_status(80, "Generating G-code: seam overhangs " + std::to_string(d) + " / " + std::to_string(overhang_total));
                       }
