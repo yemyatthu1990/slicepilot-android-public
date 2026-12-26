@@ -122,7 +122,7 @@ class AppViewModel(
     }
 
     fun applyCustomPreset(preset: CustomSlicePreset) {
-        updateConfig(preset.applyTo(_config.value))
+        updateConfig { preset.applyTo(it) }
         EventNotifier.trackEvent("custom_preset_applied", mapOf("name" to preset.name))
     }
 
@@ -1037,6 +1037,9 @@ class AppViewModel(
             ),
         )
     val config: StateFlow<SliceConfig> = _config.asStateFlow()
+
+    /** [config] without what the open project asks for: the user's own settings, which the next model starts from. */
+    private var ownConfig = _config.value
 
     private val _printers = MutableStateFlow<List<CloudPrinter>>(emptyList())
     val printers: StateFlow<List<CloudPrinter>> = _printers.asStateFlow()
@@ -4111,7 +4114,7 @@ class AppViewModel(
         canvasId: Int,
         trayId: Int,
     ) {
-        updateConfig(_config.value.copy(filamentCanvasId = canvasId, filamentTrayId = trayId))
+        updateConfig { it.copy(filamentCanvasId = canvasId, filamentTrayId = trayId) }
         EventNotifier.trackEvent("print_slot_selected", mapOf("canvas" to canvasId, "tray" to trayId))
     }
 
@@ -4560,7 +4563,7 @@ class AppViewModel(
             }
         }
         if (_config.value.printer != local) {
-            updateConfig(_config.value.copy(printer = local))
+            updateConfig { it.copy(printer = local) }
         }
     }
 
@@ -4609,8 +4612,11 @@ class AppViewModel(
      *  from the tier. It used to be local state inside the Configure print sheet. */
     private val _setupProcess = MutableStateFlow<String?>(prefs.getString("setup_process", null))
     val setupProcess: StateFlow<String?> = _setupProcess.asStateFlow()
-    private val _setupPlate = MutableStateFlow(prefs.getString("setup_plate", "Textured") ?: "Textured")
+    private val _setupPlate = MutableStateFlow(ownPlate())
     val setupPlate: StateFlow<String> = _setupPlate.asStateFlow()
+
+    /** The plate the user chose. The open project can ask for another one. */
+    private fun ownPlate(): String = prefs.getString("setup_plate", "Textured") ?: "Textured"
 
     // ---- Multi-colour (AMS / Canvas) ----
     private val _modelFilamentInfo = MutableStateFlow<ModelFilamentInfo?>(null)
@@ -4837,7 +4843,7 @@ class AppViewModel(
         selectedPrinter?.let { p ->
             prefs.edit().putString(printerProfilePrefKey(p), profile).apply()
         }
-        updateConfig(_config.value.copy(printer = profile))
+        updateConfig { it.copy(printer = profile) }
         PrinterProfileMatcher.extractNozzleSize(profile)?.let { nozzle ->
             if (nozzle != _selectedNozzle.value) {
                 _selectedNozzle.value = nozzle
@@ -4923,7 +4929,7 @@ class AppViewModel(
         _askPrinterForModel.value = null
         val profile = defaultProfileWithoutPrinter() ?: return
         if (!NativeLib.nativeSelectPrinter(profile)) return
-        updateConfig(_config.value.copy(printer = profile))
+        updateConfig { it.copy(printer = profile) }
         Regex("(\\d\\.\\d)\\s+nozzle").find(profile)?.let { nozzle ->
             _selectedNozzle.value = nozzle.groupValues[1]
             prefs.edit().putString("nozzle_size", nozzle.groupValues[1]).apply()
@@ -4978,7 +4984,7 @@ class AppViewModel(
         if (selectedPrinter == null) {
             val profile = ownedProfile(key) ?: return
             if (profile in parseJsonStringArray(NativeLib.nativeGetPrinters()) && NativeLib.nativeSelectPrinter(profile)) {
-                updateConfig(_config.value.copy(printer = profile))
+                updateConfig { it.copy(printer = profile) }
                 _selectedNozzle.value = "0.4"
                 prefs.edit().putString("nozzle_size", "0.4").apply()
             }
@@ -5012,37 +5018,37 @@ class AppViewModel(
         val selected = opts.firstOrNull { it.key == _setupMaterial.value } ?: opts.firstOrNull() ?: return false
         _setupMaterial.value = selected.key
         val process = _setupProcess.value ?: printSetupProcess(_setupQuality.value) ?: return false
-        updateConfig(
-            _config.value.copy(
+        updateConfig {
+            it.copy(
                 filament = selected.profile,
                 filamentColor = selected.colorHex,
                 // Generic (no-tray) material options keep the spool picked on the Printer spool row.
-                filamentTrayId = selected.trayId ?: _config.value.filamentTrayId,
-                filamentCanvasId = selected.canvasId ?: _config.value.filamentCanvasId,
+                filamentTrayId = selected.trayId ?: it.filamentTrayId,
+                filamentCanvasId = selected.canvasId ?: it.filamentCanvasId,
                 process = process,
-            ),
-        )
+            )
+        }
         return true
     }
 
     fun setSupportEnabled(v: Boolean) {
-        updateConfig(_config.value.copy(supportEnabled = v))
+        updateConfig { it.copy(supportEnabled = v) }
     }
 
     fun setSupportStyle(v: String) {
-        updateConfig(_config.value.copy(supportStyle = v))
+        updateConfig { it.copy(supportStyle = v) }
     }
 
     fun setSupportFilament(v: String?) {
-        updateConfig(_config.value.copy(supportFilament = v))
+        updateConfig { it.copy(supportFilament = v) }
     }
 
     fun setSupportInterfaceOnly(v: Boolean) {
-        updateConfig(_config.value.copy(supportInterfaceOnly = v))
+        updateConfig { it.copy(supportInterfaceOnly = v) }
     }
 
     fun setTowerWallInModelMaterial(v: Boolean) {
-        updateConfig(_config.value.copy(towerWallInModelMaterial = v))
+        updateConfig { it.copy(towerWallInModelMaterial = v) }
     }
 
     /**
@@ -5058,9 +5064,9 @@ class AppViewModel(
                 opt != null -> dualizeProfile(cfg.printer, selectedPrinter?.model ?: "")
                 else -> undualizeProfile(cfg.printer)
             }
-        updateConfig(
+        updateConfig {
             if (opt == null) {
-                cfg.copy(
+                it.copy(
                     printer = printer,
                     supportFilament = null,
                     supportFilamentPreset = null,
@@ -5070,7 +5076,7 @@ class AppViewModel(
                     supportFilamentType = null,
                 )
             } else {
-                cfg.copy(
+                it.copy(
                     printer = printer,
                     supportFilament = "2",
                     supportFilamentPreset = opt.profile,
@@ -5079,8 +5085,8 @@ class AppViewModel(
                     supportFilamentCanvasId = opt.canvasId,
                     supportFilamentType = opt.spoolType,
                 )
-            },
-        )
+            }
+        }
     }
 
     /** The spool supports really print with on the current printer; null = "same as model". */
@@ -5131,77 +5137,77 @@ class AppViewModel(
         profile?.replace(Regex("(\\d+\\.\\d+)(\\+\\d+\\.\\d+|C) nozzle", RegexOption.IGNORE_CASE), "$1 nozzle")
 
     fun setLayerHeight(v: Float?) {
-        updateConfig(_config.value.copy(layerHeight = v))
+        updateConfig { it.copy(layerHeight = v) }
     }
 
     fun setWallLoops(v: Int?) {
-        updateConfig(_config.value.copy(wallLoops = v))
+        updateConfig { it.copy(wallLoops = v) }
     }
 
     fun setTopShellLayers(v: Int?) {
-        updateConfig(_config.value.copy(topShellLayers = v))
+        updateConfig { it.copy(topShellLayers = v) }
     }
 
     fun setBottomShellLayers(v: Int?) {
-        updateConfig(_config.value.copy(bottomShellLayers = v))
+        updateConfig { it.copy(bottomShellLayers = v) }
     }
 
     fun setInfillDensity(v: Int?) {
-        updateConfig(_config.value.copy(infillDensity = v))
+        updateConfig { it.copy(infillDensity = v) }
     }
 
     fun setInfillPattern(v: String?) {
-        updateConfig(_config.value.copy(infillPattern = v))
+        updateConfig { it.copy(infillPattern = v) }
     }
 
     fun setAdhesion(v: String) {
-        updateConfig(_config.value.copy(adhesion = v))
+        updateConfig { it.copy(adhesion = v) }
     }
 
     fun setBrimWidth(v: Int?) {
-        updateConfig(_config.value.copy(brimWidth = v))
+        updateConfig { it.copy(brimWidth = v) }
     }
 
     fun setSeamPosition(v: String) {
-        updateConfig(_config.value.copy(seamPosition = v))
+        updateConfig { it.copy(seamPosition = v) }
     }
 
     fun setIroning(v: Boolean) {
-        updateConfig(_config.value.copy(ironing = v))
+        updateConfig { it.copy(ironing = v) }
     }
 
     fun setSupportOnPlateOnly(v: Boolean) {
-        updateConfig(_config.value.copy(supportOnPlateOnly = v))
+        updateConfig { it.copy(supportOnPlateOnly = v) }
     }
 
     fun setSupportThresholdAngle(v: Int?) {
-        updateConfig(_config.value.copy(supportThresholdAngle = v))
+        updateConfig { it.copy(supportThresholdAngle = v) }
     }
 
     fun setSupportZDistance(v: Float?) {
-        updateConfig(_config.value.copy(supportZDistance = v))
+        updateConfig { it.copy(supportZDistance = v) }
     }
 
     fun setWallSpeed(v: Int?) {
-        updateConfig(_config.value.copy(wallSpeed = v))
+        updateConfig { it.copy(wallSpeed = v) }
     }
 
     fun setInfillSpeed(v: Int?) {
-        updateConfig(_config.value.copy(infillSpeed = v))
+        updateConfig { it.copy(infillSpeed = v) }
     }
 
     fun setTravelSpeed(v: Int?) {
-        updateConfig(_config.value.copy(travelSpeed = v))
+        updateConfig { it.copy(travelSpeed = v) }
     }
 
     fun setNozzleTemp(v: Int?) {
         val clamped = v?.coerceIn(NOZZLE_TEMP_MIN, NOZZLE_TEMP_MAX)
-        updateConfig(_config.value.copy(nozzleTemp = clamped))
+        updateConfig { it.copy(nozzleTemp = clamped) }
     }
 
     fun setBedTemp(v: Int?) {
         val clamped = v?.coerceIn(BED_TEMP_MIN, BED_TEMP_MAX)
-        updateConfig(_config.value.copy(bedTemp = clamped))
+        updateConfig { it.copy(bedTemp = clamped) }
     }
 
     /** Edit one flush pair (mm³); null puts the pair back on the computed volume. */
@@ -5213,11 +5219,11 @@ class AppViewModel(
         val key = flushPairKey(fromHex, toHex) ?: return
         val pairs = _config.value.flushPairs.toMutableMap()
         if (volume == null) pairs.remove(key) else pairs[key] = volume.coerceIn(0, MAX_FLUSH_VOLUME)
-        updateConfig(_config.value.copy(flushPairs = pairs))
+        updateConfig { it.copy(flushPairs = pairs) }
     }
 
     fun clearFlushPairs() {
-        updateConfig(_config.value.copy(flushPairs = emptyMap()))
+        updateConfig { it.copy(flushPairs = emptyMap()) }
     }
 
     /**
@@ -5391,7 +5397,8 @@ class AppViewModel(
 
     /** 1.0 (or less) clears the override, so the computed flush volumes apply unscaled. */
     fun setFlushMultiplier(v: Float?) {
-        updateConfig(_config.value.copy(flushMultiplier = v?.takeIf { it > 1.0f }))
+        val multiplier = v?.takeIf { it > 1.0f }
+        updateConfig { it.copy(flushMultiplier = multiplier) }
     }
 
     fun printSetupSliceAndPrint() {
@@ -5399,15 +5406,15 @@ class AppViewModel(
         val selected = opts.firstOrNull { it.key == _setupMaterial.value } ?: opts.firstOrNull() ?: return
         _setupMaterial.value = selected.key
         val process = printSetupProcess(_setupQuality.value) ?: return
-        updateConfig(
-            _config.value.copy(
+        updateConfig {
+            it.copy(
                 filament = selected.profile,
                 filamentColor = selected.colorHex,
-                filamentTrayId = selected.trayId ?: _config.value.filamentTrayId,
-                filamentCanvasId = selected.canvasId ?: _config.value.filamentCanvasId,
+                filamentTrayId = selected.trayId ?: it.filamentTrayId,
+                filamentCanvasId = selected.canvasId ?: it.filamentCanvasId,
                 process = process,
-            ),
-        )
+            )
+        }
         startSlice(bedType = bedTypeForPlate(_setupPlate.value), autoPrint = true)
     }
 
@@ -5640,6 +5647,7 @@ class AppViewModel(
         _modelError.value = null
         _modelFilamentInfo.value = null
         clearModelPlates()
+        applyProjectPrintSettings(null)
         _amsSlotOverrides.value = emptyMap()
         _multiColourEnabled.value = amsCapablePrinter()
         _screen.value = Screen.Home
@@ -5979,16 +5987,14 @@ class AppViewModel(
                 if (index < 0 || before.size < 2) break
                 val left = before - gone
                 val filaments = PlateFilaments(left)
-                val change =
+                val (change, settings) =
                     withContext(Dispatchers.Default) {
-                        PlateMesh.rebuild(mesh.partsForRendering, filaments.sources(left)) { PartCopies.indexAfterRemoval(it, index) }
+                        PlateMesh.rebuild(mesh.partsForRendering, filaments.sources(left)) { PartCopies.indexAfterRemoval(it, index) } to
+                            ProjectSettingsReader.read(File(left.first().path))
                     }
                 if (_mesh.value !== mesh || _plateFiles.value !== before) continue
                 closeUpPlate(before, index, filaments, change)
-                if (index == 0) {
-                    val settings = withContext(Dispatchers.Default) { ProjectSettingsReader.read(File(left.first().path)) }
-                    applyProjectPrintSettings(settings)
-                }
+                if (index == 0) applyProjectPrintSettings(settings)
                 break
             }
         }
@@ -6190,11 +6196,13 @@ class AppViewModel(
     /** True for a model the Files library keeps in private storage rather than the cache. */
     private fun ownedByLibrary(path: String): Boolean = File(path).absolutePath.startsWith(File(context.filesDir, "favorites").absolutePath)
 
+    /** Goes back to the user's own settings and puts those of the open project, if it has any, on top. They leave with it. */
     private fun applyProjectPrintSettings(ps: ProjectPrintSettings?) {
+        _config.value = ownConfig
+        _setupPlate.value = ownPlate()
         if (ps == null) return
-        val current = _config.value
         _config.value =
-            current.copy(
+            ownConfig.copy(
                 supportEnabled = ps.supportEnabled ?: false,
                 supportStyle = ps.supportStyle ?: "grid",
                 layerHeight = ps.layerHeight,
@@ -6224,12 +6232,15 @@ class AppViewModel(
 
                     else -> null
                 }
-            if (plate != null) setSetupPlate(plate)
+            if (plate != null) _setupPlate.value = plate
         }
     }
 
-    fun updateConfig(newConfig: SliceConfig) {
-        _config.value = newConfig
+    /** Applies a [change] the user made, to the open model and to the ones after it. */
+    private fun updateConfig(change: (SliceConfig) -> SliceConfig) {
+        _config.value = change(_config.value)
+        val newConfig = change(ownConfig)
+        ownConfig = newConfig
         prefs
             .edit()
             .putString("cfg_printer", newConfig.printer)

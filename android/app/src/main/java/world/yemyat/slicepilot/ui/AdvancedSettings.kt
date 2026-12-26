@@ -647,7 +647,6 @@ fun advancedSummary(config: SliceConfig): String {
 
 /** Back to "the preset decides everything": nulls are dropped from prefs and the override list. */
 private fun resetOverrides(vm: AppViewModel) {
-    val config = vm.config.value
     vm.setLayerHeight(null)
     vm.setWallLoops(null)
     vm.setTopShellLayers(null)
@@ -666,7 +665,6 @@ private fun resetOverrides(vm: AppViewModel) {
     vm.setFlushMultiplier(null)
     vm.clearFlushPairs()
     // Support stays as it was: switching it is a decision, not a default to clear.
-    vm.setSupportStyle(config.supportStyle)
 }
 
 // The value lists the slicer presets actually use. A stepper walks these instead of a free-text

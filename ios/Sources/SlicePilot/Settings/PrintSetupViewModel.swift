@@ -102,7 +102,9 @@ final class PrintSetupViewModel: ObservableObject {
 
     /// `config` - the whole `SliceConfig`. Kotlin keeps it in one `MutableStateFlow` and every override
     /// setter writes through `updateConfig`, so the Advanced sheet and the Print button can never disagree.
-    @Published var config = SliceConfig()
+    @Published private(set) var config = SliceConfig()
+    /// `config` without what the open project asks for: the user's own settings, which the next model starts from.
+    private var ownConfig = SliceConfig()
 
     // MARK: - The model and its poses (AppViewModel.kt:366-470)
 
@@ -228,7 +230,7 @@ final class PrintSetupViewModel: ObservableObject {
         printerProfiles = allPrinters
         setupQuality = defaults.string(forKey: Prefs.quality) ?? "Standard"
         setupProcess = defaults.string(forKey: Prefs.process)
-        setupPlate = defaults.string(forKey: Prefs.plate) ?? "Textured"
+        setupPlate = Self.ownPlate
         selectedNozzle = defaults.string(forKey: Prefs.nozzle) ?? "0.4"
         if defaults.object(forKey: Prefs.multiColour) != nil {
             multiColourEnabled = defaults.bool(forKey: Prefs.multiColour)
@@ -287,6 +289,7 @@ final class PrintSetupViewModel: ObservableObject {
         }
         initial.flushPairs = decodeFlushPairs(defaults.string(forKey: Prefs.flushPairs))
         config = initial
+        ownConfig = initial
 
         // Keep PrintSetupView reactive to changes on the shared Home and Printer view models
         // without duplicating any of their state.
@@ -307,6 +310,7 @@ final class PrintSetupViewModel: ObservableObject {
                 self.selectedPart = 0
                 self.modelPlates = []
                 self.selectedPlateIndex = nil
+                self.applyProjectPrintSettings(nil)
                 let vol = self.plateVolume
                 self.partsUserPlaced = false
                 if let nextMesh, nextMesh.partsForRendering.count > 1 {
@@ -340,9 +344,7 @@ final class PrintSetupViewModel: ObservableObject {
                         self.pendingInitialPlateIndex = nil
                         self.selectedPlateIndex = nil
                     }
-                    if let projSettings {
-                        self.applyProjectPrintSettings(projSettings)
-                    }
+                    self.applyProjectPrintSettings(projSettings)
                 }
             }
             .store(in: &cancellables)
@@ -569,12 +571,12 @@ final class PrintSetupViewModel: ObservableObject {
     /// sheet ends up doing across its two calls.
     func setSetupMaterial(_ option: MaterialOption?) {
         setupMaterial = option
-        var updated = config
-        updated.filament = option?.profile
-        updated.filamentColor = option?.colorHex
-        updated.filamentTrayId = option?.trayId
-        updated.filamentCanvasId = option?.canvasId
-        updateConfig(updated)
+        mutate {
+            $0.filament = option?.profile
+            $0.filamentColor = option?.colorHex
+            $0.filamentTrayId = option?.trayId
+            $0.filamentCanvasId = option?.canvasId
+        }
     }
 
     /// `setSetupQuality(tier)` - and hands the preset choice back to the tier, because the tier is what
@@ -602,6 +604,9 @@ final class PrintSetupViewModel: ObservableObject {
         UserDefaults.standard.set(plate, forKey: Prefs.plate)
     }
 
+    /// The plate the user chose. The open project can ask for another one.
+    private static var ownPlate: String { UserDefaults.standard.string(forKey: Prefs.plate) ?? "Textured" }
+
     /// `setSetupPrinter(profile)` - select natively, remember per connected printer, sync nozzle
     /// diameter, and refresh compatible processes/filaments for the new machine.
     func setSetupPrinter(_ profile: String, persistForPrinter: Bool = true) {
@@ -623,9 +628,7 @@ final class PrintSetupViewModel: ObservableObject {
             selectedNozzle = nozzle
             UserDefaults.standard.set(nozzle, forKey: Prefs.nozzle)
         }
-        var updated = config
-        updated.printer = profile
-        updateConfig(updated)
+        mutate { $0.printer = profile }
         let opts = printSetupMaterials
         if setupMaterial == nil || !opts.contains(where: { $0.key == setupMaterial?.key }) {
             setupMaterial = opts.first
@@ -738,9 +741,12 @@ final class PrintSetupViewModel: ObservableObject {
 
     // MARK: - The Advanced sheet's overrides (AppViewModel.kt:1181-1441)
 
-    /// `updateConfig(next)` - the single write path every config mutation goes through.
-    func updateConfig(_ next: SliceConfig) {
-        config = next
+    /// `updateConfig(change)` - the single write path of what the user changes, for the open model and for
+    /// the ones after it.
+    private func mutate(_ change: (inout SliceConfig) -> Void) {
+        change(&config)
+        change(&ownConfig)
+        let next = ownConfig
         let d = UserDefaults.standard
         d.set(next.supportEnabled, forKey: Prefs.supportEnabled)
         d.set(next.supportStyle, forKey: Prefs.supportStyle)
@@ -925,7 +931,7 @@ final class PrintSetupViewModel: ObservableObject {
     }
 
     func applyCustomPreset(_ preset: CustomSlicePreset) {
-        updateConfig(preset.applied(to: config))
+        mutate { $0 = preset.applied(to: $0) }
     }
 
     func deleteCustomPreset(_ preset: CustomSlicePreset) {
@@ -933,7 +939,6 @@ final class PrintSetupViewModel: ObservableObject {
     }
 
     func resetOverrides() {
-        let style = config.supportStyle
         setLayerHeight(nil)
         setWallLoops(nil)
         setTopShellLayers(nil)
@@ -951,14 +956,6 @@ final class PrintSetupViewModel: ObservableObject {
         setBedTemp(nil)
         setFlushMultiplier(nil)
         clearFlushPairs()
-        setSupportStyle(style)
-    }
-
-    /// One mutation of the config, applied through the single write path.
-    private func mutate(_ body: (inout SliceConfig) -> Void) {
-        var next = config
-        body(&next)
-        updateConfig(next)
     }
 
     // MARK: - Poses (AppViewModel.kt:366-470)
@@ -1049,9 +1046,11 @@ final class PrintSetupViewModel: ObservableObject {
         NextPlateStore.clear()
     }
 
-    /// Applies embedded `.3mf` project print settings (`AppViewModel.kt:4040`).
-    func applyProjectPrintSettings(_ ps: ProjectPrintSettings) {
-        mutate { cfg in
+    /// `applyProjectPrintSettings(ps)` - goes back to the user's own settings and puts those embedded in the
+    /// open `.3mf`, if it has any, on top. They leave with it.
+    private func applyProjectPrintSettings(_ ps: ProjectPrintSettings?) {
+        var cfg = ownConfig
+        if let ps {
             cfg.supportEnabled = ps.supportEnabled ?? false
             cfg.supportStyle = ps.supportStyle ?? "grid"
             cfg.layerHeight = ps.layerHeight
@@ -1071,14 +1070,16 @@ final class PrintSetupViewModel: ObservableObject {
             cfg.infillSpeed = ps.infillSpeed
             cfg.travelSpeed = ps.travelSpeed
         }
-        if let rawBed = ps.bedType {
+        config = cfg
+        setupPlate = Self.ownPlate
+        if let rawBed = ps?.bedType {
             if rawBed.localizedCaseInsensitiveContains("textured") {
-                setSetupPlate("Textured")
+                setupPlate = "Textured"
             } else if rawBed.localizedCaseInsensitiveContains("smooth")
                 || rawBed.localizedCaseInsensitiveContains("high temp")
                 || rawBed.localizedCaseInsensitiveContains("engineering")
                 || rawBed.localizedCaseInsensitiveContains("cool") {
-                setSetupPlate("Smooth")
+                setupPlate = "Smooth"
             }
         }
     }
@@ -1466,20 +1467,18 @@ final class PrintSetupViewModel: ObservableObject {
             while let mesh, plateFiles.count > 1, let index = plateFiles.firstIndex(where: { $0.id == id }) {
                 let parts = mesh.partsForRendering
                 let left = plateFiles.filter { $0.id != id }
-                let (filaments, change) = await Task.detached(priority: .userInitiated) {
+                let (filaments, change, settings) = await Task.detached(priority: .userInitiated) {
                     let filaments = PlateFilaments(left)
                     return (
                         filaments,
-                        PlateMesh.rebuild(parts, files: filaments.sources(left)) { PartCopies.index($0, afterRemoving: index) }
+                        PlateMesh.rebuild(parts, files: filaments.sources(left)) { PartCopies.index($0, afterRemoving: index) },
+                        ProjectSettingsReader.read(url: URL(fileURLWithPath: left[0].path))
                     )
                 }.value
                 if Task.isCancelled { return }
                 if self.mesh != mesh { continue }
                 closeUpPlate(without: index, filaments: filaments, change: change)
-                guard index == 0 else { return }
-                let first = URL(fileURLWithPath: plateFiles[0].path)
-                let settings = await Task.detached(priority: .userInitiated) { ProjectSettingsReader.read(url: first) }.value
-                if let settings, !Task.isCancelled { applyProjectPrintSettings(settings) }
+                if index == 0 { applyProjectPrintSettings(settings) }
                 return
             }
         }
