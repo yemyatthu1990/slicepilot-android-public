@@ -247,6 +247,7 @@
 "Could not start local sign-in callback listener." = "Impossible de démarrer l'écoute locale du retour de connexion.";
 "Could not start slicer" = "Impossible de démarrer le trancheur";
 "Couldn't add %@. The plate is unchanged." = "Impossible d'ajouter %1$@. Le plateau reste inchangé.";
+"Couldn't add: %@" = "Impossible d'ajouter : %@";
 "Couldn't authenticate with PrusaLink at %@:%lld. Check IP and password/API key." = "Impossible de s'authentifier auprès de PrusaLink à %@:%lld. Vérifiez l'IP et le mot de passe/la clé API.";
 "Couldn't compute the volumes for these filaments." = "Impossible de calculer les volumes pour ces filaments.";
 "Couldn't connect to Bambu Lab on %@:%lld (%@)." = "Impossible de se connecter à Bambu Lab sur %@:%lld (%@).";
@@ -635,6 +636,7 @@
 "No results found" = "Aucun résultat";
 "No results." = "Aucun résultat.";
 "No room for another copy" = "Pas de place pour une autre copie";
+"No room on the plate, skipped for now: %@" = "Pas de place sur le plateau, ignoré pour l'instant : %@";
 "None" = "Aucun";
 "Not now" = "Pas maintenant";
 "Not set" = "Non défini";

@@ -156,6 +156,12 @@ final class PrintSetupViewModel: ObservableObject {
     private var joiningPaths: [String] = []
     /// The build plates and print settings of the first file being read.
     @Published private var readTask: Task<Void, Never>?
+    /// Files picked in one go that are not on the plate yet, the one that goes first in front.
+    private var pickedTogether: [URL] = []
+    /// Opening the first of `pickedTogether`; the others follow once it is on the plate.
+    private var openingTask: Task<Void, Never>?
+    /// How the models did that are joining the plate now.
+    private var plateReport = PlateReport()
     /// Models that came in while `sliceOnScreen`.
     private var waitingModels: [URL] = []
     /// True while a slice of the plate is on screen; false closes it. A model that comes in meanwhile waits:
@@ -1308,6 +1314,7 @@ final class PrintSetupViewModel: ObservableObject {
     func addModel(_ url: URL) {
         let file = keepForPlate(url)
         joiningPaths.append(file.path)
+        plateReport.asked = max(plateReport.asked, joiningPaths.count)
         addingToPlate = false
         if sliceOnScreen {
             waitingModels.append(file)
@@ -1316,13 +1323,67 @@ final class PrintSetupViewModel: ObservableObject {
         }
     }
 
+    /// `onModelsPicked` - files picked in one go, for one plate: the first is opened in place of what is there
+    /// and the others join it, or all of them join the plate when they were picked for it. `leftOut` names
+    /// what was picked along with them but is no model, or could not be read.
+    func openTogether(_ files: [URL], leftOut: [String], toPlate: Bool) {
+        openingTask?.cancel()
+        pickedTogether = []
+        for file in files { pickedTogether.append(keepForPlate(file)) }
+        plateReport = PlateReport(asked: files.count + leftOut.count, notAdded: leftOut)
+        let adding = toPlate && canAddToPlate
+        FirebaseTelemetry.logEvent(
+            "models_picked_together",
+            parameters: ["models": String(files.count), "left_out": String(leftOut.count), "to_plate": String(adding)]
+        )
+        if pickedTogether.isEmpty || adding {
+            addPickedModels()
+            return
+        }
+        openingTask = Task {
+            // One that can't be read leaves its place to the next.
+            while let first = pickedTogether.first {
+                home.selectModel(at: first)
+                // Until they are all there, print setup has something to wait for.
+                if pickedTogether.count > 1 { addingModel = pickedTogether[1].deletingPathExtension().lastPathComponent }
+                await home.loading?.value
+                if Task.isCancelled { return }
+                guard home.modelPath == first.path else {
+                    // Another model was opened in the meantime, or this one was discarded.
+                    pickedTogether = []
+                    return
+                }
+                pickedTogether.removeFirst()
+                if !plateFiles.isEmpty { break }
+                plateReport.notAdded.append(first.lastPathComponent)
+            }
+            addPickedModels()
+        }
+    }
+
+    private func addPickedModels() {
+        let files = pickedTogether
+        pickedTogether = []
+        for file in files { addModel(file) }
+        if files.isEmpty { tellPlateReport() }
+    }
+
+    private func tellPlateReport() {
+        if let message = plateReport.message { printerVM.cloudMessage = message }
+        plateReport = PlateReport()
+    }
+
     /// The file at `url` can't be added. The plate stays as it is, and so does the search for another model.
     func refuseModel(_ url: URL) {
+        trackRefused(url)
+        printerVM.cloudMessage = String(localized: "Couldn't add \(url.lastPathComponent). The plate is unchanged.")
+    }
+
+    private func trackRefused(_ url: URL) {
         FirebaseTelemetry.logEvent(
             "model_add_failed",
             parameters: ["format": url.pathExtension.lowercased(), "models": String(plateFiles.count)]
         )
-        printerVM.cloudMessage = String(localized: "Couldn't add \(url.lastPathComponent). The plate is unchanged.")
     }
 
     private func readAddedModel(_ file: URL) {
@@ -1337,14 +1398,17 @@ final class PrintSetupViewModel: ObservableObject {
             if let read {
                 let fits = await joinPlate(read)
                 if Task.isCancelled { return }
-                if !fits {
-                    printerVM.cloudMessage = String(localized: "A plate holds \(PartCopies.maxParts) parts at most. Nothing was added.")
-                }
+                if !fits { plateReport.tooManyParts.append(file.lastPathComponent) }
             } else {
-                refuseModel(file)
+                trackRefused(file)
+                plateReport.notAdded.append(file.lastPathComponent)
             }
             joiningPaths.removeAll { $0 == file.path }
-            addingModel = nil
+            // The next one waits already: the plate is not ready in between.
+            if joiningPaths.isEmpty {
+                addingModel = nil
+                tellPlateReport()
+            }
         }
     }
 
@@ -1448,7 +1512,7 @@ final class PrintSetupViewModel: ObservableObject {
         modelFilamentInfo = filaments.info
         if wasOnePiece { moveTextStamps(to: 0) } else { renumberTextStamps(change.now) }
         if placed == nil {
-            printerVM.cloudMessage = String(localized: "\(file.title) doesn't fit next to the rest, so it's skipped for now")
+            plateReport.noRoom.append(file.title)
         }
         FirebaseTelemetry.logEvent(
             "model_added_to_plate",
@@ -1588,7 +1652,8 @@ final class PrintSetupViewModel: ObservableObject {
     }
 
     private func moveToPlateFolder(_ file: URL) -> URL {
-        let inUse = plateFiles.map(\.path) + joiningPaths + [home.modelPath, nextPlateAfterPrint?.modelPath].compactMap { $0 }
+        let inUse = plateFiles.map(\.path) + joiningPaths + pickedTogether.map(\.path)
+            + [home.modelPath, nextPlateAfterPrint?.modelPath].compactMap { $0 }
         // The slicer is handed the added models one per line.
         let name = file.lastPathComponent.components(separatedBy: .newlines).joined(separator: " ")
         var number = 0

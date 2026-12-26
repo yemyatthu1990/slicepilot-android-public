@@ -247,6 +247,7 @@
 "Could not start local sign-in callback listener." = "No se pudo iniciar el receptor local de inicio de sesión.";
 "Could not start slicer" = "No se pudo iniciar el laminador";
 "Couldn't add %@. The plate is unchanged." = "No se pudo añadir %1$@. La placa no ha cambiado.";
+"Couldn't add: %@" = "No se pudo añadir: %@";
 "Couldn't authenticate with PrusaLink at %@:%lld. Check IP and password/API key." = "No se pudo autenticar con PrusaLink en %@:%lld. Comprueba la IP y la contraseña/clave API.";
 "Couldn't compute the volumes for these filaments." = "No se pudieron calcular los volúmenes para estos filamentos.";
 "Couldn't connect to Bambu Lab on %@:%lld (%@)." = "No se pudo conectar con Bambu Lab en %@:%lld (%@).";
@@ -635,6 +636,7 @@
 "No results found" = "Sin resultados";
 "No results." = "Sin resultados.";
 "No room for another copy" = "No queda sitio para otra copia";
+"No room on the plate, skipped for now: %@" = "Sin sitio en la placa, se omite por ahora: %@";
 "None" = "Ninguno";
 "Not now" = "Ahora no";
 "Not set" = "Sin definir";

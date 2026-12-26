@@ -1161,6 +1161,8 @@
     <string name="vm_model_not_added">Impossible d\'ajouter %1$s. Le plateau reste inchangé.</string>
     <string name="vm_no_room_for_model">%1$s ne tient pas à côté du reste et est ignoré pour l\'instant</string>
     <string name="vm_too_many_parts">Un plateau contient au maximum %1$d pièces. Rien n\'a été ajouté.</string>
+    <string name="vm_models_not_added">Impossible d\'ajouter : %1$s</string>
+    <string name="vm_no_room_for_models">Pas de place sur le plateau, ignoré pour l\'instant : %1$s</string>
     <string name="vm_print_started_on">Impression lancée sur %1$s</string>
     <string name="vm_speed_silent">Silencieux</string>
     <string name="vm_speed_standard">Standard</string>

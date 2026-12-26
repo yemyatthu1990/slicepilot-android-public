@@ -183,14 +183,15 @@ final class HomeViewModel: ObservableObject {
     }
 
     /// Copies a security-scoped external URL (from `UIDocumentPicker` or `.onOpenURL`) into app
-    /// temporary storage, releasing the security-scoped handle immediately.
-    func importExternalFile(from url: URL) throws -> URL {
+    /// temporary storage, releasing the security-scoped handle immediately. Files of the same name that are
+    /// needed at the same time go to a `folder` each.
+    nonisolated func importExternalFile(from url: URL, folder: String = "imported") throws -> URL {
         let accessing = url.startAccessingSecurityScopedResource()
         defer {
             if accessing { url.stopAccessingSecurityScopedResource() }
         }
         let fm = FileManager.default
-        let importDir = fm.temporaryDirectory.appendingPathComponent("imported", isDirectory: true)
+        let importDir = fm.temporaryDirectory.appendingPathComponent(folder, isDirectory: true)
         try? fm.createDirectory(at: importDir, withIntermediateDirectories: true)
         let dest = importDir.appendingPathComponent(url.lastPathComponent)
         if url.path != dest.path {

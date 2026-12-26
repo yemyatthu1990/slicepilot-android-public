@@ -1161,6 +1161,8 @@
     <string name="vm_model_not_added">Impossibile aggiungere %1$s. Il piatto è rimasto invariato.</string>
     <string name="vm_no_room_for_model">%1$s non entra accanto al resto, quindi per ora viene saltato</string>
     <string name="vm_too_many_parts">Un piatto può contenere al massimo %1$d parti. Non è stato aggiunto nulla.</string>
+    <string name="vm_models_not_added">Impossibile aggiungere: %1$s</string>
+    <string name="vm_no_room_for_models">Nessuno spazio sul piatto, per ora saltato: %1$s</string>
     <string name="vm_print_started_on">Stampa avviata su %1$s</string>
     <string name="vm_speed_silent">Silenzioso</string>
     <string name="vm_speed_standard">Standard</string>

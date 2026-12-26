@@ -432,7 +432,7 @@ private struct ScrollOffsetKey: PreferenceKey {
 struct HomeRouteDestination: View {
     let route: HomeRoute
     @ObservedObject var vm: HomeViewModel
-    var onLocalFilePicked: (URL) -> Void
+    var onLocalFilesPicked: ([URL]) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appColorScheme) private var colors
 
@@ -440,8 +440,8 @@ struct HomeRouteDestination: View {
         switch route {
         case .localFilePicker:
             LocalModelPicker(
-                onPick: { url in
-                    onLocalFilePicked(url)
+                onPick: { urls in
+                    onLocalFilesPicked(urls)
                     dismiss()
                 },
                 onCancel: { dismiss() }
@@ -497,7 +497,7 @@ struct HomeRouteDestination: View {
 
 /// The iOS counterpart of the SAF picker Android's `onPickLocalFile` opens.
 struct LocalModelPicker: UIViewControllerRepresentable {
-    let onPick: (URL) -> Void
+    let onPick: ([URL]) -> Void
     var onCancel: () -> Void = {}
 
     /// The formats the app accepts — the same set Android's picker filters to (3mf, stl, gcode).
@@ -510,7 +510,7 @@ struct LocalModelPicker: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: Self.modelTypes)
         picker.delegate = context.coordinator
-        picker.allowsMultipleSelection = false
+        picker.allowsMultipleSelection = true
         return picker
     }
 
@@ -520,17 +520,17 @@ struct LocalModelPicker: UIViewControllerRepresentable {
     }
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        var onPick: (URL) -> Void
+        var onPick: ([URL]) -> Void
         var onCancel: () -> Void
 
-        init(onPick: @escaping (URL) -> Void, onCancel: @escaping () -> Void) {
+        init(onPick: @escaping ([URL]) -> Void, onCancel: @escaping () -> Void) {
             self.onPick = onPick
             self.onCancel = onCancel
         }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            guard let url = urls.first else { return }
-            onPick(url)
+            guard !urls.isEmpty else { return }
+            onPick(urls)
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {

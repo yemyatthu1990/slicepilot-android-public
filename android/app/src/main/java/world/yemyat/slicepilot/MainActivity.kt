@@ -529,32 +529,49 @@ class MainActivity : ComponentActivity() {
         val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
 
         val modelPicker =
-            rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-                if (uri != null) {
-                    val name = queryName(this@MainActivity, uri) ?: uri.lastPathSegment.orEmpty()
-                    if (!name.endsWith(".stl", ignoreCase = true) && !name.endsWith(".3mf", ignoreCase = true)) {
-                        scope.launch {
-                            snackbarHostState.showSnackbar(getString(R.string.sys_only_stl_3mf))
+            rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+                if (uris.isEmpty()) return@rememberLauncherForActivityResult
+                scope.launch {
+                    val picked = ArrayList<String>()
+                    val leftOut = ArrayList<String>()
+                    var problem = R.string.sys_only_stl_3mf
+                    uris.forEachIndexed { index, uri ->
+                        val name =
+                            withContext(Dispatchers.IO) { runCatching { queryName(this@MainActivity, uri) }.getOrNull() }
+                                ?: uri.lastPathSegment.orEmpty()
+                        if (!name.endsWith(".stl", ignoreCase = true) && !name.endsWith(".3mf", ignoreCase = true)) {
+                            leftOut += name
+                            return@forEachIndexed
                         }
-                        return@rememberLauncherForActivityResult
-                    }
-                    scope.launch {
                         try {
-                            val f = withContext(Dispatchers.IO) { copyToCache(this@MainActivity, uri) }
-                            vm.onModelPicked(f.absolutePath)
+                            // Two folders can both have a "cube.stl".
+                            val folder = if (uris.size == 1) cacheDir else File(cacheDir, "picked/$index")
+                            picked +=
+                                withContext(Dispatchers.IO) {
+                                    folder.mkdirs()
+                                    copyToCache(this@MainActivity, uri, folder).absolutePath
+                                }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
                         } catch (e: Exception) {
                             android.util.Log.e("MainActivity", "Failed to import model: $uri", e)
+                            leftOut += name
                             if (isExternalUriAccessError(e)) {
                                 EventNotifier.trackEvent(
                                     "model_import_access_denied",
                                     mapOf("uri_authority" to uri.authority.orEmpty(), "error" to e.javaClass.simpleName),
                                 )
-                                snackbarHostState.showSnackbar(getString(R.string.sys_couldnt_read_file_permission))
+                                problem = R.string.sys_couldnt_read_file_permission
                             } else {
                                 EventNotifier.trackError("model_import_failed", e, mapOf("uri" to uri.toString()))
-                                snackbarHostState.showSnackbar(getString(R.string.sys_couldnt_import_file))
+                                problem = R.string.sys_couldnt_import_file
                             }
                         }
+                    }
+                    if (picked.isEmpty() && (uris.size == 1 || problem == R.string.sys_only_stl_3mf)) {
+                        snackbarHostState.showSnackbar(getString(problem))
+                    } else {
+                        vm.onModelsPicked(picked, leftOut)
                     }
                 }
             }
@@ -894,7 +911,7 @@ class MainActivity : ComponentActivity() {
         // page (which needs a printer) and send the answer to the same sheet the tabs use.
         askPrinterForModel?.let { model ->
             world.yemyat.slicepilot.ui.components.ConnectPrinterDialog(
-                modelName = File(model).name,
+                modelName = vm.askedModelName(model),
                 onConnect = {
                     vm.onConnectForPrint()
                     showConnect = true
@@ -1076,10 +1093,11 @@ class MainActivity : ComponentActivity() {
     private fun copyToCache(
         context: Context,
         uri: Uri,
+        folder: File = context.cacheDir,
     ): File {
         val rawName = runCatching { queryName(context, uri) }.getOrNull() ?: uri.lastPathSegment ?: "model"
         val safeName = sanitizeName(rawName)
-        val temp = File(context.cacheDir, "temp_${System.currentTimeMillis()}_$safeName")
+        val temp = File(folder, "temp_${System.currentTimeMillis()}_$safeName")
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 temp.outputStream().use { input.copyTo(it) }
@@ -1090,7 +1108,7 @@ class MainActivity : ComponentActivity() {
             // is not itself a 3MF package unless it contains a .model entry. Extract the first
             // inner model so ThreeMFParser isn't handed a non-3MF zip renamed to .3mf.
             if (isZip) {
-                extractWrappedModelIfNeeded(temp, context.cacheDir)?.let { extracted ->
+                extractWrappedModelIfNeeded(temp, folder)?.let { extracted ->
                     temp.delete()
                     return extracted
                 }
@@ -1104,7 +1122,7 @@ class MainActivity : ComponentActivity() {
                     if (safeName.endsWith(".stl", ignoreCase = true)) safeName else "$cleanBase.stl"
                 }
 
-            val out = File(context.cacheDir, finalName)
+            val out = File(folder, finalName)
             if (out.exists()) out.delete()
             if (!temp.renameTo(out)) {
                 temp.copyTo(out, overwrite = true)

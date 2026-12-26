@@ -247,6 +247,7 @@
 "Could not start local sign-in callback listener." = "Could not start local sign-in callback listener.";
 "Could not start slicer" = "Could not start slicer";
 "Couldn't add %@. The plate is unchanged." = "Couldn't add %@. The plate is unchanged.";
+"Couldn't add: %@" = "Couldn't add: %@";
 "Couldn't authenticate with PrusaLink at %@:%lld. Check IP and password/API key." = "Couldn't authenticate with PrusaLink at %@:%lld. Check IP and password/API key.";
 "Couldn't compute the volumes for these filaments." = "Couldn't compute the volumes for these filaments.";
 "Couldn't connect to Bambu Lab on %@:%lld (%@)." = "Couldn't connect to Bambu Lab on %@:%lld (%@).";
@@ -635,6 +636,7 @@
 "No results found" = "No results found";
 "No results." = "No results.";
 "No room for another copy" = "No room for another copy";
+"No room on the plate, skipped for now: %@" = "No room on the plate, skipped for now: %@";
 "None" = "None";
 "Not now" = "Not now";
 "Not set" = "Not set";

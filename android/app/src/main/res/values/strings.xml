@@ -1161,6 +1161,8 @@
     <string name="vm_model_not_added">Couldn\'t add %1$s. The plate is unchanged.</string>
     <string name="vm_no_room_for_model">%1$s doesn\'t fit next to the rest, so it\'s skipped for now</string>
     <string name="vm_too_many_parts">A plate holds %1$d parts at most. Nothing was added.</string>
+    <string name="vm_models_not_added">Couldn\'t add: %1$s</string>
+    <string name="vm_no_room_for_models">No room on the plate, skipped for now: %1$s</string>
     <string name="vm_print_started_on">Print started on %1$s</string>
     <string name="vm_speed_silent">Silent</string>
     <string name="vm_speed_standard">Standard</string>

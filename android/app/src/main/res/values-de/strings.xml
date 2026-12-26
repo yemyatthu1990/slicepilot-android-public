@@ -1161,6 +1161,8 @@
     <string name="vm_model_not_added">%1$s konnte nicht hinzugefügt werden. Die Platte ist unverändert.</string>
     <string name="vm_no_room_for_model">%1$s passt nicht neben den Rest und wird vorerst übersprungen</string>
     <string name="vm_too_many_parts">Auf eine Platte passen höchstens %1$d Teile. Es wurde nichts hinzugefügt.</string>
+    <string name="vm_models_not_added">Nicht hinzugefügt: %1$s</string>
+    <string name="vm_no_room_for_models">Kein Platz auf der Platte, vorerst übersprungen: %1$s</string>
     <string name="vm_print_started_on">Druck auf %1$s gestartet</string>
     <string name="vm_speed_silent">Leise</string>
     <string name="vm_speed_standard">Standard</string>

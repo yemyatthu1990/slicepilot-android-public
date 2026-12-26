@@ -162,7 +162,7 @@ struct RootView: View {
             HomeRouteDestination(
                 route: route,
                 vm: home,
-                onLocalFilePicked: { url in openExternalURL(url) }
+                onLocalFilesPicked: { urls in openPicked(urls) }
             )
         }
         .fullScreenCover(isPresented: $showHistoryGcodePreview) {
@@ -262,9 +262,35 @@ struct RootView: View {
         showHistoryGcodePreview = true
     }
 
+    /// The files from the local picker. Several share one plate: the first is opened like a single pick and
+    /// brings the print settings, the others join it. G-code is no model, so it stays out of that.
+    private func openPicked(_ urls: [URL]) {
+        let models = urls.filter { !Self.isGcode($0) }
+        guard urls.count > 1, !models.isEmpty else {
+            if let url = urls.first { openExternalURL(url) }
+            return
+        }
+        let toPlate = printSetup.addingToPlate
+        Task {
+            var files: [URL] = []
+            var leftOut = urls.filter(Self.isGcode).map(\.lastPathComponent)
+            for (index, url) in models.enumerated() {
+                let copy = await Task.detached(priority: .userInitiated) { [home] in
+                    try? home.importExternalFile(from: url, folder: "picked/\(index)")
+                }.value
+                if let copy { files.append(copy) } else { leftOut.append(url.lastPathComponent) }
+            }
+            if !files.isEmpty { openPrintSetup() }
+            printSetup.openTogether(files, leftOut: leftOut, toPlate: toPlate)
+        }
+    }
+
+    private static func isGcode(_ url: URL) -> Bool {
+        ["gcode", "gco", "g"].contains(url.pathExtension.lowercased())
+    }
+
     private func openExternalURL(_ url: URL) {
-        let ext = url.pathExtension.lowercased()
-        let isGcode = ext == "gcode" || ext == "gco" || ext == "g"
+        let isGcode = Self.isGcode(url)
         do {
             let file = try home.importExternalFile(from: url)
             if isGcode {

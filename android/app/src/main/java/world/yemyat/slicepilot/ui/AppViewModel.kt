@@ -4925,6 +4925,7 @@ class AppViewModel(
      * model on Home to undo — that is the point of asking before selecting.
      */
     fun onLaterForPrint() {
+        forgetPickedTogether()
         _askPrinterForModel.value = null
     }
 
@@ -4941,7 +4942,17 @@ class AppViewModel(
         }
         _profileOnly.value = true
         EventNotifier.trackEvent("slice_without_printer", mapOf("printer" to profile))
-        if (modelPath != model) selectModel(File(model))
+        openAskedModel(model)
+    }
+
+    /** The printer question for [path] is answered: open it, and whatever was picked along with it. */
+    private fun openAskedModel(path: String) {
+        val together = pickedTogether.takeIf { it.firstOrNull()?.absolutePath == path }
+        if (together != null) {
+            openTogether(together)
+            return
+        }
+        if (modelPath != path) selectModel(File(path))
         openPrintSetup()
     }
 
@@ -5001,8 +5012,7 @@ class AppViewModel(
         val model = printSetupQueuedFor ?: return
         if (selectedPrinter == null) return
         printSetupQueuedFor = null
-        if (modelPath != model) selectModel(File(model))
-        openPrintSetup()
+        openAskedModel(model)
     }
 
     fun openSlice() {
@@ -5604,27 +5614,11 @@ class AppViewModel(
         path: String,
         toPlate: Boolean = _addingToPlate.value,
     ) {
-        var file = File(path)
         val adding = toPlate && _plateFiles.value.isNotEmpty()
-        if (!file.exists()) {
-            if (adding) refuseModel(file) else reportUnsupportedFormat(file.name)
-            return
-        }
-
-        var ext = file.extension.lowercase()
-        val isZip = ModelParser.isZip(file)
-        if (isZip && ext != "3mf") {
-            val target = File(file.parentFile, "${file.nameWithoutExtension}.3mf")
-            if (file.renameTo(target)) file = target
-            ext = "3mf"
-        } else if (!isZip && ext != "stl" && ext != "3mf") {
-            val target = File(file.parentFile, "${file.nameWithoutExtension}.stl")
-            if (file.renameTo(target)) file = target
-            ext = "stl"
-        }
-
-        if (ext != "stl" && ext != "3mf") {
-            if (adding) refuseModel(file) else reportUnsupportedFormat(file.name)
+        val file = asModelFile(File(path))
+        if (file == null) {
+            val name = File(path)
+            if (adding) refuseModel(name) else reportUnsupportedFormat(name.name)
             return
         }
 
@@ -5640,13 +5634,113 @@ class AppViewModel(
         openPrintSetup()
     }
 
+    /** [picked] under a name that says what is in it, or null when it is gone. */
+    private fun asModelFile(picked: File): File? {
+        if (!picked.exists()) return null
+        var file = picked
+        val ext = file.extension.lowercase()
+        val isZip = ModelParser.isZip(file)
+        if (isZip && ext != "3mf") {
+            val target = File(file.parentFile, "${file.nameWithoutExtension}.3mf")
+            if (file.renameTo(target)) file = target
+        } else if (!isZip && ext != "stl" && ext != "3mf") {
+            val target = File(file.parentFile, "${file.nameWithoutExtension}.stl")
+            if (file.renameTo(target)) file = target
+        }
+        return file
+    }
+
+    /**
+     * Files picked in one go, for one plate: the first is opened like a single pick and brings the
+     * print settings, the others join it - or all of them join the plate while [addingToPlate].
+     * [leftOut] names what was picked along with them but is no model, or could not be read.
+     */
+    fun onModelsPicked(
+        paths: List<String>,
+        leftOut: List<String> = emptyList(),
+        toPlate: Boolean = _addingToPlate.value,
+    ) {
+        if (paths.size + leftOut.size < 2) {
+            paths.firstOrNull()?.let { onModelPicked(it, toPlate) }
+            return
+        }
+        val adding = toPlate && _plateFiles.value.isNotEmpty()
+        forgetPickedTogether()
+        EventNotifier.trackEvent("models_picked_together", mapOf("models" to paths.size, "left_out" to leftOut.size, "to_plate" to adding))
+        for (path in paths) asModelFile(File(path))?.let { pickedTogether += keepForPlate(it) }
+        val files = pickedTogether
+        plateReport = PlateReport(paths.size + leftOut.size, notAdded = leftOut)
+        when {
+            files.isEmpty() -> tellPlateReport()
+
+            adding -> {
+                pickedTogether = emptyList()
+                files.forEach(::addModel)
+            }
+
+            selectedPrinter == null || _config.value.printer == null -> _askPrinterForModel.value = files.first().absolutePath
+
+            else -> openTogether(files)
+        }
+    }
+
+    /** Files picked in one go that are not on the plate yet, the one that goes first in front. */
+    private var pickedTogether = emptyList<File>()
+
+    /** Opening the first of [pickedTogether]; the others follow once it is on the plate. */
+    private var openingJob: Job? = null
+
+    private fun forgetPickedTogether() {
+        openingJob?.cancel()
+        openingJob = null
+        val files = pickedTogether
+        pickedTogether = emptyList()
+        plateReport = PlateReport()
+        files.filter { it.absolutePath != modelPath }.forEach { deleteImported(it.absolutePath) }
+    }
+
+    /** Opens the first of [files] and adds the others to it. One that can't be read leaves its place to the next. */
+    private fun openTogether(files: List<File>) {
+        openingJob?.cancel()
+        abandonSlice()
+        openingJob =
+            viewModelScope.launch {
+                while (pickedTogether.isNotEmpty()) {
+                    val first = pickedTogether.first()
+                    loadModel(first)
+                    // Until they are all there, print setup has something to wait for.
+                    pickedTogether.getOrNull(1)?.let { _addingModel.value = AddingModel(it.nameWithoutExtension) }
+                    openPrintSetup()
+                    loadJob?.join()
+                    pickedTogether = pickedTogether - first
+                    if (_plateFiles.value.isNotEmpty()) break
+                    plateReport = plateReport.copy(notAdded = plateReport.notAdded + first.name)
+                }
+                val others = pickedTogether
+                pickedTogether = emptyList()
+                others.forEach(::addModel)
+                if (others.isEmpty()) tellPlateReport()
+            }
+    }
+
+    /** What the user is asked about when the printer for [path] is missing: its name, and how many came with it. */
+    fun askedModelName(path: String): String {
+        val together = pickedTogether.takeIf { it.firstOrNull()?.absolutePath == path } ?: listOf(File(path))
+        return PlateReport.shortList(together.map { it.name })
+    }
+
     /**
      * Make [file] the model the app works on: Home shows it (the only sign of a successful
      * import is a small preview — feedback was "not clear if the file uploaded or not") and
      * the preview parse starts. Only called once a printer to print it on is settled on.
      */
     private fun selectModel(picked: File) {
+        forgetPickedTogether()
         abandonSlice()
+        loadModel(picked)
+    }
+
+    private fun loadModel(picked: File) {
         resetModelTransform()
         clearTextStamps()
         _modelError.value = null
@@ -5818,6 +5912,14 @@ class AppViewModel(
     /** Files being read by [addModel], which nothing may overwrite either (see [keepForPlate]). */
     private val joiningPaths = ArrayList<String>()
 
+    /** How the models did that are joining the plate now. */
+    private var plateReport = PlateReport()
+
+    private fun tellPlateReport() {
+        plateReport.message()?.let { _cloudMessage.value = it }
+        plateReport = PlateReport()
+    }
+
     private fun stopAddingModels() {
         plateJobs.forEach { it.cancel() }
         plateJobs = emptyList()
@@ -5846,6 +5948,7 @@ class AppViewModel(
     private fun addModel(picked: File) {
         val file = keepForPlate(picked)
         joiningPaths += file.absolutePath
+        plateReport = plateReport.copy(asked = maxOf(plateReport.asked, joiningPaths.size))
         _addingToPlate.value = false
         if (_addingModel.value == null) _addingModel.value = AddingModel(file.nameWithoutExtension)
         openPrintSetup()
@@ -5860,23 +5963,35 @@ class AppViewModel(
                 if (mesh.positions.isEmpty() || !mesh.hasFiniteBounds) throw IOException("nothing to print in it")
                 val added = PlateFile(file.absolutePath, mesh, readFilaments(file, mesh), readPlates(file, mesh))
                 if (!joinPlate(added)) {
-                    _cloudMessage.value = AppStrings.get(R.string.vm_too_many_parts, PartCopies.MAX_PARTS)
+                    plateReport = plateReport.copy(tooManyParts = plateReport.tooManyParts + file.name)
                     deleteImported(file.absolutePath)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
-                refuseModel(file, t)
+                trackRefused(file, t)
+                plateReport = plateReport.copy(notAdded = plateReport.notAdded + file.name)
+                deleteImported(file.absolutePath)
             }
             joiningPaths -= file.absolutePath
-            _addingModel.value = null
+            // The next one waits already: the plate is not ready in between.
+            if (joiningPaths.isEmpty()) {
+                _addingModel.value = null
+                tellPlateReport()
+            }
         }
     }
 
     /** [file] can't be added. The plate stays as it is, and so does the search for another model. */
-    private fun refuseModel(
+    private fun refuseModel(file: File) {
+        trackRefused(file, null)
+        _cloudMessage.value = AppStrings.get(R.string.vm_model_not_added, file.name)
+        deleteImported(file.absolutePath)
+    }
+
+    private fun trackRefused(
         file: File,
-        reason: Throwable? = null,
+        reason: Throwable?,
     ) {
         val details = mapOf("format" to file.extension.lowercase(), "models" to _plateFiles.value.size)
         if (reason != null) {
@@ -5884,8 +5999,6 @@ class AppViewModel(
         } else {
             EventNotifier.trackEvent("model_add_rejected", details)
         }
-        _cloudMessage.value = AppStrings.get(R.string.vm_model_not_added, file.name)
-        deleteImported(file.absolutePath)
     }
 
     /** Adds [file] to the plate. False, and nothing changes, when that makes more pieces than one print can hold. */
@@ -5963,7 +6076,7 @@ class AppViewModel(
         if (!wasMultiColour && filaments.info?.isMultiColour == true) _multiColourEnabled.value = amsCapablePrinter()
         if (wasOnePiece) moveTextStamps { 0 } else renumberTextStamps(change.moved)
         if (placed == null) {
-            _cloudMessage.value = AppStrings.get(R.string.vm_no_room_for_model, files.last().title)
+            plateReport = plateReport.copy(noRoom = plateReport.noRoom + files.last().title)
         }
         EventNotifier.trackEvent(
             "model_added_to_plate",
@@ -6103,7 +6216,8 @@ class AppViewModel(
     }
 
     private fun moveToPlateFolder(file: File): File {
-        val inUse = _plateFiles.value.map { it.path } + joiningPaths + listOfNotNull(modelPath, _nextPlateAfterPrint.value?.modelPath)
+        val inUse = _plateFiles.value.map { it.path } + joiningPaths + pickedTogether.map { it.absolutePath } +
+                listOfNotNull(modelPath, _nextPlateAfterPrint.value?.modelPath)
         val target =
             generateSequence(0) { it + 1 }
                 .map { File(cacheDir, "plate/$it/${file.name}") }
@@ -6164,6 +6278,7 @@ class AppViewModel(
     fun clearModel(discardFiles: Boolean = false) {
         val models = (listOfNotNull(modelPath) + _plateFiles.value.map { it.path } + joiningPaths).distinct()
         val gcode = gcodePath
+        forgetPickedTogether()
         stopLoadingModel()
         stopAddingModels()
         _profileOnly.value = false

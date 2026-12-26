@@ -1161,6 +1161,8 @@
     <string name="vm_model_not_added">No se pudo añadir %1$s. La placa no ha cambiado.</string>
     <string name="vm_no_room_for_model">%1$s no cabe junto al resto, así que se omite por ahora</string>
     <string name="vm_too_many_parts">Una placa admite como máximo %1$d piezas. No se ha añadido nada.</string>
+    <string name="vm_models_not_added">No se pudo añadir: %1$s</string>
+    <string name="vm_no_room_for_models">Sin sitio en la placa, se omite por ahora: %1$s</string>
     <string name="vm_print_started_on">Impresión iniciada en %1$s</string>
     <string name="vm_speed_silent">Silencioso</string>
     <string name="vm_speed_standard">Estándar</string>

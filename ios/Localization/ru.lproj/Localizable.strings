@@ -247,6 +247,7 @@
 "Could not start local sign-in callback listener." = "Не удалось запустить локальный обработчик входа.";
 "Could not start slicer" = "Не удалось запустить слайсер";
 "Couldn't add %@. The plate is unchanged." = "Не удалось добавить %1$@. На столе ничего не изменилось.";
+"Couldn't add: %@" = "Не удалось добавить: %@";
 "Couldn't authenticate with PrusaLink at %@:%lld. Check IP and password/API key." = "Не удалось авторизоваться в PrusaLink по адресу %@:%lld. Проверьте IP и пароль/API-ключ.";
 "Couldn't compute the volumes for these filaments." = "Не удалось рассчитать объёмы для этих филаментов.";
 "Couldn't connect to Bambu Lab on %@:%lld (%@)." = "Не удалось подключиться к Bambu Lab по адресу %@:%lld (%@).";
@@ -635,6 +636,7 @@
 "No results found" = "Ничего не найдено";
 "No results." = "Ничего не найдено.";
 "No room for another copy" = "Нет места для ещё одной копии";
+"No room on the plate, skipped for now: %@" = "Нет места на столе, пока пропущено: %@";
 "None" = "Нет";
 "Not now" = "Не сейчас";
 "Not set" = "Не задано";

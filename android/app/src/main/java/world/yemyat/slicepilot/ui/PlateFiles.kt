@@ -1,6 +1,9 @@
 package world.yemyat.slicepilot.ui
 
+import world.yemyat.slicepilot.AppStrings
+import world.yemyat.slicepilot.R
 import world.yemyat.slicepilot.model.MeshData
+import world.yemyat.slicepilot.model.PartCopies
 import world.yemyat.slicepilot.model.PlateMesh
 import world.yemyat.slicepilot.model.ThreeMFPlate
 import java.io.File
@@ -18,6 +21,45 @@ data class PlateFile(
     val name: String get() = File(path).name
 
     val title: String get() = File(path).nameWithoutExtension
+}
+
+/**
+ * What to tell the user about models that went to the plate: one message for all that were picked
+ * together, because the next message takes the place of the last.
+ */
+data class PlateReport(
+    /** How many were to join the plate. */
+    val asked: Int = 0,
+    val notAdded: List<String> = emptyList(),
+    val tooManyParts: List<String> = emptyList(),
+    val noRoom: List<String> = emptyList(),
+) {
+    /** Null when all of them made it. */
+    fun message(): String? {
+        if (asked > 1) {
+            val refused = notAdded + tooManyParts
+            return listOfNotNull(
+                refused.takeIf { it.isNotEmpty() }?.let { AppStrings.get(R.string.vm_models_not_added, shortList(it)) },
+                noRoom.takeIf { it.isNotEmpty() }?.let { AppStrings.get(R.string.vm_no_room_for_models, shortList(it)) },
+            ).joinToString("\n").ifEmpty { null }
+        }
+        return when {
+            notAdded.isNotEmpty() -> AppStrings.get(R.string.vm_model_not_added, notAdded.first())
+            tooManyParts.isNotEmpty() -> AppStrings.get(R.string.vm_too_many_parts, PartCopies.MAX_PARTS)
+            noRoom.isNotEmpty() -> AppStrings.get(R.string.vm_no_room_for_model, noRoom.first())
+            else -> null
+        }
+    }
+
+    companion object {
+        private const val MAX_NAMES = 3
+
+        /** "a.stl, b.stl, c.stl +4" */
+        fun shortList(names: List<String>): String {
+            val more = names.size - MAX_NAMES
+            return names.take(MAX_NAMES).joinToString(", ") + if (more > 0) " +$more" else ""
+        }
+    }
 }
 
 /**
