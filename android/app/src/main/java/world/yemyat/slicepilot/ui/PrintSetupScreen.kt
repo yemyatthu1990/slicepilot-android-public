@@ -364,7 +364,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
         when {
             model == null -> stringResource(R.string.ps_block_pick_model)
             modelError != null -> stringResource(R.string.ps_block_file_unreadable)
-            (mesh == null && modelLoading) || addingModel != null -> stringResource(R.string.ps_block_still_reading)
+            modelLoading || addingModel != null -> stringResource(R.string.ps_block_still_reading)
             printer == null && !profileOnly -> stringResource(R.string.ps_block_pick_printer)
             !multiColourActive && material == null -> stringResource(R.string.ps_block_pick_material)
             parts.size > 1 && skipped.size >= parts.size -> stringResource(R.string.ps_block_select_part)

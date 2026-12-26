@@ -93,7 +93,7 @@ struct PrintSetupView: View {
         let blockReason: String? = {
             if vm.modelFileName == nil { return String(localized: "Pick a model to slice") }
             if vm.modelError != nil { return String(localized: "That file couldn't be opened") }
-            if vm.mesh == nil && vm.modelLoading || vm.addingModel != nil { return String(localized: "Still reading the model…") }
+            if vm.modelLoading || vm.addingModel != nil { return String(localized: "Still reading the model…") }
             // No printer connected is fine: slice on the chosen profile, save the G-code, and
             // connect when it is time to print (Android "Just slice it").
             if vm.selectedPrinter == nil && (vm.config.printer ?? "").isEmpty { return String(localized: "Pick the printer to slice for") }

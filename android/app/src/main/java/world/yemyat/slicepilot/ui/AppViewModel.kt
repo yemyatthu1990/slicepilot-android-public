@@ -4900,6 +4900,8 @@ class AppViewModel(
             modelPath?.let { _askPrinterForModel.value = it }
             return
         }
+        // A finished slice that is opened again only brings the path of its model.
+        if (_mesh.value == null && loadJob?.isActive != true) modelPath?.let { selectModel(File(it)) }
         NativeLib.nativeSelectPrinter(profile)
         val opts = printSetupMaterials()
         if (_setupMaterial.value == null || opts.none { it.key == _setupMaterial.value }) {
@@ -6732,7 +6734,7 @@ class AppViewModel(
             } catch (t: Throwable) {
                 reportModelLoadError("parse", t)
             } finally {
-                _modelLoading.value = false
+                _modelLoading.value = loadJob?.isActive == true
             }
         }
         return true

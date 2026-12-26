@@ -155,7 +155,7 @@ final class PrintSetupViewModel: ObservableObject {
     /// Files on their way to the plate, which nothing may overwrite either (see `keepForPlate`).
     private var joiningPaths: [String] = []
     /// The build plates and print settings of the first file being read.
-    private var readTask: Task<Void, Never>?
+    @Published private var readTask: Task<Void, Never>?
     /// Models that came in while `sliceOnScreen`.
     private var waitingModels: [URL] = []
     /// True while a slice of the plate is on screen; false closes it. A model that comes in meanwhile waits:
@@ -193,7 +193,7 @@ final class PrintSetupViewModel: ObservableObject {
     var modelFileName: String? {
         home.modelPath.map { URL(fileURLWithPath: $0).lastPathComponent }
     }
-    var modelLoading: Bool { home.modelLoading }
+    var modelLoading: Bool { home.modelLoading || readTask != nil }
     var modelLoadProgress: Int? { home.modelLoadProgress }
     var modelError: ModelError? { home.modelError }
     var selectedPrinter: ConnectedPrinter? { printerVM.selectedPrinter }
@@ -345,6 +345,7 @@ final class PrintSetupViewModel: ObservableObject {
                         self.selectedPlateIndex = nil
                     }
                     self.applyProjectPrintSettings(projSettings)
+                    self.readTask = nil
                 }
             }
             .store(in: &cancellables)
@@ -1372,6 +1373,7 @@ final class PrintSetupViewModel: ObservableObject {
     /// Another model took the place of everything on the plate, or it was discarded.
     private func stopAddingModels() {
         readTask?.cancel()
+        readTask = nil
         plateTasks.forEach { $0.cancel() }
         plateTasks = []
         waitingModels = []
