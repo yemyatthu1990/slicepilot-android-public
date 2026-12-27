@@ -306,6 +306,7 @@ object GcodePreviewParser {
             else if (num.isNotEmpty()) {
                 val v = num.toString().toLongOrNull() ?: return null
                 when (c) {
+                    'd' -> total += v * 86400
                     'h' -> total += v * 3600
                     'm' -> total += v * 60
                     's' -> total += v
@@ -403,6 +404,7 @@ object GcodePreviewParser {
         var hasAnchor = false
         var anchorX = 0f; var anchorY = 0f; var anchorZ = 0f
         var anchorAccumLen = 0f
+        var anchorSpeedMmS = -1f
 
         fun currentMinSegLen(): Float {
             val base =
@@ -478,7 +480,7 @@ object GcodePreviewParser {
             }
         }
 
-        fun emitSegment(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float) {
+        fun emitSegment(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, speedMmS: Float = currentSpeedMmS) {
             if (totalFloats + bufferedFloats + 54L > hardFloats) {
                 budgetExhausted = true
                 return
@@ -487,11 +489,11 @@ object GcodePreviewParser {
             val len = sqrt(dx * dx + dy * dy)
             if (len <= 1e-4f) return
             layerZ = z1
-            val bucket = speedBucketFor(currentSpeedMmS)
+            val bucket = speedBucketFor(speedMmS)
             if (bucket >= 0) {
-                if (currentSpeedMmS < minSpeedMmS) minSpeedMmS = currentSpeedMmS
-                if (currentSpeedMmS > maxSpeedMmS) maxSpeedMmS = currentSpeedMmS
-                bucketSpeedSum[bucket] += currentSpeedMmS.toDouble()
+                if (speedMmS < minSpeedMmS) minSpeedMmS = speedMmS
+                if (speedMmS > maxSpeedMmS) maxSpeedMmS = speedMmS
+                bucketSpeedSum[bucket] += speedMmS.toDouble()
                 bucketSpeedCount[bucket]++
             }
             val key = BucketKey(part, tool, bucket)
@@ -562,7 +564,8 @@ object GcodePreviewParser {
         fun flushAnchor() {
             if (!hasAnchor) return
             val segZ0 = if (abs(z - anchorZ) <= thickness * 2f) anchorZ else z
-            emitSegment(anchorX, anchorY, segZ0, x, y, z)
+            // The move that ends the line has already set its own speed.
+            emitSegment(anchorX, anchorY, segZ0, x, y, z, anchorSpeedMmS)
             hasAnchor = false
             anchorAccumLen = 0f
         }
@@ -831,8 +834,11 @@ object GcodePreviewParser {
                         }
                     }
                     if (allDigits) {
-                        flushAnchor()
-                        tool = parsedTool
+                        // Bambu printers use T1000 and T255 for "no filament".
+                        if (parsedTool in 0..254) {
+                            flushAnchor()
+                            tool = parsedTool
+                        }
                         continue
                     }
                 }
@@ -953,7 +959,8 @@ object GcodePreviewParser {
                 }
                 val extruding = hasE && if (relativeExtrusion) ne > 1e-6f else ne > e + 1e-6f
                 if (extruding) {
-                    sawExtrusionInLayer = true
+                    // Filament pushed out on the spot (priming) doesn't make a layer.
+                    if (isArc || nx != x || ny != y) sawExtrusionInLayer = true
                     sawAnyExtrusion = true
                     if (!planDone) planFromHeader()
                 }
@@ -977,6 +984,7 @@ object GcodePreviewParser {
                                 hasAnchor = true
                             }
                             anchorAccumLen += sqrt((nx - x) * (nx - x) + (ny - y) * (ny - y))
+                            anchorSpeedMmS = currentSpeedMmS
                             val dxA = nx - anchorX; val dyA = ny - anchorY
                             if (dxA * dxA + dyA * dyA >= minLen * minLen || anchorAccumLen >= minLen * 1.5f) {
                                 val segZ0 = if (abs(nz - anchorZ) <= thickness * 2f) anchorZ else nz
@@ -1055,7 +1063,8 @@ object GcodePreviewParser {
         }
 
     private fun isLayerChangeComment(trimmedUpper: String): Boolean {
-        if ("LAYER_CHANGE" in trimmedUpper || "CHANGE_LAYER" in trimmedUpper) return true
+        // `layer_change_gcode = …` is one of the settings, which Bambu files list before the first move.
+        if ("LAYER_CHANGE" in trimmedUpper || "CHANGE_LAYER" in trimmedUpper) return '=' !in trimmedUpper
         if (trimmedUpper.startsWith("LAYER:") || trimmedUpper.startsWith("LAYER ")) {
             val rest = trimmedUpper.substring(6).trim()
             return rest.isNotEmpty() && (rest[0].isDigit() || rest[0] == '-')

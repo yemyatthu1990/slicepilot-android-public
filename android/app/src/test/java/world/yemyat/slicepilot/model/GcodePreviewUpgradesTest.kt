@@ -226,4 +226,99 @@ class GcodePreviewUpgradesTest {
             f.delete()
         }
     }
+
+    @Test
+    fun `a Bambu file's purge line is no layer and its T1000 no filament`() {
+        val tmp = File.createTempFile("bambu_purge", ".gcode")
+        try {
+            tmp.writeText(
+                """
+                ; filament_colour = #FF0000;#0000FF
+                ; layer_change_gcode = ; layer num/total_layer_count
+                ; time_lapse_gcode = ; SKIPTYPE: timelapse
+                M83
+                ; FEATURE: Custom
+                T1
+                G1 X18 Y-0.9 Z0.8 F18000
+                G1 X240 E15 F1200
+                T1000
+                ; CHANGE_LAYER
+                ; Z_HEIGHT: 0.2
+                ; FEATURE: Outer wall
+                G1 X100 Y100 Z0.2 F6000
+                G1 X120 Y100 E1 F3000
+                ; CHANGE_LAYER
+                ; Z_HEIGHT: 0.4
+                ; FEATURE: Outer wall
+                G1 X100 Y100 Z0.4 F6000
+                G1 X120 Y100 E1 F3000
+                T255
+                """.trimIndent(),
+            )
+            val preview = GcodePreviewParser.parse(tmp)
+            assertEquals(2, preview.sourceLayerCount)
+            assertEquals(setOf(1), preview.layers.flatMap { layer -> layer.parts.map { it.tool } }.toSet())
+            assertEquals(100f, preview.minY, 1f)
+            assertEquals(120f, preview.maxX, 1f)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `filament pushed out on the spot before the first layer makes no layer`() {
+        val tmp = File.createTempFile("primed_start", ".gcode")
+        try {
+            tmp.writeText(
+                """
+                M83
+                G1 X10 Y10 Z0.2 F6000
+                G1 E20 F200
+                ;LAYER_CHANGE
+                ;Z:0.2
+                G1 X100 Y100 Z0.2 F6000
+                G1 X120 Y100 E1 F3000
+                ;LAYER_CHANGE
+                ;Z:0.4
+                G1 X100 Y100 Z0.4 F6000
+                G1 X120 Y100 E1 F3000
+                """.trimIndent(),
+            )
+            assertEquals(2, GcodePreviewParser.parse(tmp).sourceLayerCount)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `a print longer than a day has a time`() {
+        val tmp = File.createTempFile("long_print", ".gcode")
+        try {
+            tmp.writeText("; estimated printing time (normal mode) = 1d 1h 12m 48s\n")
+            assertEquals(90768L, GcodePreviewParser.parseStats(tmp).estimatedSeconds)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Test
+    fun `the end of a merged line keeps its own speed, not that of the travel after it`() {
+        val tmp = File.createTempFile("merged_speed", ".gcode")
+        try {
+            tmp.writeText(
+                buildString {
+                    appendLine("M83")
+                    for (layer in 1..60) {
+                        appendLine(";LAYER_CHANGE")
+                        appendLine(";TYPE:Outer wall")
+                        appendLine("G1 X10 Y10 Z${layer * 0.2} F30000")
+                        for (i in 1..41) appendLine("G1 X${10 + i * 0.3} Y10 E0.01 F6000")
+                    }
+                },
+            )
+            assertEquals(100f, GcodePreviewParser.parse(tmp, maxFloats = 40_000L).maxSpeedMmS ?: -1f, 0.1f)
+        } finally {
+            tmp.delete()
+        }
+    }
 }

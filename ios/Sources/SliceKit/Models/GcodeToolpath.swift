@@ -234,14 +234,46 @@ public enum GcodeToolpathParser {
         var hasStartMacro = false
         var malformedCoordCount = 0
 
+        // The path being drawn: its last drawn point, and the last move that came after it. Moves too short to draw
+        // on their own are collected until they add up to a line, and what is left is drawn when the path ends.
         var penDown = false
         var penX: Float = 0
         var penY: Float = 0
         var penZ: Float = 0
+        var tip = GcodeSegment(x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0, part: .outerWall, tool: 0, speedMmS: 0, width: 0, height: 0)
+        var undrawn: Float = 0
         var hasPositioned = false
+
+        func drawToTip() {
+            let isLine = undrawn > 0 && (tip.x1 != penX || tip.y1 != penY || tip.z1 != penZ)
+            undrawn = 0
+            if !isLine || totalSegments >= maxTotalSegments { return }
+            curSegments.append(
+                GcodeSegment(
+                    x0: penX, y0: penY, z0: penZ,
+                    x1: tip.x1, y1: tip.y1, z1: tip.z1,
+                    part: tip.part,
+                    tool: tip.tool,
+                    speedMmS: tip.speedMmS,
+                    width: tip.width,
+                    height: tip.height
+                )
+            )
+            presentParts.insert(tip.part)
+            if tip.speedMmS < minSpeed { minSpeed = tip.speedMmS }
+            if tip.speedMmS > maxSpeed { maxSpeed = tip.speedMmS }
+            penX = tip.x1; penY = tip.y1; penZ = tip.z1
+            totalSegments += 1
+        }
+
+        func liftPen() {
+            if penDown { drawToTip() }
+            penDown = false
+        }
 
         func clearPreLayerPurge() {
             penDown = false
+            undrawn = 0
             curSegments.removeAll(keepingCapacity: true)
             curTravels.removeAll(keepingCapacity: true)
             totalSegments = 0
@@ -257,7 +289,7 @@ public enum GcodeToolpathParser {
         }
 
         func flushLayer() {
-            penDown = false
+            liftPen()
             let hadExtrusion = sawExtrusionInLayer
             sawExtrusionInLayer = false
             if !curSegments.isEmpty {
@@ -310,37 +342,33 @@ public enum GcodeToolpathParser {
             if z1 > maxZ { maxZ = z1 }
 
             sawExtrusionInLayer = true
-            if rawLayerIndex % layerStride != 0 { penDown = false; return }
-            if dropInfill && currentPart == .infill { penDown = false; return }
-            if dropInnerWall && currentPart == .innerWall { penDown = false; return }
-            if totalSegments >= maxTotalSegments { return }
-            if !penDown || abs(x0 - penX) > 0.05 || abs(y0 - penY) > 0.05 || abs(z0 - penZ) > 0.05 {
+            if rawLayerIndex % layerStride != 0 { liftPen(); return }
+            if dropInfill && currentPart == .infill { liftPen(); return }
+            if dropInnerWall && currentPart == .innerWall { liftPen(); return }
+            if !penDown || abs(x0 - tip.x1) > 0.05 || abs(y0 - tip.y1) > 0.05 || abs(z0 - tip.z1) > 0.05 {
+                liftPen()
                 penX = x0; penY = y0; penZ = z0; penDown = true
             }
+            let clampedSpeed = feedMmS.isFinite && feedMmS > 0 ? feedMmS : 60
+            let wallHeight = min(2.0, max(0.05, currentThickness * Float(layerStride)))
+            tip = GcodeSegment(
+                x0: x0, y0: y0, z0: z0,
+                x1: x1, y1: y1, z1: z1,
+                part: currentPart,
+                tool: currentTool,
+                speedMmS: clampedSpeed,
+                width: currentWidth,
+                height: wallHeight
+            )
+            undrawn += hypot(x1 - x0, y1 - y0)
             let dx = x1 - penX
             let dy = y1 - penY
             let dz = z1 - penZ
             // Slightly coarser coalescing on organic/tree supports when LOD is elevated.
             let thresholdSq = (currentPart == .support && layerStride > 1) ? minSegLenSq * 1.6 : minSegLenSq
-            if dx * dx + dy * dy + dz * dz < thresholdSq { return }
-            let clampedSpeed = feedMmS.isFinite && feedMmS > 0 ? feedMmS : 60
-            let wallHeight = min(2.0, max(0.05, currentThickness * Float(layerStride)))
-            curSegments.append(
-                GcodeSegment(
-                    x0: penX, y0: penY, z0: penZ,
-                    x1: x1, y1: y1, z1: z1,
-                    part: currentPart,
-                    tool: currentTool,
-                    speedMmS: clampedSpeed,
-                    width: currentWidth,
-                    height: wallHeight
-                )
-            )
-            presentParts.insert(currentPart)
-            if clampedSpeed < minSpeed { minSpeed = clampedSpeed }
-            if clampedSpeed > maxSpeed { maxSpeed = clampedSpeed }
-            penX = x1; penY = y1; penZ = z1
-            totalSegments += 1
+            // A tight curl counts by the way travelled: its ends can stay close together.
+            if dx * dx + dy * dy + dz * dz < thresholdSq && undrawn * undrawn < thresholdSq * 2.25 { return }
+            drawToTip()
         }
 
         func addTravel(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float) {
@@ -395,14 +423,14 @@ public enum GcodeToolpathParser {
                         layerZ = val
                     }
                 } else if upper.hasPrefix("TYPE:") || upper.hasPrefix("FEATURE:") {
-                    penDown = false
+                    liftPen()
                     let colon = comment.firstIndex(of: ":")!
                     let kind = comment[comment.index(after: colon)...].trimmingCharacters(in: .whitespaces).lowercased()
                     inCustomStartEnd = kind.contains("custom")
                     currentPart = classifyFeature(kind)
                 } else if upper.hasPrefix(colourChange), let t = UInt8(upper.dropFirst(colourChange.count)) {
                     // The `T<n>` before it names a slot of the printer; this is the colour.
-                    penDown = false
+                    liftPen()
                     currentTool = t
                 } else if let eq = comment.firstIndex(of: "="),
                           ["FILAMENT_COLOUR", "FILAMENT_COLOR"].contains(comment[..<eq].trimmingCharacters(in: .whitespaces).uppercased()) {
@@ -508,20 +536,24 @@ public enum GcodeToolpathParser {
                     }
                 }
                 let extruded = hasE && (ne > e + 0.00001)
-                if extruded && !inCustomStartEnd && nz > 0.001 {
+                // Filament pushed out without moving (into the waste chute or the bucket beside the plate) is not part of the print.
+                let moved = abs(nx - x) > 0.0001 || abs(ny - y) > 0.0001
+                if extruded && moved && !inCustomStartEnd && nz > 0.001 {
                     if layerZ == 0 || (abs(nz - layerZ) > 0.05 && curSegments.isEmpty) {
                         layerZ = nz
                     }
                     addSegment(x0: x, y0: y, z0: z > 0 ? z : nz, x1: nx, y1: ny, z1: nz)
                     hasPositioned = true
                 } else {
-                    penDown = false
+                    liftPen()
                     if movedXY {
                         addTravel(x0: x, y0: y, z0: z > 0 ? z : nz, x1: nx, y1: ny, z1: nz)
                     }
                 }
                 if movedXY { hasPositioned = true }
-                x = nx; y = ny; z = nz; e = ne
+                x = nx; y = ny; z = nz
+                // Not added up: after about 60 m of filament a Float has no room left for a short move.
+                e = relativeExt ? 0 : ne
 
             case "G2", "G3":
                 let cw = (upperFirst == "G2")
@@ -561,7 +593,7 @@ public enum GcodeToolpathParser {
                         } else {
                             if sweep <= 0 { sweep += 2 * .pi }
                         }
-                        let steps = min(24, max(3, Int(ceil(abs(sweep) * r / 0.8))))
+                        let steps = min(24, max(3, ceil(abs(sweep) * r / 0.8).wholeNumber))
                         let startZ: Float = z > 0 ? z : nz
                         var px = x
                         var py = y
@@ -580,11 +612,13 @@ public enum GcodeToolpathParser {
                     }
                     hasPositioned = true
                 }
-                x = nx; y = ny; z = nz; e = ne
+                x = nx; y = ny; z = nz
+                e = relativeExt ? 0 : ne
 
             default:
-                if upperFirst.hasPrefix("T"), let t = UInt8(upperFirst.dropFirst()) {
-                    penDown = false
+                // T255 and T1000 are Bambu's "no filament".
+                if upperFirst.hasPrefix("T"), let t = UInt8(upperFirst.dropFirst()), t < 255 {
+                    liftPen()
                     currentTool = t
                 }
             }
