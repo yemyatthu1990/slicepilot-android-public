@@ -32,6 +32,9 @@ object StockPartSkip {
     const val END = ";PART_SKIP_END"
     private const val HEADER = ";PART_SKIP v1 "
     private const val FIRST_LAYER = 3
+
+    /** Before this layer the file still heats up and sets its temperatures, so the app waits. */
+    const val HEAT_FROM_LAYER = FIRST_LAYER - 1
     private const val MAX_HOT = 320
     private const val PARK_Y = 264
 

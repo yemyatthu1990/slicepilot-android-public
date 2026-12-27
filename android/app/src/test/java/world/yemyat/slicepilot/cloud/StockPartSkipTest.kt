@@ -1,5 +1,9 @@
 package world.yemyat.slicepilot.cloud
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -331,5 +335,41 @@ class StockPartSkipTest {
         assertEquals(before.sourceLayerCount, after.sourceLayerCount)
         assertEquals(listOf(before.minX, before.minY, before.maxX, before.maxY, before.maxZ), listOf(after.minX, after.minY, after.maxX, after.maxY, after.maxZ))
         assertFalse(before.layers.isEmpty())
+    }
+
+    /** Whether the app still waits to skip a part after the printer has reported each of [then]. */
+    private fun stillWaiting(vararg then: Triple<String, String, Int>): Boolean =
+        runBlocking {
+            val monitor = LanPrintMonitor().apply { skipCheckEveryMs = 20 }
+
+            fun report(
+                state: String,
+                file: String,
+                layer: Int,
+            ) = monitor.handlePayload("""{"method":6000,"result":{"print_status":{"state":"$state","filename":"$file","current_layer":$layer,"total_layer":12},"extruder":{"temperature":220,"target":220}}}""")
+            try {
+                monitor.start("127.0.0.1", "SN1", "")
+                report("printing", "a.gcode", 4)
+                val plan = StockPartSkip.Plan(listOf("A", "B").map { PrintObject(it, null, emptyList()) }, 220, 12)
+                val skip = async(Dispatchers.Default) { monitor.skipThroughFile(plan, "B") }
+                delay(150)
+                for ((state, file, layer) in then) {
+                    report(state, file, layer)
+                    delay(100)
+                }
+                skip.isActive.also { skip.cancel() }
+            } finally {
+                monitor.shutdown()
+            }
+        }
+
+    @Test
+    fun `gives up when the print is over, so the next one keeps all its parts`() {
+        assertTrue(stillWaiting(Triple("printing", "a.gcode", 5)))
+        assertTrue(stillWaiting(Triple("paused", "a.gcode", 5), Triple("printing", "a.gcode", 5)))
+        assertFalse(stillWaiting(Triple("cancelled", "a.gcode", 5), Triple("printing", "a.gcode", 1)))
+        assertFalse(stillWaiting(Triple("complete", "a.gcode", 12)))
+        assertFalse(stillWaiting(Triple("printing", "b.gcode", 4)))
+        assertFalse(stillWaiting(Triple("printing", "a.gcode", 0), Triple("printing", "a.gcode", 1)))
     }
 }

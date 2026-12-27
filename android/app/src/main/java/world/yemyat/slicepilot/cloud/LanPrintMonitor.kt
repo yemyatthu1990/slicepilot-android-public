@@ -1117,7 +1117,7 @@ class LanPrintMonitor(
         }
 
     /** See [StockPartSkip]. Takes until the next question in the file, plus one to four minutes. */
-    private suspend fun skipThroughFile(
+    internal suspend fun skipThroughFile(
         plan: StockPartSkip.Plan?,
         name: String,
     ): SkipResult {
@@ -1128,27 +1128,43 @@ class LanPrintMonitor(
         val job = start.filename
 
         fun running() = _status.value?.let { it.filename == job && it.state.isInProgress && it.state != PrintJobState.CONNECTING } == true
+        var layer = 0
+        var over = false
+
+        // The next print may well be the same file: its parts are not this one's.
+        fun ended() =
+            _status.value?.let {
+                it.state.isTerminal || it.state == PrintJobState.STOPPING || it.state == PrintJobState.IDLE ||
+                    (it.filename.isNotBlank() && it.filename != job) || it.currentLayer in 1 until layer
+            } == true
         var talk = StockPartSkip.Talk(plan, want)
         var missed = 0
+        var heated = false
         var heatedAt = 0L
 
         fun heat() {
+            heated = true
             heatedAt = System.nanoTime()
             setTemperature(plan.hot, null)
         }
         try {
-            heat()
             // A connection that comes back within the wait carries on; a print that ends doesn't.
             var gone = 0
             while (gone < SKIP_GONE) {
                 delay(skipCheckEveryMs)
+                over = over || ended()
+                if (over) return SkipResult.NOT_CONFIRMED
                 if (!running()) {
                     gone++
                     continue
                 }
                 gone = 0
                 requestStatus()
-                val target = _status.value?.nozzleTarget?.toInt() ?: continue
+                val now = _status.value ?: continue
+                layer = maxOf(layer, now.currentLayer)
+                if (now.state != PrintJobState.PRINTING) continue
+                if (now.currentLayer < StockPartSkip.HEAT_FROM_LAYER) continue
+                val target = now.nozzleTarget.toInt()
                 when (talk.on(target)) {
                     StockPartSkip.Talk.Step.HEAT -> heat()
                     StockPartSkip.Talk.Step.SKIPPED -> {
@@ -1162,14 +1178,14 @@ class LanPrintMonitor(
                         heat()
                     }
                     StockPartSkip.Talk.Step.NOTHING ->
-                        // The command got lost, or the file has set its own temperature since.
-                        if (!talk.talking && target != plan.hot && System.nanoTime() - heatedAt > SKIP_RESEND_NS) heat()
+                        // Not sent yet, the command got lost, or the file has set its own temperature since.
+                        if (!talk.talking && target != plan.hot && (!heated || System.nanoTime() - heatedAt > SKIP_RESEND_NS)) heat()
                 }
             }
             return SkipResult.NOT_CONFIRMED
         } finally {
             // Not after the print: that would heat a printer that nobody is using.
-            if (!talk.talking && running()) setTemperature(plan.temp, null)
+            if (heated && !over && !talk.talking && running()) setTemperature(plan.temp, null)
         }
     }
 
