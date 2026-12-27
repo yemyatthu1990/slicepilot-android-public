@@ -6010,6 +6010,12 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
                 }
             }
             store_filament_dev_value_counts(out, filament_temp_configs);
+        } else {
+            // SlicePilot: the apps slice with this config, which has one column per filament. Print looks the columns up by these
+            // numbers when the printer has several nozzles or nozzle types, and takes the first filament's where it finds none.
+            std::vector<int>& filament_self_indice = out.option<ConfigOptionInts>("filament_self_index", true)->values;
+            filament_self_indice.resize(num_filaments);
+            std::iota(filament_self_indice.begin(), filament_self_indice.end(), 1);
         }
     }
 
