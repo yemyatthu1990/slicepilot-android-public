@@ -275,7 +275,8 @@ object PartCopies {
         val here = ModelTransform(offsetX = was.offsetX, offsetY = was.offsetY)
         val authored = parts[index].copyOf == null && parts.count { it.copyOf == null } > 1 && !parts.fromSeveralFiles
         if (!authored) return here
-        val home = parts[index].poseAt(plateW, plateH)
+        val own = printed.filterTo(HashSet()) { parts[it].copyOf == null } + index
+        val home = PartPlacement.homePoses(parts, plateW, plateH, own)[index]
         return clearOfOthers(parts, poses, index, was, home, printed, plateW, plateH) ?: here
     }
 

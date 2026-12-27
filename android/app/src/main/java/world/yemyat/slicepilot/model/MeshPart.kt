@@ -147,7 +147,8 @@ internal class PackRow(
  * Three rules keep the answer honest instead of "optimistic":
  * - a single part stays centred on the plate (the behaviour every release before parts
  *   existed had, and what an STL authored around the origin needs),
- * - several parts keep the layout the file authored whenever that layout fits, and
+ * - several parts keep the layout the file authored whenever that layout fits, moved to the
+ *   middle when it was made for another plate or around another origin, and
  * - only when it does not fit do they get packed tighter — the "two small models on one
  *   3MF are too wide for the plate" complaint.
  */
@@ -185,9 +186,21 @@ object PartPlacement {
     val centeredPose: ModelTransform
         get() = ModelTransform()
 
+    /** How far (mm) a part may stick out over the plate and still count as standing on it. */
+    const val EDGE_TOLERANCE_MM = 0.05f
+
+    /** True when every part of [included] stands on a [plateW]×[plateH] plate in [poses]. */
+    fun standOnPlate(
+        parts: List<MeshPart>,
+        poses: List<ModelTransform>,
+        included: Set<Int>,
+        plateW: Float,
+        plateH: Float,
+    ): Boolean = included.all { parts[it].overhangMm(poses[it], plateW, plateH) <= EDGE_TOLERANCE_MM }
+
     /**
-     * Default poses for every part of [mesh] on a [plateW]×[plateH] plate: the authored
-     * layout when it fits, otherwise the tightest shelf packing that does.
+     * Default poses for every part of [mesh] on a [plateW]×[plateH] plate: where the file belongs
+     * on it ([homePoses]), and next to each other for parts from several files.
      */
     fun defaultPoses(
         mesh: MeshData,
@@ -195,14 +208,30 @@ object PartPlacement {
         plateH: Float,
     ): List<ModelTransform> {
         val parts = mesh.partsForRendering
-        val single = parts.size < 2
-        val authored = if (single) listOf(centeredPose) else parts.map { it.poseAt(plateW, plateH) }
-        if (single) return authored
+        if (parts.size < 2) return listOf(centeredPose)
         // Every file starts from its own origin, so side by side they would stand in one another.
         if (parts.fromSeveralFiles) return centerPartsOnPlate(parts, parts.indices.toSet(), plateW, plateH)
+        return homePoses(parts, plateW, plateH)
+    }
+
+    /**
+     * Where the parts of one file belong on a [plateW]×[plateH] plate: where the file put them. A
+     * layout made for another plate, or around another origin, moves to the middle as a whole, and
+     * only one that is too big gets packed tighter. [included] are the parts of the plate at hand:
+     * a file with several plates has them side by side.
+     */
+    fun homePoses(
+        parts: List<MeshPart>,
+        plateW: Float,
+        plateH: Float,
+        included: Set<Int> = parts.indices.toSet(),
+    ): List<ModelTransform> {
+        val authored = parts.map { it.poseAt(plateW, plateH) }
+        val own = parts.indices.filterTo(HashSet()) { parts[it].copyOf == null }
+        if (standOnPlate(parts, authored, own, plateW, plateH)) return authored
         val (w, d) = unionFootprint(parts, authored)
-        if (w <= plateW && d <= plateH) return authored
-        return packedPoses(parts, plateW, plateH) ?: authored
+        val together = if (w <= plateW && d <= plateH) included + own else included
+        return centerPartsOnPlate(parts, together, plateW, plateH)
     }
 
     /**

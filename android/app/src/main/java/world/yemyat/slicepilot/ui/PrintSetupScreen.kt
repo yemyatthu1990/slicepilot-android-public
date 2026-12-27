@@ -315,6 +315,13 @@ fun PrintSetupScreen(vm: AppViewModel) {
             }
         }
     }
+    LaunchedEffect(volume) {
+        // Another printer was picked for the model on screen: its plate, and a layout that fits it.
+        if (mesh != null) {
+            previewController.setPlateSize(volume.first / 2f, volume.second / 2f, volume.third)
+            vm.layOutParts(volume.first, volume.second)
+        }
+    }
     LaunchedEffect(modelTransform) {
         if (mesh != null) {
             previewController.setModelTransform(modelTransform.toPreviewTransform().toArray())

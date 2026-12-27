@@ -180,6 +180,30 @@ class MeshPartTest {
         assertEquals(-85f, poses[1].offsetX, 0.01f)
     }
 
+    private fun meshWith(vararg parts: MeshPart) = meshOf("").withParts(parts.toList())
+
+    @Test
+    fun aLayoutMadeForAnotherPlateMovesToTheMiddleAsAWhole() {
+        // Laid out on a 256 mm plate. It is small enough for 220 mm, where "b" stood over the edge.
+        val large = meshWith(cubePart("a", 55f, 55f), cubePart("b", 225f, 195f))
+        val poses = PartPlacement.defaultPoses(large, 220f, 220f)
+        assertArrayEquals(floatArrayOf(-85f, -70f, 85f, 70f), poses.flatMap { listOf(it.offsetX, it.offsetY) }.toFloatArray(), 0.01f)
+        assertTrue(PartPlacement.standOnPlate(large.parts, poses, setOf(0, 1), 220f, 220f))
+        // On the plate it was made for nothing moves.
+        assertEquals(-68f, PartPlacement.defaultPoses(large, 256f, 256f)[0].offsetX, 0.01f)
+        // Too wide for 180 mm like that: packed.
+        val small = PartPlacement.defaultPoses(large, 180f, 180f)
+        assertTrue(PartPlacement.standOnPlate(large.parts, small, setOf(0, 1), 180f, 180f))
+    }
+
+    @Test
+    fun aLayoutAroundItsOwnOriginMovesToTheMiddleAsAWhole() {
+        // The way most CAD programs write a 3MF: half of it stood over the corner of the plate.
+        val cad = meshWith(cubePart("a", -5f, -5f), cubePart("b", 9f, -5f))
+        val poses = PartPlacement.defaultPoses(cad, 220f, 220f)
+        assertArrayEquals(floatArrayOf(-7f, 0f, 7f, 0f), poses.flatMap { listOf(it.offsetX, it.offsetY) }.toFloatArray(), 0.01f)
+    }
+
     @Test
     fun packingRefusesAPartBiggerThanThePlate() {
         val huge = listOf(cubePart("huge", 0f, 0f, 400f))

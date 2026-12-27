@@ -364,6 +364,19 @@ class PartCopiesTest {
     }
 
     @Test
+    fun resetSendsAPartBackToWhereItStoodOnThisPlate() {
+        val moved = ModelTransform(rotZ = 45f, offsetX = 30f, offsetY = -7f)
+        // Made for a plate this one is smaller than, so the app moved the layout to the middle.
+        val wide = meshOf(part("lid", x = 60f, y = 60f), part("box", x = 245f, y = 60f, range = 1)).parts
+        val home = PartPlacement.homePoses(wide, 220f, 220f)
+        assertEquals(home[1], PartCopies.resetPose(wide, listOf(home[0], moved), 1, setOf(0, 1), 220f, 220f))
+        // The second plate of a file stands beside the first, far away from this one.
+        val plates = meshOf(part("lid", x = 100f), part("box", x = 420f, range = 1), part("pin", x = 460f, range = 2)).parts
+        val second = PartPlacement.centerPartsOnPlate(plates, setOf(1, 2), plate, plate)
+        assertEquals(second[2], PartCopies.resetPose(plates, second.dropLast(1) + moved, 2, setOf(1, 2), plate, plate))
+    }
+
+    @Test
     fun resetGoesNextToACopyThatTookThePlace() {
         val mesh = meshOf(part("lid", x = 100f, y = 100f), part("box", x = 123f, y = 100f, range = 1))
         val home = PartPlacement.defaultPoses(mesh, plate, plate)

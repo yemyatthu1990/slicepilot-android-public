@@ -203,17 +203,44 @@ class ModelPreviewView(
         halfX = (mesh.maxX - mesh.minX) / 2f
         halfY = (mesh.maxY - mesh.minY) / 2f
         halfZ = (mesh.maxZ - mesh.minZ) / 2f
+        val verts = PreviewGeometry.interleave(mesh.positions, mesh.normals)
+        baseVertices = verts
+        scene.model = MeshGeometry(verts, mesh.indices)
+        scene.modelColor = PreviewGeometry.parseColor(modelColorHex) ?: PreviewGeometry.DEFAULT_MODEL_COLOR
+        scene.plateColor = PreviewGeometry.parseColor(plateColorHex) ?: PreviewGeometry.DEFAULT_PLATE_COLOR
+        putPlateUnder(mesh, bedHalfX, bedHalfY, bedMaxZ)
+    }
+
+    /** The plate of another printer under the model on screen, which keeps its pose. */
+    fun setPlateSize(
+        bedHalfX: Float,
+        bedHalfY: Float,
+        bedMaxZ: Float,
+    ) {
+        val mesh = baseMesh
+        if (destroyed || mesh == null || scene.plate == null) return
+        if (bedHalfX == plateHalfX && bedHalfY == plateHalfY && bedMaxZ == plateMaxZ) return
+        val theta = camera.theta
+        val phi = camera.phi
+        putPlateUnder(mesh, bedHalfX, bedHalfY, bedMaxZ)
+        camera.theta = theta
+        camera.phi = phi
+        setPartPoses(partPoses, partsSkipped, selectedPart)
+        publishCamera()
+    }
+
+    private fun putPlateUnder(
+        mesh: MeshData,
+        bedHalfX: Float,
+        bedHalfY: Float,
+        bedMaxZ: Float,
+    ) {
         plateCenterX = bedHalfX
         plateCenterY = bedHalfY
         plateHalfX = bedHalfX
         plateHalfY = bedHalfY
         plateMaxZ = bedMaxZ
-        val verts = PreviewGeometry.interleave(mesh.positions, mesh.normals)
-        baseVertices = verts
-        scene.model = MeshGeometry(verts, mesh.indices)
-        scene.modelColor = PreviewGeometry.parseColor(modelColorHex) ?: PreviewGeometry.DEFAULT_MODEL_COLOR
         scene.plate = PreviewGeometry.plate(bedHalfX, bedHalfY, -0.5f, bedHalfX, bedHalfY)
-        scene.plateColor = PreviewGeometry.parseColor(plateColorHex) ?: PreviewGeometry.DEFAULT_PLATE_COLOR
         updateTransformMatrix()
         rebuildPartDraws()
         camera.frame(

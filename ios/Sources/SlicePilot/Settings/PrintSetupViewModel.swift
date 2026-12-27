@@ -647,6 +647,7 @@ final class PrintSetupViewModel: ObservableObject {
             UserDefaults.standard.set(nozzle, forKey: Prefs.nozzle)
         }
         mutate { $0.printer = profile }
+        layOutParts()
         let opts = printSetupMaterials
         if setupMaterial == nil || !opts.contains(where: { $0.key == setupMaterial?.key }) {
             setupMaterial = opts.first
@@ -989,6 +990,28 @@ final class PrintSetupViewModel: ObservableObject {
         clearPartPoses()
     }
 
+    /// A layout that hangs over the plate of the printer picked now moves to the middle as a whole, which
+    /// keeps the pieces of a file together, and is packed when there is no room for it like that.
+    /// `layOutParts(plateW, plateH)` (AppViewModel.kt)
+    private func layOutParts() {
+        let volume = plateVolume
+        guard let mesh, mesh.parts.count >= 2, let current = partPoses, current.count == mesh.parts.count else { return }
+        let printed = printedParts(mesh)
+        func stands(_ poses: [ModelTransform]) -> Bool {
+            PartPlacement.standOnPlate(mesh.parts, poses, included: printed, plateW: volume.width, plateH: volume.depth)
+        }
+        if stands(current) { return }
+        let moved = PartPlacement.centerPartsOnPlate(
+            mesh.parts, includedIndices: printed, plateW: volume.width, plateH: volume.depth, currentPoses: current
+        )
+        if stands(moved) {
+            partsUserPlaced = false
+            partPoses = moved
+        } else {
+            arrangeParts(plateW: volume.width, plateH: volume.depth)
+        }
+    }
+
     /// `arrangeParts(plateW, plateH)` (AppViewModel.kt:415)
     func arrangeParts(plateW: Float, plateH: Float) {
         guard let mesh, mesh.parts.count >= 2 else { return }
@@ -1001,6 +1024,10 @@ final class PrintSetupViewModel: ObservableObject {
         } else if !active.isEmpty && active.count < mesh.parts.count {
             partPoses = PartPlacement.packedSubsetPoses(mesh.parts, includedIndices: active, plateW: plateW, plateH: plateH, currentPoses: existing)
                 ?? PartPlacement.centerPartsOnPlate(mesh.parts, includedIndices: active, plateW: plateW, plateH: plateH, currentPoses: existing)
+        } else if let existing, existing.contains(where: { $0 != ModelTransform(offsetX: $0.offsetX, offsetY: $0.offsetY) }) {
+            // The file's own layout knows nothing of a piece the user turned or sized.
+            partPoses = PartPlacement.packedPoses(mesh.parts, plateW: plateW, plateH: plateH, currentPoses: existing)
+                ?? PartPlacement.defaultPoses(mesh, plateW: plateW, plateH: plateH)
         } else {
             partPoses = PartPlacement.defaultPoses(mesh, plateW: plateW, plateH: plateH)
         }

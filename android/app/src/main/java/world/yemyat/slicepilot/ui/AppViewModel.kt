@@ -696,9 +696,11 @@ class AppViewModel(
     }
 
     /**
-     * The layout print setup opens with: the active plate of a multi-plate file centred, or every
-     * piece laid out. A layout that is already there - coming back from a slice, or from another
-     * tab - is kept as long as it stands on this plate; moving pieces by hand is work.
+     * The layout print setup opens with, and the one for the plate of another printer: the active
+     * plate of a multi-plate file centred, or every piece laid out. A layout that is already there -
+     * coming back from a slice, or from another tab - is kept as long as it stands on this plate;
+     * moving pieces by hand is work. One that does not moves to the middle as a whole, which keeps
+     * the pieces of a file together, and is packed when there is no room for it like that.
      */
     fun layOutParts(
         plateW: Float,
@@ -707,12 +709,20 @@ class AppViewModel(
         val mesh = _mesh.value ?: return
         if (mesh.parts.size < 2) return
         val current = _partPoses.value?.takeIf { it.size == mesh.parts.size }
-        val stands =
-            current != null &&
-                printedParts(mesh).all { mesh.parts[it].overhangMm(current[it], plateW, plateH) <= 0.05f }
-        if (stands) return
-        if (_modelPlates.value.size > 1) {
-            selectModelPlate(_selectedPlateIndex.value ?: 0, plateW, plateH)
+        if (current == null) {
+            if (_modelPlates.value.size > 1) {
+                selectModelPlate(_selectedPlateIndex.value ?: 0, plateW, plateH)
+            } else {
+                arrangeParts(plateW, plateH)
+            }
+            return
+        }
+        val printed = printedParts(mesh)
+        if (PartPlacement.standOnPlate(mesh.parts, current, printed, plateW, plateH)) return
+        val moved = PartPlacement.centerPartsOnPlate(mesh.parts, printed, plateW, plateH, currentPoses = current)
+        if (PartPlacement.standOnPlate(mesh.parts, moved, printed, plateW, plateH)) {
+            partsUserPlaced = false
+            _partPoses.value = moved
         } else {
             arrangeParts(plateW, plateH)
         }

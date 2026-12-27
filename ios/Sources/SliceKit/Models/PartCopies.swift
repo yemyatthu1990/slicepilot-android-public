@@ -274,9 +274,10 @@ public enum PartCopies {
         let here = ModelTransform(offsetX: was.offsetX, offsetY: was.offsetY)
         guard parts[index].copyOf == nil, parts.filter({ $0.copyOf == nil }).count > 1, !parts.fromSeveralFiles
         else { return here }
+        let own = printed.filter { parts[$0].copyOf == nil }.union([index])
+        let home = PartPlacement.homePoses(parts, plateW: plateW, plateH: plateH, included: own)[index]
         return clearOfOthers(
-            parts, poses, index: index, was: was, pose: parts[index].poseAt(plateW: plateW, plateH: plateH),
-            printed: printed, plateW: plateW, plateH: plateH
+            parts, poses, index: index, was: was, pose: home, printed: printed, plateW: plateW, plateH: plateH
         ) ?? here
     }
 

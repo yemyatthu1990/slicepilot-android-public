@@ -281,7 +281,8 @@ struct PackRow {
 /// `MeshPart.kt:116`. Three rules keep the answer honest instead of "optimistic":
 /// - a single part stays centred on the plate (the behaviour every release before parts existed had,
 ///   and what an STL authored around the origin needs),
-/// - several parts keep the layout the file authored whenever that layout fits, and
+/// - several parts keep the layout the file authored whenever that layout fits, moved to the middle when it
+///   was made for another plate or around another origin, and
 /// - only when it does not fit do they get packed tighter - the "two small models on one 3MF are too
 ///   wide for the plate" complaint.
 public enum PartPlacement {
@@ -312,20 +313,51 @@ public enum PartPlacement {
     /// The pose that centres a part on the plate - the pre-parts behaviour. `MeshPart.kt:143`.
     public static var centeredPose: ModelTransform { ModelTransform() }
 
-    /// Default poses for every part of `mesh` on a `plateW`×`plateH` plate: the authored layout when it
-    /// fits, otherwise the tightest shelf packing that does. `MeshPart.kt:150`.
+    /// How far (mm) a part may stick out over the plate and still count as standing on it.
+    public static let edgeToleranceMm: Float = 0.05
+
+    /// True when every part of `included` stands on a `plateW`×`plateH` plate in `poses`.
+    /// `MeshPart.kt standOnPlate`.
+    public static func standOnPlate(
+        _ parts: [MeshPart],
+        _ poses: [ModelTransform],
+        included: Set<Int>,
+        plateW: Float,
+        plateH: Float
+    ) -> Bool {
+        included.allSatisfy { parts[$0].overhangMm(poses[$0], plateW: plateW, plateH: plateH) <= edgeToleranceMm }
+    }
+
+    /// Default poses for every part of `mesh` on a `plateW`×`plateH` plate: where the file belongs on it
+    /// (``homePoses(_:plateW:plateH:included:)``), and next to each other for parts from several files.
+    /// `MeshPart.kt defaultPoses`.
     public static func defaultPoses(_ mesh: MeshData, plateW: Float, plateH: Float) -> [ModelTransform] {
         let parts = mesh.partsForRendering
-        let single = parts.count < 2
-        let authored = single ? [centeredPose] : parts.map { $0.poseAt(plateW: plateW, plateH: plateH) }
-        if single { return authored }
+        if parts.count < 2 { return [centeredPose] }
         // Every file starts from its own origin, so side by side they would stand in one another.
         if parts.fromSeveralFiles {
             return centerPartsOnPlate(parts, includedIndices: Set(parts.indices), plateW: plateW, plateH: plateH)
         }
-        let f = unionFootprint(parts, authored)
-        if f.width <= plateW && f.depth <= plateH { return authored }
-        return packedPoses(parts, plateW: plateW, plateH: plateH) ?? authored
+        return homePoses(parts, plateW: plateW, plateH: plateH)
+    }
+
+    /// Where the parts of one file belong on a `plateW`×`plateH` plate: where the file put them. A layout
+    /// made for another plate, or around another origin, moves to the middle as a whole, and only one that
+    /// is too big gets packed tighter. `included` are the parts of the plate at hand (nil: all of them): a
+    /// file with several plates has them side by side. `MeshPart.kt homePoses`.
+    public static func homePoses(
+        _ parts: [MeshPart],
+        plateW: Float,
+        plateH: Float,
+        included: Set<Int>? = nil
+    ) -> [ModelTransform] {
+        let shown = included ?? Set(parts.indices)
+        let authored = parts.map { $0.poseAt(plateW: plateW, plateH: plateH) }
+        let own = Set(parts.indices.filter { parts[$0].copyOf == nil })
+        if standOnPlate(parts, authored, included: own, plateW: plateW, plateH: plateH) { return authored }
+        let size = unionFootprint(parts, authored)
+        let together = size.width <= plateW && size.depth <= plateH ? shown.union(own) : shown
+        return centerPartsOnPlate(parts, includedIndices: together, plateW: plateW, plateH: plateH)
     }
 
     /// Pack `parts` into rows across the plate, widest first, and return one pose per part in the
