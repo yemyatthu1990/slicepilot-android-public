@@ -310,7 +310,7 @@ public enum ScadCustomizer {
     }
 
     public static func formatSliderValue(_ value: Double, step: Double, isInt: Bool) -> String {
-        if isInt { return "\(Int(value.rounded()))" }
+        if isInt { return "\(value.rounded().wholeNumber)" }
         let safeStep = step > 0 ? step : 0.01
         let snapped = (value / safeStep).rounded() * safeStep
         let decs = min(4, max(1, decimalPlaces(safeStep)))

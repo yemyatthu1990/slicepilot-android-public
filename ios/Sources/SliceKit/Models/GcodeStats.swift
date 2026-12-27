@@ -193,7 +193,7 @@ public enum GcodeStatsParser {
             if ch.isNumber {
                 num.append(ch)
             } else if !num.isEmpty {
-                guard let v = Int(num) else { return nil }
+                guard let v = Int32(num).map(Int.init) else { return nil }
                 switch ch {
                 case "d": total += v * 86400
                 case "h": total += v * 3600

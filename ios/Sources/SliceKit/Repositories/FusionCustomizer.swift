@@ -167,7 +167,7 @@ public enum FusionCustomizer {
     }
 
     private static func isWhole(_ v: Double) -> Bool {
-        abs(v - floor(v + 1e-9)) < 1e-6
+        abs(v) < 1e15 && abs(v - floor(v + 1e-9)) < 1e-6
     }
 
     private static func formatNumber(_ v: Double, isInt: Bool) -> String {

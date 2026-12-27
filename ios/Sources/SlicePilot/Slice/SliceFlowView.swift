@@ -925,7 +925,7 @@ struct SliceFlowView: View {
 
     private func speedLegendBar(minSpeed: Float, maxSpeed: Float) -> some View {
         HStack(spacing: 8) {
-            Text(verbatim: "\(Int(minSpeed.rounded())) mm/s")
+            Text(verbatim: "\(minSpeed.rounded().wholeNumber) mm/s")
                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                 .foregroundStyle(colors.onSurface)
             LinearGradient(
@@ -941,7 +941,7 @@ struct SliceFlowView: View {
             )
             .frame(height: 8)
             .clipShape(Capsule())
-            Text(verbatim: "\(Int(maxSpeed.rounded())) mm/s")
+            Text(verbatim: "\(maxSpeed.rounded().wholeNumber) mm/s")
                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                 .foregroundStyle(colors.onSurface)
         }

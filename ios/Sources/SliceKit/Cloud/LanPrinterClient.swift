@@ -690,11 +690,14 @@ public enum LanStatusMerger {
     }
 
     private static func floatVal(_ any: Any?) -> Float? {
-        if let f = any as? Float { return f }
-        if let d = any as? Double { return Float(d) }
-        if let n = any as? NSNumber { return n.floatValue }
-        if let s = any as? String { return Float(s) }
-        return nil
+        let value: Float?
+        if let f = any as? Float { value = f }
+        else if let d = any as? Double { value = Float(d) }
+        else if let n = any as? NSNumber { value = n.floatValue }
+        else if let s = any as? String { value = Float(s) }
+        else { value = nil }
+        // Everything a printer reports gets turned into a whole number somewhere.
+        return value.flatMap { abs($0) < 1e9 ? $0 : nil }
     }
 }
 
