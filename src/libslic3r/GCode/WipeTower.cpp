@@ -2304,8 +2304,8 @@ WipeTower::ToolChangeResult WipeTower::tool_change(size_t tool, bool extrude_per
 	// Finds this toolchange info
 	if (tool != (unsigned int)(-1))
 	{
-		for (const auto &b : m_layer_info->tool_changes)
-			if ( b.new_tool == tool ) {
+		for (size_t i = m_layer_tool_change; i < m_layer_info->tool_changes.size(); ++i)
+			if (const auto &b = m_layer_info->tool_changes[i]; b.new_tool == tool) {
                 wipe_length = b.wipe_length;
                 wipe_depth = b.required_depth;
                 purge_volume = b.purge_volume;
@@ -2425,6 +2425,7 @@ WipeTower::ToolChangeResult WipeTower::tool_change(size_t tool, bool extrude_per
 
         writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End) + "\n");
         ++ m_num_tool_changes;
+        ++ m_layer_tool_change;
     } else
         toolchange_Unload(writer, cleaning_box, m_filpar[m_current_tool].material, m_filpar[m_current_tool].nozzle_temperature);
 
@@ -2613,8 +2614,9 @@ void WipeTower::toolchange_Unload(
             sparse_beginning_y += (m_layer_info-1)->toolchanges_depth() + m_perimeter_width;
 
         float sum_of_depths = 0.f;
-        for (const auto& tch : m_layer_info->tool_changes) {  // let's find this toolchange
-            if (tch.old_tool == m_current_tool) {
+        for (size_t i = 0; i < m_layer_info->tool_changes.size(); ++i) {  // let's find this toolchange
+            const auto& tch = m_layer_info->tool_changes[i];
+            if (i >= m_layer_tool_change && tch.old_tool == m_current_tool) {
                 sum_of_depths += tch.ramming_depth;
                 float ramming_end_y = sum_of_depths;
                 ramming_end_y -= (y_step/m_extra_spacing-m_perimeter_width) / 2.f;   // center of final ramming line
@@ -3516,8 +3518,8 @@ WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool sol
     int   nozzle_change_line_count = 0;
 
     if (new_tool != (unsigned int) (-1)) {
-        for (const auto &b : m_layer_info->tool_changes)
-            if (b.new_tool == new_tool) {
+        for (size_t i = m_layer_tool_change; i < m_layer_info->tool_changes.size(); ++i)
+            if (const auto &b = m_layer_info->tool_changes[i]; b.new_tool == new_tool) {
                 wipe_length         = b.wipe_length;
                 wipe_depth          = b.required_depth;
                 purge_volume        = b.purge_volume;
@@ -3599,6 +3601,7 @@ WipeTower::ToolChangeResult WipeTower::tool_change_new(size_t new_tool, bool sol
 
         writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End) + "\n");
         ++m_num_tool_changes;
+        ++m_layer_tool_change;
     } else
         toolchange_Unload(writer, cleaning_box, m_filpar[m_current_tool].material, m_filpar[m_current_tool].nozzle_temperature);
 
@@ -3639,8 +3642,8 @@ WipeTower::NozzleChangeResult WipeTower::ramming(int old_filament_id, int new_fi
     float nozzle_change_box_width  = m_wipe_tower_width - 2 * x_offset;
     float nozzle_change_depth      = 0.f;
     if (new_filament_id != (unsigned int) (-1)) {
-        for (const auto &b : m_layer_info->tool_changes)
-            if (b.new_tool == new_filament_id) {
+        for (size_t i = m_layer_tool_change; i < m_layer_info->tool_changes.size(); ++i)
+            if (const auto &b = m_layer_info->tool_changes[i]; b.new_tool == new_filament_id) {
                 nozzle_change_line_count = std::ceil(b.nozzle_change_length  / nozzle_change_box_width);
                 nozzle_change_depth      = b.nozzle_change_depth;
                 break;

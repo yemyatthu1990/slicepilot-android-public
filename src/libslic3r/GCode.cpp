@@ -1500,6 +1500,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 }
             }
             need_travel_after_change_filament_gcode = true;
+        } else if (!tcr.priming && new_filament_id >= 0 && gcodegen.writer().need_toolchange(new_filament_id)) {
+            // SlicePilot: a bare Tn doesn't bring the head to the tower either (Qidi printers have no macro).
+            need_travel_after_change_filament_gcode = true;
         }
 
         // The last position tracked for the head before the change G-code, in the coordinates the G-code is

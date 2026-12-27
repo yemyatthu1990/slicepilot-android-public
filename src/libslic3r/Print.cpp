@@ -5826,14 +5826,19 @@ void Print::_make_wipe_tower()
                 opt.values[i] = val;
             };
 
-            auto try_snap = [&](double rot_deg, const Polygons &obstacles) -> bool {
+            // SlicePilot: the skirt goes round the tower too. Leave room for it, as long as there is some.
+            const Flow   skirt_flow = this->skirt_flow();
+            const double skirt_room = m_config.skirt_loops.value > 0
+                ? m_config.skirt_distance.value + m_config.skirt_loops.value * skirt_flow.spacing() + skirt_flow.width() / 2
+                : 0.;
+            auto try_snap = [&](double rot_deg, const Polygons &obstacles, coord_t room = 0) -> bool {
                 Polygon local_fp = raw_footprint;
                 local_fp.rotate(Geometry::deg2rad(rot_deg));
                 const BoundingBox lbb = get_extents(local_fp);
-                const coord_t min_ax = pr.min.x() - lbb.min.x();
-                const coord_t max_ax = pr.max.x() - lbb.max.x();
-                const coord_t min_ay = pr.min.y() - lbb.min.y();
-                const coord_t max_ay = pr.max.y() - lbb.max.y();
+                const coord_t min_ax = pr.min.x() - lbb.min.x() + room;
+                const coord_t max_ax = pr.max.x() - lbb.max.x() - room;
+                const coord_t min_ay = pr.min.y() - lbb.min.y() + room;
+                const coord_t max_ay = pr.max.y() - lbb.max.y() - room;
                 if (min_ax > max_ax || min_ay > max_ay)
                     return false;
                 const BoundingBox anchor_bounds(Point(min_ax, min_ay), Point(max_ax, max_ay));
@@ -5841,8 +5846,9 @@ void Print::_make_wipe_tower()
                 const std::optional<Point> anchor = nearest_clear_wipe_tower_anchor(anchor_bounds, local_fp, obstacles, target);
                 if (!anchor.has_value())
                     return false;
-                const double nx = unscale<double>(anchor->x());
-                const double ny = unscale<double>(anchor->y());
+                // The search grows its bounds by a hair, and a tower that hair outside of the bed doesn't fit.
+                const double nx = unscale<double>(std::clamp(anchor->x(), min_ax, max_ax));
+                const double ny = unscale<double>(std::clamp(anchor->y(), min_ay, max_ay));
                 Polygon candidate = build_placed(rot_deg, nx, ny);
                 if (!fits_bed(candidate))
                     return false;
@@ -5856,7 +5862,9 @@ void Print::_make_wipe_tower()
                 return true;
             };
 
-            bool snapped = try_snap(orig_rot, excl_and_model);
+            bool snapped = skirt_room > 0. && try_snap(orig_rot, excl_and_model, scale_(skirt_room));
+            if (!snapped)
+                snapped = try_snap(orig_rot, excl_and_model);
             if (!snapped && std::abs(orig_rot) > 0.01)
                 snapped = try_snap(0.0, excl_and_model);
             if (!snapped)
@@ -5872,13 +5880,16 @@ void Print::_make_wipe_tower()
             BOOST_LOG_TRIVIAL(error) << boost::format("wipe tower footprint [%1%,%2%]-[%3%,%4%] leaves printable [%5%,%6%]-[%7%,%8%]") %
                 unscaled(fp.min.x()) % unscaled(fp.min.y()) % unscaled(fp.max.x()) % unscaled(fp.max.y()) %
                 unscaled(pr.min.x()) % unscaled(pr.min.y()) % unscaled(pr.max.x()) % unscaled(pr.max.y());
+            // A tower that fits the bed was left there because the models are in the way everywhere else.
+            if (!model_raw_polys.empty() && fp.size().x() <= pr.size().x() && fp.size().y() <= pr.size().y())
+                throw Slic3r::SlicingError(L("No room on the build plate for the prime tower next to the model. Scale or move the model, or print it with fewer colours.\n"));
             throw Slic3r::SlicingError(L("Prime tower is partially outside the printable area, and it cannot be printed.\n"));
         }
         // The cutter/purge corner is a physical obstacle — the brim must stay out like the body.
         if (!intersection(excluded_polys, Polygons{footprint}).empty())
             throw Slic3r::SlicingError(L("Prime tower is too close to an exclusion area, and collisions will be caused.\n"));
         if (overlaps_model(footprint))
-            throw Slic3r::SlicingError(L("No room on the build plate for the prime tower without overlapping the model. Move or scale the model, reduce the prime tower size, or disable the prime tower.\n"));
+            throw Slic3r::SlicingError(L("No room on the build plate for the prime tower next to the model. Scale or move the model, or print it with fewer colours.\n"));
     }
 }
 

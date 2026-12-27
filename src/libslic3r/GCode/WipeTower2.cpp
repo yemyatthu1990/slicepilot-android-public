@@ -1414,8 +1414,8 @@ WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool)
 	// Finds this toolchange info
 	if (tool != (unsigned int)(-1))
 	{
-		for (const auto &b : m_layer_info->tool_changes)
-			if ( b.new_tool == tool ) {
+		for (size_t i = m_layer_tool_change; i < m_layer_info->tool_changes.size(); ++i)
+			if (const auto &b = m_layer_info->tool_changes[i]; b.new_tool == tool) {
                 wipe_volume = b.wipe_volume;
 				wipe_area = b.required_depth;
 				purge_volume = b.purge_volume;
@@ -1509,6 +1509,7 @@ WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool)
         }
         writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End) + "\n");
         ++ m_num_tool_changes;
+        ++ m_layer_tool_change;
     } else
         toolchange_Unload(writer, cleaning_box, m_filpar[m_current_tool].material, m_filpar[m_current_tool].temperature, m_filpar[m_current_tool].temperature);
 
@@ -1562,8 +1563,8 @@ void WipeTower2::toolchange_Unload(
     const bool boundary_wipe_start = boundary_wipe_start_enabled(m_current_tool);
     float planned_ramming_depth = 0.f;
     if (boundary_wipe_start && m_layer_info != m_plan.end())
-        for (const auto& tch : m_layer_info->tool_changes)
-            if (tch.old_tool == m_current_tool) { planned_ramming_depth = tch.ramming_depth; break; }
+        for (size_t i = m_layer_tool_change; i < m_layer_info->tool_changes.size(); ++i)
+            if (const auto& tch = m_layer_info->tool_changes[i]; tch.old_tool == m_current_tool) { planned_ramming_depth = tch.ramming_depth; break; }
 
     if (do_ramming) {
         if (boundary_wipe_start)
@@ -1592,8 +1593,9 @@ void WipeTower2::toolchange_Unload(
             sparse_beginning_y += (m_layer_info-1)->toolchanges_depth() + m_perimeter_width;
 
         float sum_of_depths = 0.f;
-        for (const auto& tch : m_layer_info->tool_changes) {  // let's find this toolchange
-            if (tch.old_tool == m_current_tool) {
+        for (size_t i = 0; i < m_layer_info->tool_changes.size(); ++i) {  // let's find this toolchange
+            const auto& tch = m_layer_info->tool_changes[i];
+            if (i >= m_layer_tool_change && tch.old_tool == m_current_tool) {
                 sum_of_depths += tch.ramming_depth;
                 float ramming_end_y = sum_of_depths;
                 ramming_end_y -= (y_step/m_extra_spacing_ramming-m_perimeter_width) / 2.f;   // center of final ramming line

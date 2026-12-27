@@ -120,6 +120,7 @@ public:
 		m_z_pos 				= print_z;
 		m_layer_height			= layer_height;
 		m_depth_traversed  = 0.f;
+        m_layer_tool_change = 0;
         m_current_layer_finished = false;
         m_prev_layer_had_interface = m_current_layer_has_interface;
 
@@ -303,6 +304,9 @@ private:
 	// State of the wipe tower generator.
 	unsigned int m_num_layer_changes = 0; // Layer change counter for the output statistics.
 	unsigned int m_num_tool_changes  = 0; // Tool change change counter for the output statistics.
+    // SlicePilot: which of m_layer_info's tool changes comes next. Its filament alone doesn't tell: print layers thinner than
+    // the printer's minimum share a tower layer, and a filament can come up twice in it, each time with a purge of its own.
+    size_t m_layer_tool_change = 0;
 
 	// A fill-in direction (positive Y, negative Y) alternates with each layer.
 	wipe_shape   	m_current_shape = SHAPE_NORMAL;
