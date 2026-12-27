@@ -1477,10 +1477,41 @@ public final class PrinterViewModel: ObservableObject {
         }
     }
 
-    /// Cancels a single object mid-print on Klipper/Moonraker printers with `[exclude_object]`.
+    /// The part that the printer was asked to skip and hasn't confirmed yet.
+    @Published public private(set) var skippingPart: String?
+    /// A part that wasn't skipped, and why; for the sheet with the parts.
+    @Published public private(set) var skipPartProblem: (part: String, text: String)?
+
+    public func clearSkipPartProblem() {
+        skipPartProblem = nil
+    }
+
+    private func skipCommunityCc2Part(_ name: String, monitor: CC2LanMonitor) {
+        guard skippingPart == nil else { return }
+        skippingPart = name
+        skipPartProblem = nil
+        Task { [weak self] in
+            let result = await monitor.skipObject(name)
+            guard let self else { return }
+            self.skippingPart = nil
+            switch result {
+            case .skipped: break
+            case .refused:
+                self.skipPartProblem = (name, String(localized: "The printer refused to skip \"\(name)\". Parts can only be skipped while it is printing."))
+            case .notConfirmed:
+                self.skipPartProblem = (name, String(localized: "The printer hasn't confirmed skipping \"\(name)\" yet. Check the print, and try again if the part isn't marked as skipped."))
+            }
+        }
+    }
+
+    /// Cancels a single object mid-print on printers with Klipper's `[exclude_object]`.
     public func excludePrintObject(_ name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let printer = selectedPrinter else { return }
+        if !demoMode, printer.isLocal, let monitor = activeLanMonitor as? CC2LanMonitor {
+            skipCommunityCc2Part(trimmed, monitor: monitor)
+            return
+        }
         if var status = printStatus {
             status.excludedObjects.insert(trimmed)
             printStatus = status

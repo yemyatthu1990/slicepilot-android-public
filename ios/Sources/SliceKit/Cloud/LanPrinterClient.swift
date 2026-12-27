@@ -525,6 +525,47 @@ public enum LanStatusMerger {
         )
     }
 
+    /// Klipper reports coordinates as a list; the Centauri Carbon 2 as the text of one ("[185.8,114.1]").
+    private static func coordinates(_ value: Any?) -> [Any]? {
+        if let text = value as? String {
+            return try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [Any]
+        }
+        return value as? [Any]
+    }
+
+    /// Merges Klipper's `exclude_object` state (or the part of it that changed) into a `PrintStatus`.
+    static func mergeExcludeObject(_ eo: [String: Any], into s: inout PrintStatus) {
+        if let rawObjs = eo["objects"] as? [[String: Any]] {
+            var parsed: [PrintObject] = []
+            for item in rawObjs {
+                guard let name = ModelBrowserHTTP.stringValue(item["name"])?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !name.isEmpty
+                else { continue }
+                var center: PrintObject.Point2D? = nil
+                if let cArr = coordinates(item["center"]), cArr.count >= 2,
+                   let cx = floatVal(cArr[0]), let cy = floatVal(cArr[1]) {
+                    center = PrintObject.Point2D(x: cx, y: cy)
+                }
+                var poly: [PrintObject.Point2D] = []
+                if let pArr = coordinates(item["polygon"]) as? [[Any]] {
+                    for pt in pArr where pt.count >= 2 {
+                        if let px = floatVal(pt[0]), let py = floatVal(pt[1]) {
+                            poly.append(PrintObject.Point2D(x: px, y: py))
+                        }
+                    }
+                }
+                parsed.append(PrintObject(name: name, center: center, polygon: poly))
+            }
+            s.objects = parsed
+        }
+        if let rawExcluded = eo["excluded_objects"] as? [Any] {
+            s.excludedObjects = Set(rawExcluded.compactMap { ModelBrowserHTTP.stringValue($0) })
+        }
+        if eo.keys.contains("current_object") {
+            s.currentObject = ModelBrowserHTTP.stringValue(eo["current_object"])
+        }
+    }
+
     /// Merges a Moonraker `printer.objects.query` `status` dictionary into a `PrintStatus`.
     public static func mergeMoonrakerStatus(
         base: PrintStatus,
@@ -597,35 +638,7 @@ public enum LanStatusMerger {
             }
         }
         if let eo = status["exclude_object"] as? [String: Any] {
-            if let rawObjs = eo["objects"] as? [[String: Any]] {
-                var parsed: [PrintObject] = []
-                for item in rawObjs {
-                    guard let name = ModelBrowserHTTP.stringValue(item["name"])?.trimmingCharacters(in: .whitespacesAndNewlines),
-                          !name.isEmpty
-                    else { continue }
-                    var center: PrintObject.Point2D? = nil
-                    if let cArr = item["center"] as? [Any], cArr.count >= 2,
-                       let cx = floatVal(cArr[0]), let cy = floatVal(cArr[1]) {
-                        center = PrintObject.Point2D(x: cx, y: cy)
-                    }
-                    var poly: [PrintObject.Point2D] = []
-                    if let pArr = item["polygon"] as? [[Any]] {
-                        for pt in pArr where pt.count >= 2 {
-                            if let px = floatVal(pt[0]), let py = floatVal(pt[1]) {
-                                poly.append(PrintObject.Point2D(x: px, y: py))
-                            }
-                        }
-                    }
-                    parsed.append(PrintObject(name: name, center: center, polygon: poly))
-                }
-                s.objects = parsed
-            }
-            if let rawExcluded = eo["excluded_objects"] as? [Any] {
-                s.excludedObjects = Set(rawExcluded.compactMap { ModelBrowserHTTP.stringValue($0) })
-            }
-            if eo.keys.contains("current_object") {
-                s.currentObject = ModelBrowserHTTP.stringValue(eo["current_object"])
-            }
+            mergeExcludeObject(eo, into: &s)
         }
         if let gm = status["gcode_move"] as? [String: Any],
            let sf = floatVal(gm["speed_factor"])

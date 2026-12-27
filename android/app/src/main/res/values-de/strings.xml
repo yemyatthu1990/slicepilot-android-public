@@ -1312,4 +1312,7 @@
     <string name="ui_duration_h_m_s">%1$d h %2$d min %3$d s</string>
     <string name="ui_duration_m_s">%1$d min %2$d s</string>
     <string name="ui_duration_s">%1$d s</string>
+    <string name="skipping_part">Wird übersprungen…</string>
+    <string name="skip_part_refused">Der Drucker hat es abgelehnt, „%1$s“ zu überspringen. Teile lassen sich nur überspringen, während er druckt.</string>
+    <string name="skip_part_not_confirmed">Der Drucker hat noch nicht bestätigt, dass „%1$s“ übersprungen wird. Prüfe den Druck und versuche es erneut, wenn das Teil nicht als übersprungen markiert ist.</string>
 </resources>

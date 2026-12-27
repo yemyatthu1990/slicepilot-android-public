@@ -567,7 +567,12 @@ fun DeviceStatusScreen(
         SkipPartSheet(
             status = status,
             onExclude = { vm.excludePrintObject(it) },
-            onDismiss = { skipSheetOpen = false },
+            onDismiss = {
+                skipSheetOpen = false
+                vm.clearSkipPartProblem()
+            },
+            skipping = vm.skippingPart.collectAsState().value,
+            problem = vm.skipPartProblem.collectAsState().value,
         )
     }
     if (confirmPause) {

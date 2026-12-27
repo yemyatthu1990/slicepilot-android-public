@@ -1608,6 +1608,37 @@ class AppViewModel(
         }
     }
 
+    /** The part that the printer was asked to skip and hasn't confirmed yet. */
+    private val _skippingPart = MutableStateFlow<String?>(null)
+    val skippingPart: StateFlow<String?> = _skippingPart.asStateFlow()
+
+    /** A part that wasn't skipped, and why; for the sheet with the parts (a snackbar is hidden behind it). */
+    private val _skipPartProblem = MutableStateFlow<Pair<String, String>?>(null)
+    val skipPartProblem: StateFlow<Pair<String, String>?> = _skipPartProblem.asStateFlow()
+
+    fun clearSkipPartProblem() {
+        _skipPartProblem.value = null
+    }
+
+    private fun skipCommunityCc2Part(name: String) {
+        if (!_skippingPart.compareAndSet(null, name)) return
+        _skipPartProblem.value = null
+        viewModelScope.launch {
+            try {
+                _skipPartProblem.value =
+                    when (lanPrintMonitor.skipObject(name)) {
+                        world.yemyat.slicepilot.cloud.LanPrintMonitor.SkipResult.SKIPPED -> null
+                        world.yemyat.slicepilot.cloud.LanPrintMonitor.SkipResult.REFUSED ->
+                            name to AppStrings.get(R.string.skip_part_refused, name)
+                        world.yemyat.slicepilot.cloud.LanPrintMonitor.SkipResult.NOT_CONFIRMED ->
+                            name to AppStrings.get(R.string.skip_part_not_confirmed, name)
+                    }
+            } finally {
+                _skippingPart.value = null
+            }
+        }
+    }
+
     fun excludePrintObject(name: String) {
         if (name.isBlank()) return
         EventNotifier.trackEvent("print_object_excluded")
@@ -1616,7 +1647,7 @@ class AppViewModel(
                 cur?.copy(excludedObjects = cur.excludedObjects + name)
             }
         } else if (selectedPrinter?.isLocal == true && activeLanMonitor.supportsExcludeObject) {
-            activeLanMonitor.excludeObject(name)
+            if (activeLanMonitor === lanPrintMonitor) skipCommunityCc2Part(name) else activeLanMonitor.excludeObject(name)
         }
     }
 
@@ -6734,6 +6765,14 @@ class AppViewModel(
                                 },
                         ),
                     )
+                }
+                // The community firmware of the Centauri Carbon 2 can only skip what the file names.
+                if (selectedPrinter?.lanPrinter?.let {
+                        it.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.CC2_MQTT &&
+                            lanPrintMonitor.runsCommunityFirmware(it.serial)
+                    } == true
+                ) {
+                    appendLine("exclude_object=1")
                 }
             }
         android.util.Log.i("SliceCore", "config overrides:\n$overrides")

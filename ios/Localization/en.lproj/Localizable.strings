@@ -932,6 +932,7 @@
 "Skip this part?" = "Skip this part?";
 "Skip · use saved bed mesh" = "Skip · use saved bed mesh";
 "Skipped" = "Skipped";
+"Skipping…" = "Skipping…";
 "Skirt" = "Skirt";
 "Slice" = "Slice";
 "Slice Without a Printer" = "Slice Without a Printer";
@@ -1045,7 +1046,9 @@
 "The printer doesn't have the spools this file was sliced for, and it can't swap them for a finished file. Put them back in, or slice the model again." = "The printer doesn't have the spools this file was sliced for, and it can't swap them for a finished file. Put them back in, or slice the model again.";
 "The printer doesn't have the spools this file was sliced for. Choose which ones to print from." = "The printer doesn't have the spools this file was sliced for. Choose which ones to print from.";
 "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry." = "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry.";
+"The printer hasn't confirmed skipping \"%@\" yet. Check the print, and try again if the part isn't marked as skipped." = "The printer hasn't confirmed skipping \"%@\" yet. Check the print, and try again if the part isn't marked as skipped.";
 "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)" = "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)";
+"The printer refused to skip \"%@\". Parts can only be skipped while it is printing." = "The printer refused to skip \"%@\". Parts can only be skipped while it is printing.";
 "The printer rejected the access code. Enter the code shown on its screen." = "The printer rejected the access code. Enter the code shown on its screen.";
 "The printer rejected the print command." = "The printer rejected the print command.";
 "The printer will home all axes and probe a full bed mesh (G28 + BED_MESH_CALIBRATE). Make sure the build plate is clear before starting." = "The printer will home all axes and probe a full bed mesh (G28 + BED_MESH_CALIBRATE). Make sure the build plate is clear before starting.";

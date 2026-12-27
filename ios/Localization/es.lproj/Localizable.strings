@@ -932,6 +932,7 @@
 "Skip this part?" = "¿Omitir esta pieza?";
 "Skip · use saved bed mesh" = "Omitir · usar malla guardada";
 "Skipped" = "Omitido";
+"Skipping…" = "Omitiendo…";
 "Skirt" = "Falda";
 "Slice" = "Laminar";
 "Slice Without a Printer" = "Laminar sin impresora";
@@ -1045,7 +1046,9 @@
 "The printer doesn't have the spools this file was sliced for, and it can't swap them for a finished file. Put them back in, or slice the model again." = "La impresora no tiene las bobinas para las que se laminó este archivo y no puede cambiarlas en un archivo ya laminado. Vuelve a ponerlas o lamina el modelo de nuevo.";
 "The printer doesn't have the spools this file was sliced for. Choose which ones to print from." = "La impresora no tiene las bobinas para las que se laminó este archivo. Elige con cuáles imprimir.";
 "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry." = "La impresora tiene demasiados clientes LAN conectados. Desactiva y vuelve a activar el modo LAN en la pantalla de la impresora y reinténtalo.";
+"The printer hasn't confirmed skipping \"%@\" yet. Check the print, and try again if the part isn't marked as skipped." = "La impresora aún no ha confirmado que omite «%@». Revisa la impresión e inténtalo de nuevo si la pieza no aparece como omitida.";
 "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)" = "La impresora rechazó la conexión LAN en el puerto %lld. Cierra Anycubic Slicer Next u otras apps LAN, desactiva y vuelve a activar el modo LAN en la impresora y reinténtalo. (%@)";
+"The printer refused to skip \"%@\". Parts can only be skipped while it is printing." = "La impresora rechazó omitir «%@». Las piezas solo se pueden omitir mientras imprime.";
 "The printer rejected the access code. Enter the code shown on its screen." = "La impresora rechazó el código de acceso. Introduce el código que aparece en su pantalla.";
 "The printer rejected the print command." = "La impresora rechazó el comando de impresión.";
 "The printer will home all axes and probe a full bed mesh (G28 + BED_MESH_CALIBRATE). Make sure the build plate is clear before starting." = "La impresora hará home y calibrará la malla completa (G28 + BED_MESH_CALIBRATE). Asegúrate de despejar la cama.";

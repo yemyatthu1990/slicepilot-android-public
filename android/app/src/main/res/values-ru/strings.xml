@@ -1344,4 +1344,7 @@
     <string name="ui_duration_h_m_s">%1$d ч %2$d мин %3$d с</string>
     <string name="ui_duration_m_s">%1$d мин %2$d с</string>
     <string name="ui_duration_s">%1$d с</string>
+    <string name="skipping_part">Пропускаем…</string>
+    <string name="skip_part_refused">Принтер отказался пропустить «%1$s». Детали можно пропускать только во время печати.</string>
+    <string name="skip_part_not_confirmed">Принтер ещё не подтвердил пропуск «%1$s». Проверьте печать и повторите, если деталь не отмечена как пропущенная.</string>
 </resources>

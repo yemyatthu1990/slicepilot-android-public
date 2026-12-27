@@ -1316,6 +1316,20 @@ class LanPrintMonitorMoonraker : PrintMonitor {
             return LanPrintMonitor.latchState(raw, previous)
         }
 
+        /** Klipper reports coordinates as a list; the Centauri Carbon 2 as the text of one ("[185.8,114.1]"). */
+        private fun coordinates(
+            item: JSONObject,
+            key: String,
+        ): JSONArray? =
+            item.optJSONArray(key)
+                ?: item.optString(key).takeIf { it.startsWith("[") }?.let { runCatching { JSONArray(it) }.getOrNull() }
+
+        private fun point(xy: JSONArray): Pair<Float, Float>? {
+            val x = xy.optDouble(0).toFloat()
+            val y = xy.optDouble(1).toFloat()
+            return if (x.isFinite() && y.isFinite()) x to y else null
+        }
+
         /** Parse Klipper's `exclude_object` status object (handling partial delta updates). */
         fun parseExcludeObject(
             obj: JSONObject,
@@ -1332,21 +1346,12 @@ class LanPrintMonitorMoonraker : PrintMonitor {
                             val item = arr.optJSONObject(i) ?: continue
                             val name = item.optString("name", "").trim()
                             if (name.isEmpty()) continue
-                            val centerArr = item.optJSONArray("center")
-                            val center =
-                                if (centerArr != null && centerArr.length() >= 2) {
-                                    centerArr.optDouble(0).toFloat() to centerArr.optDouble(1).toFloat()
-                                } else {
-                                    null
-                                }
-                            val polyArr = item.optJSONArray("polygon")
+                            val center = coordinates(item, "center")?.let(::point)
+                            val polyArr = coordinates(item, "polygon")
                             val poly = mutableListOf<Pair<Float, Float>>()
                             if (polyArr != null) {
                                 for (j in 0 until polyArr.length()) {
-                                    val pt = polyArr.optJSONArray(j) ?: continue
-                                    if (pt.length() >= 2) {
-                                        poly.add(pt.optDouble(0).toFloat() to pt.optDouble(1).toFloat())
-                                    }
+                                    polyArr.optJSONArray(j)?.let(::point)?.let(poly::add)
                                 }
                             }
                             list.add(PrintObject(name = name, center = center, polygon = poly))

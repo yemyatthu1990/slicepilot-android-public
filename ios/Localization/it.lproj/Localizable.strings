@@ -932,6 +932,7 @@
 "Skip this part?" = "Saltare questa parte?";
 "Skip · use saved bed mesh" = "Salta · usa la mesh salvata";
 "Skipped" = "Saltato";
+"Skipping…" = "In corso…";
 "Skirt" = "Skirt";
 "Slice" = "Esegui slice";
 "Slice Without a Printer" = "Slicing senza stampante";
@@ -1045,7 +1046,9 @@
 "The printer doesn't have the spools this file was sliced for, and it can't swap them for a finished file. Put them back in, or slice the model again." = "La stampante non ha le bobine per cui è stato elaborato questo file e non può cambiarle in un file già pronto. Rimettile o esegui di nuovo lo slice del modello.";
 "The printer doesn't have the spools this file was sliced for. Choose which ones to print from." = "La stampante non ha le bobine per cui è stato elaborato questo file. Scegli quali usare per la stampa.";
 "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry." = "Troppi client LAN collegati alla stampante. Disattiva e riattiva la modalità LAN sullo schermo della stampante, poi riprova.";
+"The printer hasn't confirmed skipping \"%@\" yet. Check the print, and try again if the part isn't marked as skipped." = "La stampante non ha ancora confermato di saltare «%@». Controlla la stampa e riprova se la parte non risulta saltata.";
 "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)" = "La stampante ha rifiutato la connessione LAN sulla porta %lld. Chiudi Anycubic Slicer Next o altre app LAN, disattiva e riattiva la modalità LAN sulla stampante, poi riprova. (%@)";
+"The printer refused to skip \"%@\". Parts can only be skipped while it is printing." = "La stampante ha rifiutato di saltare «%@». Le parti si possono saltare solo mentre stampa.";
 "The printer rejected the access code. Enter the code shown on its screen." = "La stampante ha rifiutato il codice di accesso. Inserisci il codice mostrato sul suo schermo.";
 "The printer rejected the print command." = "La stampante ha rifiutato il comando di stampa.";
 "The printer will home all axes and probe a full bed mesh (G28 + BED_MESH_CALIBRATE). Make sure the build plate is clear before starting." = "La stampante farà home e calibrerà la mesh completa (G28 + BED_MESH_CALIBRATE). Libera il piatto prima.";

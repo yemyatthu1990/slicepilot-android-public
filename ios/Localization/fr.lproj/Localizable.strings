@@ -932,6 +932,7 @@
 "Skip this part?" = "Ignorer cette pièce ?";
 "Skip · use saved bed mesh" = "Ignorer · utiliser le maillage enregistré";
 "Skipped" = "Ignoré";
+"Skipping…" = "En cours…";
 "Skirt" = "Jupe";
 "Slice" = "Trancher";
 "Slice Without a Printer" = "Trancher sans imprimante";
@@ -1045,7 +1046,9 @@
 "The printer doesn't have the spools this file was sliced for, and it can't swap them for a finished file. Put them back in, or slice the model again." = "L'imprimante n'a pas les bobines pour lesquelles ce fichier a été tranché et ne peut pas en changer pour un fichier déjà tranché. Remettez-les en place ou tranchez à nouveau le modèle.";
 "The printer doesn't have the spools this file was sliced for. Choose which ones to print from." = "L'imprimante n'a pas les bobines pour lesquelles ce fichier a été tranché. Choisissez celles à utiliser.";
 "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry." = "Trop de clients LAN sont connectés à l'imprimante. Désactivez puis réactivez le mode LAN sur l'écran de l'imprimante, puis réessayez.";
+"The printer hasn't confirmed skipping \"%@\" yet. Check the print, and try again if the part isn't marked as skipped." = "L'imprimante n'a pas encore confirmé qu'elle ignore « %@ ». Vérifiez l'impression et réessayez si la pièce n'est pas marquée comme ignorée.";
 "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)" = "L'imprimante a refusé la connexion LAN sur le port %lld. Fermez Anycubic Slicer Next ou les autres apps LAN, désactivez puis réactivez le mode LAN sur l'imprimante, puis réessayez. (%@)";
+"The printer refused to skip \"%@\". Parts can only be skipped while it is printing." = "L'imprimante a refusé d'ignorer « %@ ». Une pièce ne peut être ignorée que pendant l'impression.";
 "The printer rejected the access code. Enter the code shown on its screen." = "L'imprimante a refusé le code d'accès. Saisissez le code affiché sur son écran.";
 "The printer rejected the print command." = "L'imprimante a refusé la commande d'impression.";
 "The printer will home all axes and probe a full bed mesh (G28 + BED_MESH_CALIBRATE). Make sure the build plate is clear before starting." = "L'imprimante va initialiser les axes et sonder un maillage complet (G28 + BED_MESH_CALIBRATE). Libérez le plateau avant.";

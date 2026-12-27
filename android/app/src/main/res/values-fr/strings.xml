@@ -1312,4 +1312,7 @@
     <string name="ui_duration_h_m_s">%1$d h %2$d min %3$d s</string>
     <string name="ui_duration_m_s">%1$d min %2$d s</string>
     <string name="ui_duration_s">%1$d s</string>
+    <string name="skipping_part">En cours…</string>
+    <string name="skip_part_refused">L\'imprimante a refusé d\'ignorer « %1$s ». Une pièce ne peut être ignorée que pendant l\'impression.</string>
+    <string name="skip_part_not_confirmed">L\'imprimante n\'a pas encore confirmé qu\'elle ignore « %1$s ». Vérifiez l\'impression et réessayez si la pièce n\'est pas marquée comme ignorée.</string>
 </resources>

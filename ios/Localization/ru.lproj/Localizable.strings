@@ -932,6 +932,7 @@
 "Skip this part?" = "Пропустить эту деталь?";
 "Skip · use saved bed mesh" = "Пропустить · сохранённая карта стола";
 "Skipped" = "Пропущено";
+"Skipping…" = "Пропускаем…";
 "Skirt" = "Юбка";
 "Slice" = "Нарезать";
 "Slice Without a Printer" = "Слайсинг без принтера";
@@ -1045,7 +1046,9 @@
 "The printer doesn't have the spools this file was sliced for, and it can't swap them for a finished file. Put them back in, or slice the model again." = "В принтере нет катушек, для которых нарезан этот файл, а в готовом файле он их сменить не может. Верните их или нарежьте модель заново.";
 "The printer doesn't have the spools this file was sliced for. Choose which ones to print from." = "В принтере нет катушек, для которых нарезан этот файл. Выберите, с каких печатать.";
 "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry." = "К принтеру подключено слишком много LAN-клиентов. Выключите и снова включите режим LAN на экране принтера и повторите попытку.";
+"The printer hasn't confirmed skipping \"%@\" yet. Check the print, and try again if the part isn't marked as skipped." = "Принтер ещё не подтвердил пропуск «%@». Проверьте печать и повторите, если деталь не отмечена как пропущенная.";
 "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)" = "Принтер отклонил LAN-подключение на порту %lld. Закройте Anycubic Slicer Next и другие LAN-приложения, выключите и снова включите режим LAN на принтере и повторите попытку. (%@)";
+"The printer refused to skip \"%@\". Parts can only be skipped while it is printing." = "Принтер отказался пропустить «%@». Детали можно пропускать только во время печати.";
 "The printer rejected the access code. Enter the code shown on its screen." = "Принтер отклонил код доступа. Введите код с его экрана.";
 "The printer rejected the print command." = "Принтер отклонил команду печати.";
 "The printer will home all axes and probe a full bed mesh (G28 + BED_MESH_CALIBRATE). Make sure the build plate is clear before starting." = "Принтер выполнит парковку осей и снимет сетку стола (G28 + BED_MESH_CALIBRATE). Освободите стол.";

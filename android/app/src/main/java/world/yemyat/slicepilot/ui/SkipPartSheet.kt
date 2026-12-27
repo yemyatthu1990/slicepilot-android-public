@@ -59,7 +59,7 @@ import androidx.compose.ui.res.stringResource
 import world.yemyat.slicepilot.R
 
 /**
- * Mid-print object cancellation sheet for Klipper/COSMOS printers running `[exclude_object]`.
+ * Mid-print object cancellation sheet for printers with Klipper's `[exclude_object]`.
  * Renders a top-down bed footprint map (when polygon/center coordinates are present) alongside
  * the list of parts so the user can identify and cancel a failed part without aborting the job.
  */
@@ -69,6 +69,9 @@ fun SkipPartSheet(
     status: PrintStatus,
     onExclude: (String) -> Unit,
     onDismiss: () -> Unit,
+    skipping: String? = null,
+    /** A part that wasn't skipped, and why. */
+    problem: Pair<String, String>? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pendingSkip by remember { mutableStateOf<PrintObject?>(null) }
@@ -139,6 +142,10 @@ fun SkipPartSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            if (problem != null && problem.first !in status.excludedObjects) {
+                Text(problem.second, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+            }
+
             val hasGeometry = status.objects.any { it.polygon.isNotEmpty() || it.center != null }
             if (hasGeometry) {
                 BrandSectionLabel(stringResource(R.string.ps_build_plate_map))
@@ -158,7 +165,7 @@ fun SkipPartSheet(
                 status.objects.forEachIndexed { idx, obj ->
                     val isExcluded = obj.name in status.excludedObjects
                     val isCurrent = obj.name == status.currentObject
-                    val canSkip = !isExcluded && remainingCount > 1
+                    val canSkip = !isExcluded && remainingCount > 1 && skipping == null
 
                     Surface(
                         shape = RoundedCornerShape(Radius.sm),
@@ -267,7 +274,7 @@ fun SkipPartSheet(
                                         ),
                                 ) {
                                     Text(
-                                        stringResource(R.string.skip),
+                                        stringResource(if (obj.name == skipping) R.string.skipping_part else R.string.skip),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color =

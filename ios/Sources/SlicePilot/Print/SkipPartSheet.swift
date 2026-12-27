@@ -2,7 +2,7 @@
 //  SkipPartSheet.swift
 //
 //  Port of `android/app/src/main/java/world/yemyat/slicepilot/ui/SkipPartSheet.kt`.
-//  Mid-print object cancellation sheet for Klipper/COSMOS printers running `[exclude_object]`:
+//  Mid-print object cancellation sheet for printers with Klipper's `[exclude_object]`:
 //  renders a top-down bed footprint map alongside the list of parts so the user can cancel
 //  a failed part without aborting the whole print.
 //
@@ -14,6 +14,9 @@ struct SkipPartSheet: View {
     let status: PrintStatus
     let onExclude: (String) -> Void
     let onDismiss: () -> Void
+    var skipping: String? = nil
+    /// A part that wasn't skipped, and why.
+    var problem: (part: String, text: String)? = nil
 
     @Environment(\.appColorScheme) private var colors
     @State private var pendingSkip: PrintObject? = nil
@@ -41,6 +44,12 @@ struct SkipPartSheet: View {
                         .buttonStyle(.plain)
                 }
 
+                if let problem, !status.excludedObjects.contains(problem.part) {
+                    Text(problem.text)
+                        .font(.system(size: 13))
+                        .foregroundStyle(colors.error)
+                }
+
                 let hasGeometry = status.objects.contains { $0.center != nil || $0.polygon.count >= 3 }
                 if hasGeometry {
                     ExcludeObjectBedMap(
@@ -58,7 +67,7 @@ struct SkipPartSheet: View {
                     ForEach(status.objects) { obj in
                         let isExcluded = status.excludedObjects.contains(obj.name)
                         let isCurrent = status.currentObject == obj.name
-                        let canSkip = !isExcluded && remainingCount > 1
+                        let canSkip = !isExcluded && remainingCount > 1 && skipping == nil
 
                         HStack(spacing: 12) {
                             Image(systemName: isExcluded ? "nosign" : "cube.fill")
@@ -91,7 +100,7 @@ struct SkipPartSheet: View {
                                 Button {
                                     pendingSkip = obj
                                 } label: {
-                                    Text("Skip")
+                                    Text(obj.name == skipping ? "Skipping…" : "Skip")
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundStyle(canSkip ? colors.error : colors.onSurfaceVariant)
                                         .padding(.horizontal, 12)

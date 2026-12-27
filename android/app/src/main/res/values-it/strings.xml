@@ -1312,4 +1312,7 @@
     <string name="ui_duration_h_m_s">%1$d h %2$d min %3$d s</string>
     <string name="ui_duration_m_s">%1$d min %2$d s</string>
     <string name="ui_duration_s">%1$d s</string>
+    <string name="skipping_part">In corso…</string>
+    <string name="skip_part_refused">La stampante ha rifiutato di saltare «%1$s». Le parti si possono saltare solo mentre stampa.</string>
+    <string name="skip_part_not_confirmed">La stampante non ha ancora confermato di saltare «%1$s». Controlla la stampa e riprova se la parte non risulta saltata.</string>
 </resources>

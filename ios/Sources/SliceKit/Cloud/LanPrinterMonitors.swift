@@ -68,6 +68,7 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
     private var controlRetryTask: Task<Void, Never>?
     private var lightRetryTask: Task<Void, Never>?
     private var speedRetryTask: Task<Void, Never>?
+    private var objectsTask: Task<Void, Never>?
 
     public var onStatus: (@Sendable (PrintStatus) -> Void)?
     public var onFilament: (@Sendable (FilamentInfo) -> Void)?
@@ -365,15 +366,24 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
                     self.requestStatus()
                 }
             }
+            let objects = Task.detached(priority: .utility) { [weak self] in
+                var watch = ObjectsWatch()
+                while !Task.isCancelled {
+                    await self?.followObjects(&watch)
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
             let accepted: Bool = lock.withLock {
                 guard running && connectGeneration == myGen else { return false }
                 heartbeatTask = hb
                 pollTask = poll
+                objectsTask = objects
                 return true
             }
             if !accepted {
                 hb.cancel()
                 poll.cancel()
+                objects.cancel()
                 mqtt.disconnect()
                 return false
             }
@@ -516,10 +526,82 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
             next.remainingSec = estimatedSeconds
             next.isLeveling = false
             next.live = true
+            next.objects = []
+            next.excludedObjects = []
+            next.currentObject = nil
             currentStatus = next
             return next
         }
         onStatus?(updated)
+    }
+
+    // MARK: Objects of the running print, on a printer with the community firmware
+
+    private struct ObjectsWatch {
+        var started = false
+        /// The file being printed.
+        var filename: String?
+        var firmwareTries = 0
+        var unanswered = 0
+        var nextAsk = Date.distantPast
+    }
+
+    private func followObjects(_ watch: inout ObjectsWatch) async {
+        let filename = lock.withLock { currentStatus.live && currentStatus.printing ? currentStatus.filename : nil }
+        if !watch.started || watch.filename != filename {
+            watch = ObjectsWatch(started: true, filename: filename)
+            showObjects(Cc2CommunityApi.Objects())
+        }
+        guard Date() >= watch.nextAsk else { return }
+        let api = Cc2CommunityApi(ip: ip)
+        // The service can start later than the printer's own; no answer doesn't undo an earlier find.
+        if watch.firmwareTries < 2 {
+            watch.firmwareTries += 1
+            let found = await api.canSkipObjects()
+            if Task.isCancelled { return }
+            if let found { Cc2CommunityApi.remember(serial: serial, runs: found) }
+            if found != nil || Cc2CommunityApi.runs(onSerial: serial) { watch.firmwareTries = 2 }
+        }
+        var pause = 10.0
+        if filename != nil, Cc2CommunityApi.runs(onSerial: serial) {
+            let now = await api.objects()
+            if Task.isCancelled { return }
+            watch.unanswered = now == nil ? watch.unanswered + 1 : 0
+            if let now { showObjects(now) } else if watch.unanswered == 3 { showObjects(Cc2CommunityApi.Objects()) }
+            if now?.objects.isEmpty != false { pause = 5 }
+        }
+        watch.nextAsk = Date().addingTimeInterval(pause)
+    }
+
+    private func showObjects(_ now: Cc2CommunityApi.Objects) {
+        let updated: PrintStatus? = lock.withLock {
+            var next = currentStatus
+            next.objects = now.objects
+            next.excludedObjects = now.excluded
+            next.currentObject = now.current
+            guard next != currentStatus else { return nil }
+            currentStatus = next
+            return next
+        }
+        if let updated { onStatus?(updated) }
+    }
+
+    public enum SkipResult: Sendable { case skipped, refused, notConfirmed }
+
+    /// Skips an object of the running print, and waits until the printer lists it as skipped.
+    public func skipObject(_ name: String) async -> SkipResult {
+        guard Cc2CommunityApi.runs(onSerial: serial) else { return .refused }
+        let api = Cc2CommunityApi(ip: ip)
+        // Without an answer the command may still have arrived, so look at the list either way.
+        if await api.skipObject(name) == .refused { return .refused }
+        for _ in 0..<8 {
+            try? await Task.sleep(for: .milliseconds(1500))
+            if let now = await api.objects(), now.excluded.contains(name) {
+                showObjects(now)
+                return .skipped
+            }
+        }
+        return .notConfirmed
     }
 
     public func shutdown() {
@@ -539,6 +621,8 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
     private func stopTimersAndClient() {
         let (hb, poll, c) = lock.withLock { () -> (Task<Void, Never>?, Task<Void, Never>?, MqttWireClient?) in
             mqttConnected = false
+            objectsTask?.cancel()
+            objectsTask = nil
             let h = heartbeatTask
             let p = pollTask
             let cl = client
@@ -1166,4 +1250,5 @@ final class LockedBox<T>: @unchecked Sendable {
     init(_ value: T) { self.value = value }
     func get() -> T { lock.withLock { value } }
     func set(_ next: T) { lock.withLock { value = next } }
+    func update(_ change: (inout T) -> Void) { lock.withLock { change(&value) } }
 }

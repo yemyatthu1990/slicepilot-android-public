@@ -2332,6 +2332,10 @@ final class PrintSetupViewModel: ObservableObject {
             ).trimmingCharacters(in: .newlines)
             if !cosmosIni.isEmpty { lines.append(cosmosIni) }
         }
+        // The community firmware of the Centauri Carbon 2 can only skip what the file names.
+        if let sel = printerVM.selectedPrinter, sel.localProtocol == .cc2Mqtt, Cc2CommunityApi.runs(onSerial: sel.serial) {
+            lines.append("exclude_object=1")
+        }
 
         return lines.joined(separator: "\n") + "\n"
     }

@@ -12,12 +12,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -327,12 +332,18 @@ interface PrintMonitor {
     fun armAutoResume() {}
 }
 
-class LanPrintMonitor : PrintMonitor {
+class LanPrintMonitor(
+    private val community: Cc2CommunityApi = Cc2CommunityApi(),
+) : PrintMonitor {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var client: Mqtt3AsyncClient? = null
     private var heartbeatJob: Job? = null
     private var pollJob: Job? = null
     private var reconnectJob: Job? = null
+    private var objectsJob: Job? = null
+
+    /** Serial number of the printer that was found to run the community firmware, see [Cc2CommunityApi]. */
+    @Volatile private var communitySerial: String? = null
 
     /**
      * Serialises [start] and reconnects. Callers cancel a pending start and launch a new one
@@ -588,6 +599,7 @@ class LanPrintMonitor : PrintMonitor {
     ): Boolean {
         heartbeatJob?.cancel()
         pollJob?.cancel()
+        objectsJob?.cancel()
         mqttConnected = false
         lastRegisterError = null
         lastConnectError = null
@@ -700,6 +712,7 @@ class LanPrintMonitor : PrintMonitor {
             Log.i(TAG, "print monitor live on $ip (sn=$serialNumber)")
             requestStatus()
             requestCanvas()
+            watchObjects(ip, serialNumber)
 
             heartbeatJob =
                 scope.launch {
@@ -994,6 +1007,8 @@ class LanPrintMonitor : PrintMonitor {
         lightRetryJob?.cancel()
         speedRetryJob?.cancel()
         controlRetryJob?.cancel()
+        objectsJob?.cancel()
+        objectsJob = null
         heartbeatJob = null
         pollJob = null
         lightRetryJob = null
@@ -1008,6 +1023,81 @@ class LanPrintMonitor : PrintMonitor {
         _status.value = null
         _filament.value = null
     }
+
+    /**
+     * Whether this printer was found to run the community firmware. Stays known after the connection
+     * ends, for the files that are sliced later.
+     */
+    fun runsCommunityFirmware(serialNumber: String): Boolean = serialNumber.isNotBlank() && communitySerial == serialNumber
+
+    override val supportsExcludeObject: Boolean get() = runsCommunityFirmware(serial)
+
+    /** Follows the objects of the running print on a printer with the community firmware. */
+    internal fun watchObjects(
+        ip: String,
+        serialNumber: String,
+    ) {
+        objectsJob?.cancel()
+        objectsJob =
+            scope.launch {
+                _status
+                    .map { if (it != null && it.live && it.state.isInProgress && it.state != PrintJobState.CONNECTING) it.filename else null }
+                    .distinctUntilChanged()
+                    .collectLatest { job ->
+                        showObjects(NO_OBJECTS)
+                        findCommunityFirmware(ip, serialNumber)
+                        if (job == null || !runsCommunityFirmware(serialNumber)) return@collectLatest
+                        var unanswered = 0
+                        while (true) {
+                            val now = community.objects(ip)
+                            currentCoroutineContext().ensureActive()
+                            unanswered = if (now == null) unanswered + 1 else 0
+                            if (now != null) showObjects(now) else if (unanswered == 3) showObjects(NO_OBJECTS)
+                            delay(if (now == null || now.objects.isEmpty()) 5_000 else 10_000)
+                        }
+                    }
+            }
+    }
+
+    private suspend fun findCommunityFirmware(
+        ip: String,
+        serialNumber: String,
+    ) {
+        // The service can start later than the printer's own; no answer doesn't undo an earlier find.
+        repeat(2) { attempt ->
+            if (attempt > 0) delay(10_000)
+            val found = community.canSkipObjects(ip)
+            currentCoroutineContext().ensureActive()
+            if (found == true) communitySerial = serialNumber
+            if (found == false && communitySerial == serialNumber) communitySerial = null
+            if (found != null || communitySerial == serialNumber) return
+        }
+    }
+
+    private fun showObjects(now: Cc2CommunityApi.Objects) =
+        updateStatus { it.copy(objects = now.objects, excludedObjects = now.excluded, currentObject = now.current) }
+
+    internal var skipCheckEveryMs = 1_500L
+
+    enum class SkipResult { SKIPPED, REFUSED, NOT_CONFIRMED }
+
+    /** Skips an object of the running print, and waits until the printer lists it as skipped. */
+    suspend fun skipObject(name: String): SkipResult =
+        withContext(Dispatchers.IO) {
+            val ip = lastIp
+            if (!supportsExcludeObject || ip.isBlank()) return@withContext SkipResult.REFUSED
+            // Without an answer the command may still have arrived, so look at the list either way.
+            if (community.skipObject(ip, name) == Cc2CommunityApi.SkipReply.REFUSED) return@withContext SkipResult.REFUSED
+            repeat(SKIP_CHECKS) {
+                delay(skipCheckEveryMs)
+                val now = community.objects(ip)
+                if (now != null && name in now.excluded) {
+                    if (lastIp == ip) showObjects(now)
+                    return@withContext SkipResult.SKIPPED
+                }
+            }
+            SkipResult.NOT_CONFIRMED
+        }
 
     private fun publish(
         topic: String,
@@ -1077,16 +1167,17 @@ class LanPrintMonitor : PrintMonitor {
     }
 
     private fun applyResult(result: JSONObject) {
-        val merged = mergePrintStatus(_status.value ?: PrintStatus(), result)
-        _status.value = merged
+        _status.update { mergePrintStatus(it ?: PrintStatus(), result) }
     }
 
     private inline fun updateStatus(transform: (PrintStatus) -> PrintStatus) {
-        _status.value?.let { _status.value = transform(it) }
+        _status.update { it?.let(transform) }
     }
 
     companion object {
         const val TAG = "PrintMonitor"
+        private const val SKIP_CHECKS = 8
+        private val NO_OBJECTS = Cc2CommunityApi.Objects(emptyList(), emptySet(), null)
         const val METHOD_GET_STATUS = 1002
         const val METHOD_START_PRINT = 1020
         const val METHOD_VIDEO_STREAM = 1042

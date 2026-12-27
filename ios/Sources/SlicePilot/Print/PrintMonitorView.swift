@@ -130,8 +130,11 @@ struct PrintMonitorView: View {
                 SkipPartSheet(
                     status: st,
                     onExclude: { printerVM.excludePrintObject($0) },
-                    onDismiss: { skipSheetOpen = false }
+                    onDismiss: { skipSheetOpen = false },
+                    skipping: printerVM.skippingPart,
+                    problem: printerVM.skipPartProblem
                 )
+                .onDisappear { printerVM.clearSkipPartProblem() }
             }
         }
         .fullScreenCover(isPresented: Binding(

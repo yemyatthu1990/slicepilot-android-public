@@ -932,6 +932,7 @@
 "Skip this part?" = "Dieses Teil überspringen?";
 "Skip · use saved bed mesh" = "Überspringen · gespeichertes Bettnetz nutzen";
 "Skipped" = "Übersprungen";
+"Skipping…" = "Wird übersprungen…";
 "Skirt" = "Skirt";
 "Slice" = "Slicen";
 "Slice Without a Printer" = "Slicen ohne Drucker";
@@ -1045,7 +1046,9 @@
 "The printer doesn't have the spools this file was sliced for, and it can't swap them for a finished file. Put them back in, or slice the model again." = "Im Drucker sind nicht die Spulen, für die diese Datei geslict wurde, und bei einer fertigen Datei kann er sie nicht tauschen. Lege sie wieder ein oder slice das Modell neu.";
 "The printer doesn't have the spools this file was sliced for. Choose which ones to print from." = "Im Drucker sind nicht die Spulen, für die diese Datei geslict wurde. Wähle, von welchen gedruckt wird.";
 "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry." = "Am Drucker sind zu viele LAN-Clients verbunden. Schalte den LAN-Modus am Druckerbildschirm aus und wieder ein und versuche es erneut.";
+"The printer hasn't confirmed skipping \"%@\" yet. Check the print, and try again if the part isn't marked as skipped." = "Der Drucker hat noch nicht bestätigt, dass „%@“ übersprungen wird. Prüfe den Druck und versuche es erneut, wenn das Teil nicht als übersprungen markiert ist.";
 "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)" = "Der Drucker hat die LAN-Verbindung auf Port %lld abgelehnt. Schließe Anycubic Slicer Next oder andere LAN-Apps, schalte den LAN-Modus am Drucker aus und wieder ein und versuche es erneut. (%@)";
+"The printer refused to skip \"%@\". Parts can only be skipped while it is printing." = "Der Drucker hat es abgelehnt, „%@“ zu überspringen. Teile lassen sich nur überspringen, während er druckt.";
 "The printer rejected the access code. Enter the code shown on its screen." = "Der Drucker hat den Zugangscode abgelehnt. Gib den Code von seinem Bildschirm ein.";
 "The printer rejected the print command." = "Der Drucker hat den Druckbefehl abgelehnt.";
 "The printer will home all axes and probe a full bed mesh (G28 + BED_MESH_CALIBRATE). Make sure the build plate is clear before starting." = "Der Drucker fährt alle Achsen in die Home-Position und misst ein volles Bed-Mesh (G28 + BED_MESH_CALIBRATE). Stelle sicher, dass die Platte frei ist.";
