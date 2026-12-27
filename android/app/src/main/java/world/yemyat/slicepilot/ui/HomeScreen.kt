@@ -427,7 +427,7 @@ private fun LoadedModelRow(
             Text(
                 when {
                     file == null -> files.joinToString(", ") { it.name }
-                    file.exists() -> "%.1f MB".format(file.length() / 1024.0 / 1024.0)
+                    file.exists() -> fileSize(file.length())
                     else -> stringResource(R.string.br_file_missing)
                 },
                 fontSize = 11.sp,

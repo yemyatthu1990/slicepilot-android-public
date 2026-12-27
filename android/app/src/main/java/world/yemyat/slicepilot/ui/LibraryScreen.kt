@@ -657,7 +657,7 @@ private fun EmptyShelf(
 }
 
 /** "1.4 MB" / "820 KB" — the size the file on this device actually is. */
-private fun fileSize(bytes: Long): String =
+internal fun fileSize(bytes: Long): String =
     when {
         bytes >= 1_048_576 -> String.format("%.1f MB", bytes / 1_048_576.0)
         bytes >= 1024 -> "${bytes / 1024} KB"

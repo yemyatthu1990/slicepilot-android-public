@@ -1067,6 +1067,7 @@
 "This G-code was sliced for %@. Slice again for %@ before printing." = "This G-code was sliced for %@. Slice again for %@ before printing.";
 "This PrintPal model is no longer available." = "This PrintPal model is no longer available.";
 "This ZIP has no STL or 3MF file in it." = "This ZIP has no STL or 3MF file in it.";
+"This file can't be read. It may be damaged, or not a 3D model." = "This file can't be read. It may be damaged, or not a 3D model.";
 "This design includes multiple customizable templates. Pick the one you want to personalize." = "This design includes multiple customizable templates. Pick the one you want to personalize.";
 "This device doesn't have enough memory to slice this. Try fewer models at once or a larger layer height." = "This device doesn't have enough memory to slice this. Try fewer models at once or a larger layer height.";
 "This face points at the plate, so the model would stand on the raised letters. Engrave instead, or turn the model." = "This face points at the plate, so the model would stand on the raised letters. Engrave instead, or turn the model.";

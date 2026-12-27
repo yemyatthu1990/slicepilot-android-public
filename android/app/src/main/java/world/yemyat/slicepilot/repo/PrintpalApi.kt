@@ -127,14 +127,17 @@ internal object PrintpalApi {
         title: String,
         formats: String,
     ): ModelFile? {
+        val listed = formats.split(',', ' ', '/').map { it.trim().lowercase().removePrefix(".") }.filter { it.isNotEmpty() }
         val ext =
-            formats
-                .split(',', ' ', '/')
-                .map { it.trim().lowercase().removePrefix(".") }
-                .firstOrNull { it in SLICEABLE }
+            when {
                 // An unknown answer (empty fetch) falls back to STL, the library's usual upload;
                 // a known but unsupported one (obj, glb) is left out rather than failing to open.
-                ?: if (formats.isBlank()) "stl" else return null
+                listed.isEmpty() -> "stl"
+                listed.none { it in SLICEABLE } -> return null
+                // Several formats come as one ZIP. So do several files of one format, but nothing says
+                // so before the download: ModelBrowser goes by what it got.
+                else -> listed.singleOrNull() ?: "zip"
+            }
         val base =
             title
                 .trim()

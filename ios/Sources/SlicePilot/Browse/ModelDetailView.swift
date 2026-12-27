@@ -435,6 +435,10 @@ private struct ModelDetailScreen: View {
             onConsumeBambuWebChallenge()
             onBambuWebSignIn(forCustomize, true)
         }
+        // The file turned out to be a ZIP of several models: ask which one, also when only the star was tapped.
+        .onChange(of: detail.files.contains { ModelZip.splitRef($0.url).entry != nil }) { _, unpacked in
+            if unpacked { pickingFile = true }
+        }
         .overlay {
             if pickingFile {
                 DownloadPickerDialog(
@@ -944,7 +948,7 @@ private struct DownloadPickerDialog: View {
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(colors.onSurface)
                     .lineLimit(2)
-                let size = file.sizeBytes.map { "\(displayDecimal(Double($0) / 1024 / 1024, digits: 1)) MB" }
+                let size = file.sizeBytes.map { fileSize($0) }
                 // For the plate, the title already says what a tap does.
                 if size != nil || !addingToPlate {
                     Text(size ?? String(localized: "Tap to slice"))

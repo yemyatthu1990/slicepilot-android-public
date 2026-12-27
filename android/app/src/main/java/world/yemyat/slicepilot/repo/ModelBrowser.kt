@@ -286,6 +286,12 @@ class ModelBrowser(
     /** The last ZIP fetched from Cults by creation, so picking a second file of it is instant. */
     private var cultsArchive: Pair<String, File>? = null
 
+    /** The last download that was a ZIP of several models, by its reference, kept while one is picked. */
+    private var siteArchive: Pair<String, File>? = null
+
+    /** The download is a ZIP with several models in it: the user has to pick one of [files]. */
+    private class SeveralModels(val origin: String, val files: List<ModelFile>) : Exception()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val _state = MutableStateFlow(BrowseState())
     val state: StateFlow<BrowseState> = _state.asStateFlow()
@@ -808,8 +814,39 @@ class ModelBrowser(
             fetchFromCults(file)
         } else {
             withContext(Dispatchers.IO) {
-                downloadToCache(file).let { if (file.webUserAgent != null) unwrapModelZip(it) else it }
+                if (file.webUserAgent != null) unwrapModelZip(downloadToCache(file)) else fetchFromSite(file)
             }
+        }
+
+    /**
+     * Downloads [file] and returns the model in it. Sites pack several files into one ZIP, and PrintPal
+     * doesn't even say so; with more than one model inside, [SeveralModels] asks which one it should be.
+     */
+    private fun fetchFromSite(file: ModelFile): String {
+        val (origin, picked) = splitZipRef(file.url)
+        siteArchive?.takeIf { picked != null && it.first == origin && it.second.isFile }?.let {
+            return extractZipEntry(it.second, picked!!, file.name).path
+        }
+        val got = File(downloadToCache(file.copy(url = origin)))
+        val models = modelsInZip(got, file) ?: return got.path
+        // Out of the way first: a file inside may have the very name the ZIP was saved under.
+        val archive = File(got.parentFile, "site-models.zip")
+        archive.delete()
+        if (!got.renameTo(archive)) throw IOException(AppStrings.get(R.string.cl_network_request_failed))
+        siteArchive = origin to archive
+        if (picked != null) return extractZipEntry(archive, picked, file.name).path
+        val only = models.singleOrNull() ?: throw SeveralModels(origin, models)
+        // It keeps the name the user tapped; the one inside is often the site's own.
+        val name = "${File(file.name).nameWithoutExtension}.${File(only.name).extension}"
+        return extractZipEntry(archive, splitZipRef(only.url).second!!, name).path
+    }
+
+    /** Puts the models found in a ZIP in the place of the one file the open page listed. */
+    private fun showZipModels(found: SeveralModels) =
+        _state.update { st ->
+            val detail = st.detail ?: return@update st
+            if (detail.files.none { it.url == found.origin }) return@update st
+            st.copy(detail = detail.copy(files = detail.files.flatMap { if (it.url == found.origin) found.files else listOf(it) }))
         }
 
     fun setQuery(q: String) {
@@ -1300,8 +1337,8 @@ class ModelBrowser(
         scope.launch {
             try {
                 val path = fetchModel(file)
-                // A ZIP from Cults is already unpacked here, so the kept copy is named after what is in it.
-                val name = if (file.url.startsWith(Cults3dApi.FILE_REF)) File(path).name else file.name
+                // A ZIP is already unpacked here, so the kept copy is named after what is in it.
+                val name = File(path).name
                 val entry = favorites.add(File(path), name, detail.listing.source, key, detail.listing.id)
                 favorites.setThumb(entry, detail.listing.thumbnailUrl ?: detail.images.firstOrNull())
                 android.util.Log.i("ModelBrowser", "favorited ${file.name} (${entry.path})")
@@ -1310,6 +1347,9 @@ class ModelBrowser(
             } catch (e: CultsCheckNeeded) {
                 _state.update { it.copy(favoritingFile = null) }
                 askCultsCheck { favoriteFile(detail, file, onDone) }
+            } catch (e: SeveralModels) {
+                _state.update { it.copy(favoritingFile = null) }
+                showZipModels(e)
             } catch (e: Exception) {
                 if (e is CultsSignedOut) cultsSignedOut()
                 android.util.Log.w("ModelBrowser", "favorite failed", e)
@@ -1353,6 +1393,9 @@ class ModelBrowser(
             } catch (e: CultsCheckNeeded) {
                 _state.update { it.copy(downloadingFile = null, downloadProgress = 0) }
                 askCultsCheck { download(file, onDone) }
+            } catch (e: SeveralModels) {
+                _state.update { it.copy(downloadingFile = null, downloadProgress = 0) }
+                showZipModels(e)
             } catch (e: Exception) {
                 if (e is CultsSignedOut) cultsSignedOut()
                 val msg = readable(e)

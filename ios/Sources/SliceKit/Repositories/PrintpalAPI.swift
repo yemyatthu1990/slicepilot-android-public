@@ -100,9 +100,12 @@ enum PrintpalAPI {
         let candidates = formats
             .split(whereSeparator: { $0 == "," || $0 == " " || $0 == "/" })
             .map { $0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ". ")) }
+            .filter { !$0.isEmpty }
         let ext: String
-        if let hit = candidates.first(where: { sliceable.contains($0) }) {
-            ext = hit
+        if candidates.contains(where: { sliceable.contains($0) }) {
+            // Several formats come as one ZIP. So do several files of one format, but nothing says so
+            // before the download: ModelBrowser goes by what it got.
+            ext = candidates.count == 1 ? candidates[0] : "zip"
         } else if formats.trimmingCharacters(in: .whitespaces).isEmpty {
             // Unknown (empty fetch): STL is the library's usual upload. A known but unsupported
             // format (obj, glb) is left out rather than failing to open.

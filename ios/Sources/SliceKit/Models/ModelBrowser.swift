@@ -288,7 +288,8 @@ public struct ModelDetail: Hashable, Sendable {
     public let images: [String]
     public let likes: Int?
     public let published: String?
-    public let files: [ModelFile]
+    /// One entry can turn into several when it proves to be a ZIP.
+    public var files: [ModelFile]
 
     /// Comments already fetched. Sources that cannot report them leave both defaults, so the UI
     /// can tell "none" (empty) from "unavailable" (nil).
@@ -532,6 +533,8 @@ public final class ModelBrowser: ObservableObject {
     private var cultsChecks = 0
     /// The last ZIP fetched from Cults by creation, so picking a second file of it is instant.
     private var cultsArchive: (slug: String, file: URL)?
+    /// The last download that was a ZIP of several models, by its reference, kept while one is picked.
+    private var siteArchive: (origin: String, file: URL)?
 
     public let customizer: MakerworldCustomizer
     private var favoritesCancellable: AnyCancellable?
@@ -980,8 +983,8 @@ public final class ModelBrowser: ObservableObject {
                     guard let self else { return }
                     let saved = self.favoritesStore.add(
                         sourceFile: localURL,
-                        // A ZIP from Cults is already unpacked here, so the kept copy is named after what is in it.
-                        name: file.url.hasPrefix(Cults3dAPI.fileRef) ? localURL.lastPathComponent : file.name,
+                        // A ZIP is already unpacked here, so the kept copy is named after what is in it.
+                        name: localURL.lastPathComponent,
                         source: detail.listing.source,
                         key: key,
                         listingId: detail.listing.id
@@ -994,6 +997,11 @@ public final class ModelBrowser: ObservableObject {
                     guard let self else { return }
                     self.state.favoritingFile = nil
                     self.askCultsCheck { [weak self] in self?.favoriteFile(detail, file: file, onDone: onDone) }
+                }
+            } catch let found as SeveralModels {
+                await MainActor.run {
+                    self?.state.favoritingFile = nil
+                    self?.showZipModels(found)
                 }
             } catch {
                 await MainActor.run {
@@ -1042,6 +1050,12 @@ public final class ModelBrowser: ObservableObject {
                     self.state.downloadProgress = 0
                     self.askCultsCheck { [weak self] in self?.download(file, onDone: onDone) }
                 }
+            } catch let found as SeveralModels {
+                await MainActor.run {
+                    self?.state.downloadingFile = nil
+                    self?.state.downloadProgress = 0
+                    self?.showZipModels(found)
+                }
             } catch {
                 await MainActor.run {
                     guard let self else { return }
@@ -1064,13 +1078,49 @@ public final class ModelBrowser: ObservableObject {
         if let ref = Cults3dAPI.parseFileRef(file.url) {
             return try await fetchFromCults(file, slug: ref.slug, only: ref.only, onProgress: onProgress)
         }
-        return try await Self.downloadToCache(
-            file,
+        return try await fetchFromSite(file, onProgress: onProgress)
+    }
+
+    /// The download is a ZIP with several models in it: the user has to pick one of `files`.
+    private struct SeveralModels: Error {
+        let origin: String
+        let files: [ModelFile]
+    }
+
+    /// Downloads `file` and returns the model in it. Sites pack several files into one ZIP, and PrintPal
+    /// doesn't even say so; with more than one model inside, `SeveralModels` asks which one it should be.
+    private func fetchFromSite(_ file: ModelFile, onProgress: @escaping @Sendable (Int) -> Void) async throws -> URL {
+        let (origin, picked) = ModelZip.splitRef(file.url)
+        if let picked, let kept = siteArchive, kept.origin == origin, FileManager.default.fileExists(atPath: kept.file.path) {
+            return try await Task.detached { try ModelZip.extract(entry: picked, of: kept.file, as: file.name) }.value
+        }
+        let source = ModelFile(name: file.name, url: origin, sizeBytes: file.sizeBytes)
+        let got = try await Self.downloadToCache(
+            source,
             bambuToken: bambuToken,
             cloudToken: cloudTokenProvider(),
-            printablesToken: printablesBearer(for: file),
+            printablesToken: printablesBearer(for: source),
             onProgress: onProgress
         )
+        guard let models = try await Task.detached(operation: { try ModelZip.models(in: got, origin: origin) }).value else { return got }
+        // Out of the way first: a file inside may have the very name the ZIP was saved under.
+        let archive = got.deletingLastPathComponent().appendingPathComponent("site-models.zip")
+        try? FileManager.default.removeItem(at: archive)
+        try FileManager.default.moveItem(at: got, to: archive)
+        siteArchive = (origin, archive)
+        if picked == nil, models.count > 1 { throw SeveralModels(origin: origin, files: models) }
+        // The only model keeps the name the user tapped; the one inside is often the site's own.
+        let stem = (file.name as NSString).deletingPathExtension
+        let name = picked == nil ? "\(stem).\((models[0].name as NSString).pathExtension)" : file.name
+        guard let entry = picked ?? ModelZip.splitRef(models[0].url).entry else { return got }
+        return try await Task.detached { try ModelZip.extract(entry: entry, of: archive, as: name) }.value
+    }
+
+    /// Puts the models found in a ZIP in the place of the one file the open page listed.
+    private func showZipModels(_ found: SeveralModels) {
+        guard var detail = state.detail, detail.files.contains(where: { $0.url == found.origin }) else { return }
+        detail.files = detail.files.flatMap { $0.url == found.origin ? found.files : [$0] }
+        state.detail = detail
     }
 
     // --- Cults3D: the user's own account, through the site's pages (Android `ModelBrowser.cults*`) ---

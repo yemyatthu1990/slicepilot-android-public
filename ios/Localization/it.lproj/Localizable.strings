@@ -1067,6 +1067,7 @@
 "This G-code was sliced for %@. Slice again for %@ before printing." = "Questo G-code è stato elaborato per %1$@. Esegui di nuovo lo slice per %2$@ prima di stampare.";
 "This PrintPal model is no longer available." = "Questo modello PrintPal non è più disponibile.";
 "This ZIP has no STL or 3MF file in it." = "Questo ZIP non contiene file STL o 3MF.";
+"This file can't be read. It may be damaged, or not a 3D model." = "Impossibile leggere questo file. Potrebbe essere danneggiato o non essere un modello 3D.";
 "This design includes multiple customizable templates. Pick the one you want to personalize." = "Questo design include più modelli personalizzabili. Scegli quale modificare.";
 "This device doesn't have enough memory to slice this. Try fewer models at once or a larger layer height." = "Questo dispositivo non ha abbastanza memoria per questo slicing. Prova con meno modelli alla volta o con un'altezza layer maggiore.";
 "This face points at the plate, so the model would stand on the raised letters. Engrave instead, or turn the model." = "Questa faccia è rivolta al piatto, quindi il modello poggerebbe sulle lettere in rilievo. Incidi invece, o ruota il modello.";

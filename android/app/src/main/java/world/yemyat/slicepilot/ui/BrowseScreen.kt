@@ -85,6 +85,7 @@ import world.yemyat.slicepilot.repo.ModelListing
 import world.yemyat.slicepilot.repo.ModelSource
 import world.yemyat.slicepilot.repo.SearchHistory
 import world.yemyat.slicepilot.repo.SourceSection
+import world.yemyat.slicepilot.repo.splitZipRef
 import world.yemyat.slicepilot.ui.components.WavyDots
 import world.yemyat.slicepilot.ui.theme.BrandButton
 import world.yemyat.slicepilot.ui.theme.BrandCard
@@ -1119,6 +1120,13 @@ private fun ModelDetailScreen(
             signingInFor = ModelSource.MAKERWORLD
         }
     }
+    // The file turned out to be a ZIP of several models: ask which one, also when only the star was tapped.
+    val unpacked = detail.files.any { splitZipRef(it.url).second != null }
+    var wasUnpacked by remember(listing.source, listing.id) { mutableStateOf(unpacked) }
+    LaunchedEffect(unpacked) {
+        if (unpacked && !wasUnpacked) pickingFile = true
+        wasUnpacked = unpacked
+    }
     val anyFavorited = remember(detail.files, favoritedKeys) { detail.files.any { fileKey(it) in favoritedKeys } }
     val actionBar: @Composable (Modifier) -> Unit = { barModifier ->
         Row(
@@ -1703,7 +1711,7 @@ private fun DownloadPickerDialog(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    val size = file.sizeBytes?.let { "%.1f MB".format(it / 1024.0 / 1024.0) }
+                                    val size = file.sizeBytes?.let(::fileSize)
                                     // For the plate, the title already says what a tap does.
                                     if (size != null || !addingToPlate) {
                                         Text(

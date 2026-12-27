@@ -124,7 +124,7 @@ public enum Cults3dAPI {
 // MARK: - Site ZIPs (`ModelBrowser.kt unwrapModelZip / extractFromModelZip`)
 
 /// Sites with several files per model hand them out as one plain ZIP.
-enum ModelZip {
+public enum ModelZip {
     private static let maxModelBytes = 1024 * 1024 * 1024
 
     /// The model inside the ZIP (3MF before STL, the largest first), or `file` itself when it already is
@@ -161,6 +161,68 @@ enum ModelZip {
         if let entry { return try unwrap(save(entry, from: entries.zip, nextTo: archive)) }
         guard only else { throw withoutModel }
         return try unwrap(archive)
+    }
+
+    /// Separates a download's own reference from the file picked out of the ZIP it turned out to be.
+    private static let inZip = "#in-zip/"
+
+    /// The download `url` stands for, and which file of its ZIP, if one was picked.
+    public static func splitRef(_ url: String) -> (origin: String, entry: String?) {
+        guard let mark = url.range(of: inZip) else { return (url, nil) }
+        return (String(url[..<mark.lowerBound]), String(url[mark.upperBound...]))
+    }
+
+    /// The models inside a downloaded ZIP, each as a file of `origin` to pick, or nil when `archive` is a
+    /// model itself. What a site calls "x.stl" can be a ZIP, so only the content counts.
+    static func models(in archive: URL, origin: String) throws -> [ModelFile]? {
+        guard let entries = try entries(of: archive) else {
+            guard try looksLikeStl(archive) else { throw unreadable }
+            return nil
+        }
+        // A 3MF is a ZIP too, with its mesh in a .model part.
+        if entries.list.contains(where: { $0.name.lowercased().hasSuffix(".model") }) { return nil }
+        func base(_ entry: ZipArchiveReader.Entry) -> String { entry.name.split(separator: "/").last.map(String.init) ?? entry.name }
+        let models = entries.list.filter {
+            let name = base($0).lowercased()
+            return !name.hasPrefix("._") && (name.hasSuffix(".stl") || name.hasSuffix(".3mf"))
+        }
+        guard !models.isEmpty else { throw withoutModel }
+        let names = Dictionary(grouping: models, by: base)
+        return models.map {
+            ModelFile(
+                name: names[base($0)]?.count == 1 ? base($0) : $0.name,
+                url: origin + inZip + $0.name,
+                sizeBytes: Int64($0.uncompressedSize)
+            )
+        }
+    }
+
+    /// Unpacks the file `entry` of `archive` next to it, as `name`.
+    static func extract(entry: String, of archive: URL, as name: String) throws -> URL {
+        guard let entries = try entries(of: archive), let hit = entries.list.first(where: { $0.name == entry }) else {
+            throw withoutModel
+        }
+        guard let data = entries.zip.extract(hit, maxBytes: maxModelBytes) else { throw unreadable }
+        let out = archive.deletingLastPathComponent().appendingPathComponent(ModelBrowserHTTP.sanitizeFilename(name))
+        try data.write(to: out, options: .atomic)
+        return out
+    }
+
+    /// False for what is certainly no STL, e.g. a photo uploaded as "x.stl".
+    static func looksLikeStl(_ file: URL) throws -> Bool {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        let head = [UInt8](try handle.read(upToCount: 64 * 1024) ?? Data())
+        if head.count >= 84 {
+            let triangles = (0..<4).reduce(UInt64(0)) { $0 | UInt64(head[80 + $1]) << (8 * UInt64($1)) }
+            if triangles > 0, try handle.seekToEnd() >= 84 + 50 * triangles { return true }
+        }
+        let text = String(decoding: head, as: UTF8.self).lowercased()
+        return text.drop(while: \.isWhitespace).hasPrefix("solid") || text.contains("facet")
+    }
+
+    private static var unreadable: ModelBrowserError {
+        .message(String(localized: "This file can't be read. It may be damaged, or not a 3D model."))
     }
 
     private static var withoutModel: ModelBrowserError {

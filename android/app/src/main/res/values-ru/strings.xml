@@ -567,6 +567,7 @@
     <string name="cl_cults_open_price">Цену выбираете вы: здесь скачивание бесплатное, а поддержать %1$s можно на Cults3D.</string>
     <string name="cl_web_download_refused">Сайт прислал страницу вместо файла. Проверьте, что вы вошли в аккаунт, и повторите попытку.</string>
     <string name="cl_zip_without_model">В этом ZIP нет файлов STL или 3MF.</string>
+    <string name="cl_file_no_model">Не удалось прочитать файл. Возможно, он повреждён или это не 3D-модель.</string>
     <string name="cl_printables_no_download_link">У Printables нет ссылки для скачивания этого файла.</string>
     <string name="cl_unknown_author">Неизвестно</string>
     <string name="cl_untitled_model">Без названия</string>

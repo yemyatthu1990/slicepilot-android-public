@@ -69,7 +69,9 @@ class PrintpalApiTest {
     fun fileFormatPicksSliceableExtension() {
         assertEquals("Phone stand.stl", PrintpalApi.modelFileFor("u1", "Phone stand ", "stl")?.name)
         assertEquals("printpal://file/u1", PrintpalApi.modelFileFor("u1", "x", "3mf")?.url)
-        assertEquals("a_b.3mf", PrintpalApi.modelFileFor("u1", "a/b", "obj, 3mf")?.name)
+        // Several formats are packed into one ZIP.
+        assertEquals("a_b.zip", PrintpalApi.modelFileFor("u1", "a/b", "obj, 3mf")?.name)
+        assertEquals("x.zip", PrintpalApi.modelFileFor("u1", "x", "stl,zip")?.name)
         assertEquals("x.zip", PrintpalApi.modelFileFor("u1", "x", "ZIP")?.name)
         // Unknown format: assume STL. Known but unsliceable: no file.
         assertEquals("x.stl", PrintpalApi.modelFileFor("u1", "x", "")?.name)

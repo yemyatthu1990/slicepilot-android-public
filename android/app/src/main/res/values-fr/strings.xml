@@ -567,6 +567,7 @@
     <string name="cl_cults_open_price">Le prix est libre : le téléchargement ici est gratuit, et vous pouvez soutenir %1$s sur Cults3D.</string>
     <string name="cl_web_download_refused">Le site a envoyé une page au lieu du fichier. Vérifiez que vous êtes connecté, puis réessayez.</string>
     <string name="cl_zip_without_model">Ce ZIP ne contient aucun fichier STL ou 3MF.</string>
+    <string name="cl_file_no_model">Ce fichier est illisible. Il est peut-être endommagé ou n\'est pas un modèle 3D.</string>
     <string name="cl_printables_no_download_link">Printables ne propose aucun lien de téléchargement pour ce fichier.</string>
     <string name="cl_unknown_author">Inconnu</string>
     <string name="cl_untitled_model">Sans titre</string>
