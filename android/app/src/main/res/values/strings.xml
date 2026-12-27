@@ -830,7 +830,7 @@
     <string name="ps_supports_off">Off · enable for overhangs</string>
     <string name="ps_bed_leveling_on">On · probes the bed before printing (~3 min)</string>
     <string name="ps_bed_leveling_off">Off · uses the printer\'s saved bed mesh</string>
-    <string name="ps_prime_tower_no_room">Prime tower (~%1$d×%2$d mm) may not fit next to this model. Scale or move it, or turn off the prime tower.</string>
+    <string name="ps_prime_tower_no_room">Prime tower (~%1$d×%2$d mm) may not fit next to this model. Scale or move it, or print with fewer colours.</string>
     <string name="ps_prime_tower_will_shift">Model will auto-shift ~%1$d mm to fit the prime tower.</string>
     <string name="ps_tool_text">Text</string>
     <string name="ps_tool_text_count">Text · %1$d</string>

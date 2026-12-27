@@ -739,7 +739,7 @@
 "Preview 3D" = "Preview 3D";
 "Preview your customized MakerWorld model in interactive 3D with filament colours right above the form, then reuse it to slice in one tap." = "Preview your customized MakerWorld model in interactive 3D with filament colours right above the form, then reuse it to slice in one tap.";
 "Previous layer" = "Previous layer";
-"Prime tower (~%lld×%lld mm) may not fit next to this model. Scale or move it, or turn off the prime tower." = "Prime tower (~%lld×%lld mm) may not fit next to this model. Scale or move it, or turn off the prime tower.";
+"Prime tower (~%lld×%lld mm) may not fit next to this model. Scale or move it, or print with fewer colours." = "Prime tower (~%lld×%lld mm) may not fit next to this model. Scale or move it, or print with fewer colours.";
 "Print" = "Print";
 "Print anyway" = "Print anyway";
 "Print completed" = "Print completed";

@@ -416,7 +416,7 @@ struct PrintSetupView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 15))
                             .foregroundStyle(Color.orange)
-                        Text("Prime tower (~\(Int(fit.towerW.rounded()))×\(Int(fit.towerD.rounded())) mm) may not fit next to this model. Scale or move it, or turn off the prime tower.")
+                        Text("Prime tower (~\(Int(fit.towerW.rounded()))×\(Int(fit.towerD.rounded())) mm) may not fit next to this model. Scale or move it, or print with fewer colours.")
                             .font(.system(size: 12))
                             .foregroundStyle(colors.onSurface)
                             .fixedSize(horizontal: false, vertical: true)

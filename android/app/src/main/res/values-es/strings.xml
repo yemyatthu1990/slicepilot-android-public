@@ -830,7 +830,7 @@
     <string name="ps_supports_off">Desactivado · actívalo para voladizos</string>
     <string name="ps_bed_leveling_on">Activado · sondea la cama antes de imprimir (~3 min)</string>
     <string name="ps_bed_leveling_off">Desactivado · usa la malla guardada de la impresora</string>
-    <string name="ps_prime_tower_no_room">Puede que la torre de purga (~%1$d×%2$d mm) no quepa junto a este modelo. Escálalo o muévelo, o desactiva la torre de purga.</string>
+    <string name="ps_prime_tower_no_room">Puede que la torre de purga (~%1$d×%2$d mm) no quepa junto a este modelo. Escálalo o muévelo, o imprime con menos colores.</string>
     <string name="ps_prime_tower_will_shift">El modelo se desplazará ~%1$d mm para que quepa la torre de purga.</string>
     <string name="ps_tool_text">Texto</string>
     <string name="ps_tool_text_count">Texto · %1$d</string>

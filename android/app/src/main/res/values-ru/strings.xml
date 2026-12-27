@@ -830,7 +830,7 @@
     <string name="ps_supports_off">Выкл. · включите для нависаний</string>
     <string name="ps_bed_leveling_on">Вкл. · замер стола перед печатью (~3 мин)</string>
     <string name="ps_bed_leveling_off">Выкл. · используется сохранённая карта стола</string>
-    <string name="ps_prime_tower_no_room">Черновая башня (~%1$d×%2$d мм) может не поместиться рядом с моделью. Масштабируйте или сдвиньте модель либо отключите черновую башню.</string>
+    <string name="ps_prime_tower_no_room">Черновая башня (~%1$d×%2$d мм) может не поместиться рядом с моделью. Масштабируйте или сдвиньте модель либо используйте меньше цветов.</string>
     <string name="ps_prime_tower_will_shift">Модель будет сдвинута на ~%1$d мм, чтобы поместилась черновая башня.</string>
     <string name="ps_tool_text">Текст</string>
     <string name="ps_tool_text_count">Текст · %1$d</string>

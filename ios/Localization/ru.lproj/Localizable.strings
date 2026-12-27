@@ -739,7 +739,7 @@
 "Preview 3D" = "3D-превью";
 "Preview your customized MakerWorld model in interactive 3D with filament colours right above the form, then reuse it to slice in one tap." = "Смотрите настроенную модель MakerWorld в интерактивном 3D с цветами филамента прямо над формой, а затем нарежьте её одним касанием.";
 "Previous layer" = "Предыдущий слой";
-"Prime tower (~%lld×%lld mm) may not fit next to this model. Scale or move it, or turn off the prime tower." = "Черновая башня (~%1$lld×%2$lld мм) может не поместиться рядом с моделью. Масштабируйте или сдвиньте модель либо отключите черновую башню.";
+"Prime tower (~%lld×%lld mm) may not fit next to this model. Scale or move it, or print with fewer colours." = "Черновая башня (~%1$lld×%2$lld мм) может не поместиться рядом с моделью. Масштабируйте или сдвиньте модель либо используйте меньше цветов.";
 "Print" = "Печать";
 "Print anyway" = "Всё равно печатать";
 "Print completed" = "Печать завершена";

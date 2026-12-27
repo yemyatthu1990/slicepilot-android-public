@@ -830,7 +830,7 @@
     <string name="ps_supports_off">Désactivé · à activer pour les surplombs</string>
     <string name="ps_bed_leveling_on">Activé · palpe le plateau avant l\'impression (~3 min)</string>
     <string name="ps_bed_leveling_off">Désactivé · utilise le maillage enregistré de l\'imprimante</string>
-    <string name="ps_prime_tower_no_room">La tour de purge (~%1$d×%2$d mm) risque de ne pas tenir à côté de ce modèle. Redimensionnez-le, déplacez-le ou désactivez la tour de purge.</string>
+    <string name="ps_prime_tower_no_room">La tour de purge (~%1$d×%2$d mm) risque de ne pas tenir à côté de ce modèle. Redimensionnez-le, déplacez-le ou imprimez avec moins de couleurs.</string>
     <string name="ps_prime_tower_will_shift">Le modèle sera décalé d\'environ %1$d mm pour laisser place à la tour de purge.</string>
     <string name="ps_tool_text">Texte</string>
     <string name="ps_tool_text_count">Texte · %1$d</string>

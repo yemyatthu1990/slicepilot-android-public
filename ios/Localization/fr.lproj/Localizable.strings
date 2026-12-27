@@ -739,7 +739,7 @@
 "Preview 3D" = "Aperçu 3D";
 "Preview your customized MakerWorld model in interactive 3D with filament colours right above the form, then reuse it to slice in one tap." = "Prévisualisez votre modèle MakerWorld personnalisé en 3D interactive avec les couleurs de filament juste au-dessus du formulaire, puis réutilisez-le pour le trancher d'un seul geste.";
 "Previous layer" = "Couche précédente";
-"Prime tower (~%lld×%lld mm) may not fit next to this model. Scale or move it, or turn off the prime tower." = "La tour de purge (~%1$lld×%2$lld mm) risque de ne pas tenir à côté de ce modèle. Redimensionnez-le, déplacez-le ou désactivez la tour de purge.";
+"Prime tower (~%lld×%lld mm) may not fit next to this model. Scale or move it, or print with fewer colours." = "La tour de purge (~%1$lld×%2$lld mm) risque de ne pas tenir à côté de ce modèle. Redimensionnez-le, déplacez-le ou imprimez avec moins de couleurs.";
 "Print" = "Imprimer";
 "Print anyway" = "Imprimer quand même";
 "Print completed" = "Impression terminée";

@@ -830,7 +830,7 @@
     <string name="ps_supports_off">Disattivo · attivalo per gli sbalzi</string>
     <string name="ps_bed_leveling_on">Attivo · tasta il piano prima della stampa (~3 min)</string>
     <string name="ps_bed_leveling_off">Disattivo · usa la mesh del piano salvata</string>
-    <string name="ps_prime_tower_no_room">La torre di spurgo (~%1$d×%2$d mm) potrebbe non entrare accanto a questo modello. Scalalo o spostalo, oppure disattiva la torre di spurgo.</string>
+    <string name="ps_prime_tower_no_room">La torre di spurgo (~%1$d×%2$d mm) potrebbe non entrare accanto a questo modello. Scalalo o spostalo, oppure stampa con meno colori.</string>
     <string name="ps_prime_tower_will_shift">Il modello verrà spostato di ~%1$d mm per far posto alla torre di spurgo.</string>
     <string name="ps_tool_text">Testo</string>
     <string name="ps_tool_text_count">Testo · %1$d</string>

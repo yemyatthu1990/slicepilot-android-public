@@ -830,7 +830,7 @@
     <string name="ps_supports_off">Aus · für Überhänge aktivieren</string>
     <string name="ps_bed_leveling_on">An · tastet das Bett vor dem Druck ab (~3 Min.)</string>
     <string name="ps_bed_leveling_off">Aus · nutzt das gespeicherte Bettnetz des Druckers</string>
-    <string name="ps_prime_tower_no_room">Der Reinigungsturm (~%1$d×%2$d mm) passt evtl. nicht neben dieses Modell. Skaliere oder verschiebe es oder schalte den Reinigungsturm aus.</string>
+    <string name="ps_prime_tower_no_room">Der Reinigungsturm (~%1$d×%2$d mm) passt evtl. nicht neben dieses Modell. Skaliere oder verschiebe es oder drucke mit weniger Farben.</string>
     <string name="ps_prime_tower_will_shift">Das Modell wird automatisch um ~%1$d mm verschoben, damit der Reinigungsturm passt.</string>
     <string name="ps_tool_text">Text</string>
     <string name="ps_tool_text_count">Text · %1$d</string>
