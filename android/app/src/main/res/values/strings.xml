@@ -1315,4 +1315,5 @@
     <string name="skipping_part">Skipping…</string>
     <string name="skip_part_refused">The printer refused to skip \"%1$s\". Parts can only be skipped while it is printing.</string>
     <string name="skip_part_not_confirmed">The printer hasn\'t confirmed skipping \"%1$s\" yet. Check the print, and try again if the part isn\'t marked as skipped.</string>
+    <string name="skip_part_takes_minutes">This takes a few minutes. At one of the next layers the printer drives to its waste bin, waits there a while, and then carries on without this part.</string>
 </resources>

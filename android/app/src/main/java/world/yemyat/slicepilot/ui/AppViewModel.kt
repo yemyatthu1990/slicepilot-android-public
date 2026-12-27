@@ -1620,7 +1620,11 @@ class AppViewModel(
         _skipPartProblem.value = null
     }
 
-    private fun skipCommunityCc2Part(name: String) {
+    /** True when a part is skipped through the print file, which takes minutes. */
+    val skipsSlowly: Boolean
+        get() = selectedPrinter?.isLocal == true && activeLanMonitor === lanPrintMonitor && lanPrintMonitor.skipsThroughFile
+
+    private fun skipCc2Part(name: String) {
         if (!_skippingPart.compareAndSet(null, name)) return
         _skipPartProblem.value = null
         viewModelScope.launch {
@@ -1647,7 +1651,7 @@ class AppViewModel(
                 cur?.copy(excludedObjects = cur.excludedObjects + name)
             }
         } else if (selectedPrinter?.isLocal == true && activeLanMonitor.supportsExcludeObject) {
-            if (activeLanMonitor === lanPrintMonitor) skipCommunityCc2Part(name) else activeLanMonitor.excludeObject(name)
+            if (activeLanMonitor === lanPrintMonitor) skipCc2Part(name) else activeLanMonitor.excludeObject(name)
         }
     }
 
@@ -3339,6 +3343,7 @@ class AppViewModel(
     }
 
     init {
+        world.yemyat.slicepilot.cloud.StockPartSkip.open(context)
         // Mirror the live print status into the foreground-service notification; on a terminal
         // state, replace it with a result notification and end the service.
         viewModelScope.launch {
@@ -6766,12 +6771,8 @@ class AppViewModel(
                         ),
                     )
                 }
-                // The community firmware of the Centauri Carbon 2 can only skip what the file names.
-                if (selectedPrinter?.lanPrinter?.let {
-                        it.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.CC2_MQTT &&
-                            lanPrintMonitor.runsCommunityFirmware(it.serial)
-                    } == true
-                ) {
+                // The Centauri Carbon 2 can only skip what the file names.
+                if (selectedPrinter?.lanPrinter?.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.CC2_MQTT) {
                     appendLine("exclude_object=1")
                 }
             }
@@ -6811,6 +6812,11 @@ class AppViewModel(
                 addedModels = plateFiles.drop(1).map { it.path },
                 fileFilaments = if (plateFiles.size > 1 && multiColourActive) PlateFilaments(plateFiles).places else emptyList(),
                 allowModelShift = allowModelShift(),
+                partSkip =
+                    selectedPrinter?.lanPrinter?.let {
+                        it.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.CC2_MQTT &&
+                            !lanPrintMonitor.runsCommunityFirmware(it.serial)
+                    } == true,
                 textModifiers =
                     PackedTextModifiers.from(_textStamps.value) { fontId ->
                         NativeLib.fontPathFor(fontId)

@@ -141,6 +141,9 @@ class LanPrintManager {
                 ),
             )
 
+            StockPartSkip.open(context)
+            StockPartSkip.sent(gcode.name, StockPartSkip.read(gcode))
+
             onStatus(AppStrings.get(R.string.cl_status_starting_print))
             EventNotifier.trackEvent(
                 "print_mqtt_start_sent",

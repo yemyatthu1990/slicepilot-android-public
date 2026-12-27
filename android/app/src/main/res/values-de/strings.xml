@@ -1315,4 +1315,5 @@
     <string name="skipping_part">Wird übersprungen…</string>
     <string name="skip_part_refused">Der Drucker hat es abgelehnt, „%1$s“ zu überspringen. Teile lassen sich nur überspringen, während er druckt.</string>
     <string name="skip_part_not_confirmed">Der Drucker hat noch nicht bestätigt, dass „%1$s“ übersprungen wird. Prüfe den Druck und versuche es erneut, wenn das Teil nicht als übersprungen markiert ist.</string>
+    <string name="skip_part_takes_minutes">Das dauert ein paar Minuten. Bei einer der nächsten Schichten fährt der Drucker zum Abfallbehälter, wartet dort eine Weile und druckt dann ohne dieses Teil weiter.</string>
 </resources>

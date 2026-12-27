@@ -1315,4 +1315,5 @@
     <string name="skipping_part">Omitiendo…</string>
     <string name="skip_part_refused">La impresora rechazó omitir «%1$s». Las piezas solo se pueden omitir mientras imprime.</string>
     <string name="skip_part_not_confirmed">La impresora aún no ha confirmado que omite «%1$s». Revisa la impresión e inténtalo de nuevo si la pieza no aparece como omitida.</string>
+    <string name="skip_part_takes_minutes">Esto tarda unos minutos. En una de las próximas capas, la impresora va al depósito de residuos, espera allí un rato y luego sigue sin esta pieza.</string>
 </resources>

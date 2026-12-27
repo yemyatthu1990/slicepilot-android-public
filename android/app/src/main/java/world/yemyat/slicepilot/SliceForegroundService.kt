@@ -78,6 +78,7 @@ class SliceForegroundService : Service() {
         const val EXTRA_SUPPORT_FILAMENT = "support_filament"
         const val EXTRA_OUT_PATH = "out_path"
         const val EXTRA_AUTO_PRINT = "auto_print"
+        const val EXTRA_PART_SKIP = "part_skip"
         const val EXTRA_ROT_X = "rot_x"
         const val EXTRA_ROT_Y = "rot_y"
         const val EXTRA_ROT_Z = "rot_z"
@@ -140,6 +141,8 @@ class SliceForegroundService : Service() {
             fileFilaments: List<IntArray> = emptyList(),
             allowModelShift: Boolean = false,
             textModifiers: world.yemyat.slicepilot.model.PackedTextModifiers? = null,
+            /** Prepare the file for [world.yemyat.slicepilot.cloud.StockPartSkip]. */
+            partSkip: Boolean = false,
         ) {
             val resolvedFilaments =
                 filaments?.filter { it.isNotBlank() }?.toTypedArray()?.takeIf { it.isNotEmpty() }
@@ -158,6 +161,7 @@ class SliceForegroundService : Service() {
                     putExtra(EXTRA_SUPPORT_FILAMENT, supportFilament)
                     putExtra(EXTRA_OUT_PATH, outPath)
                     putExtra(EXTRA_AUTO_PRINT, autoPrint)
+                    putExtra(EXTRA_PART_SKIP, partSkip)
                     putExtra(EXTRA_ROT_X, transform.rotX)
                     putExtra(EXTRA_ROT_Y, transform.rotY)
                     putExtra(EXTRA_ROT_Z, transform.rotZ)
@@ -378,6 +382,7 @@ class SliceForegroundService : Service() {
             intent.getStringArrayExtra(EXTRA_FILAMENTS)?.filter { it.isNotBlank() }?.toTypedArray()?.takeIf { it.isNotEmpty() }
                 ?: listOfNotNull(filament.takeIf { it.isNotBlank() }, supportFilament.takeIf { it.isNotBlank() }).toTypedArray()
         val autoPrint = intent.getBooleanExtra(EXTRA_AUTO_PRINT, false)
+        val partSkip = intent.getBooleanExtra(EXTRA_PART_SKIP, false)
         val transform =
             SliceTransform(
                 rotX = intent.getFloatExtra(EXTRA_ROT_X, 0f),
@@ -521,6 +526,10 @@ class SliceForegroundService : Service() {
                     return@launch
                 }
 
+                if (partSkip) {
+                    val plan = world.yemyat.slicepilot.cloud.StockPartSkip.addTo(File(outPath))
+                    android.util.Log.i("SliceCore", "part skip: ${plan?.let { "${it.parts.size} parts at ${it.temp} C" } ?: "not for this file"}")
+                }
                 // Reopening a slice brings back one model, which would be half of a shared plate.
                 handleSuccess(jobId, outPath, startedAt, printer, filament, process, modelPath.takeIf { addedModels.isEmpty() })
             }

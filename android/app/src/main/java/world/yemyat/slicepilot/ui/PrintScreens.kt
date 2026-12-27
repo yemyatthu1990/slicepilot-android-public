@@ -573,6 +573,7 @@ fun DeviceStatusScreen(
             },
             skipping = vm.skippingPart.collectAsState().value,
             problem = vm.skipPartProblem.collectAsState().value,
+            slow = vm.skipsSlowly,
         )
     }
     if (confirmPause) {

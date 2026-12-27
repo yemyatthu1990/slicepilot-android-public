@@ -1030,7 +1030,18 @@ class LanPrintMonitor(
      */
     fun runsCommunityFirmware(serialNumber: String): Boolean = serialNumber.isNotBlank() && communitySerial == serialNumber
 
-    override val supportsExcludeObject: Boolean get() = runsCommunityFirmware(serial)
+    override val supportsExcludeObject: Boolean get() = runsCommunityFirmware(serial) || skipPlan() != null
+
+    val skipsThroughFile: Boolean get() = !runsCommunityFirmware(serial) && skipPlan() != null
+
+    /** How to skip parts of the running print on stock firmware, when its file was prepared for it. */
+    private fun skipPlan(): StockPartSkip.Plan? {
+        val now = _status.value ?: return null
+        return StockPartSkip.planOf(now.filename)?.takeIf { now.totalLayer == 0 || now.totalLayer == it.layers }
+    }
+
+    private fun showPlan(plan: StockPartSkip.Plan) =
+        updateStatus { it.copy(objects = plan.parts, excludedObjects = StockPartSkip.skippedIn(it.filename), currentObject = null) }
 
     /** Follows the objects of the running print on a printer with the community firmware. */
     internal fun watchObjects(
@@ -1045,6 +1056,11 @@ class LanPrintMonitor(
                     .distinctUntilChanged()
                     .collectLatest { job ->
                         showObjects(NO_OBJECTS)
+                        if (job != null && !runsCommunityFirmware(serialNumber)) {
+                            // The same file can be printed again, with all its parts.
+                            if ((_status.value?.currentLayer ?: 0) <= 1) StockPartSkip.setSkipped(job, emptySet())
+                            skipPlan()?.let(::showPlan)
+                        }
                         findCommunityFirmware(ip, serialNumber)
                         if (job == null || !runsCommunityFirmware(serialNumber)) return@collectLatest
                         var unanswered = 0
@@ -1086,6 +1102,7 @@ class LanPrintMonitor(
         withContext(Dispatchers.IO) {
             val ip = lastIp
             if (!supportsExcludeObject || ip.isBlank()) return@withContext SkipResult.REFUSED
+            if (!runsCommunityFirmware(serial)) return@withContext skipThroughFile(skipPlan(), name)
             // Without an answer the command may still have arrived, so look at the list either way.
             if (community.skipObject(ip, name) == Cc2CommunityApi.SkipReply.REFUSED) return@withContext SkipResult.REFUSED
             repeat(SKIP_CHECKS) {
@@ -1098,6 +1115,63 @@ class LanPrintMonitor(
             }
             SkipResult.NOT_CONFIRMED
         }
+
+    /** See [StockPartSkip]. Takes until the next question in the file, plus one to four minutes. */
+    private suspend fun skipThroughFile(
+        plan: StockPartSkip.Plan?,
+        name: String,
+    ): SkipResult {
+        val want = plan?.parts?.indexOfFirst { it.name == name } ?: -1
+        val start = _status.value
+        if (plan == null || want < 0 || start == null || start.state != PrintJobState.PRINTING) return SkipResult.REFUSED
+        if (start.totalLayer > 0 && start.currentLayer >= start.totalLayer) return SkipResult.REFUSED
+        val job = start.filename
+
+        fun running() = _status.value?.let { it.filename == job && it.state.isInProgress && it.state != PrintJobState.CONNECTING } == true
+        var talk = StockPartSkip.Talk(plan, want)
+        var missed = 0
+        var heatedAt = 0L
+
+        fun heat() {
+            heatedAt = System.nanoTime()
+            setTemperature(plan.hot, null)
+        }
+        try {
+            heat()
+            // A connection that comes back within the wait carries on; a print that ends doesn't.
+            var gone = 0
+            while (gone < SKIP_GONE) {
+                delay(skipCheckEveryMs)
+                if (!running()) {
+                    gone++
+                    continue
+                }
+                gone = 0
+                requestStatus()
+                val target = _status.value?.nozzleTarget?.toInt() ?: continue
+                when (talk.on(target)) {
+                    StockPartSkip.Talk.Step.HEAT -> heat()
+                    StockPartSkip.Talk.Step.SKIPPED -> {
+                        StockPartSkip.setSkipped(job, StockPartSkip.skippedIn(job) + name)
+                        showPlan(plan)
+                        return SkipResult.SKIPPED
+                    }
+                    StockPartSkip.Talk.Step.MISSED -> {
+                        if (++missed == SKIP_TRIES) return SkipResult.NOT_CONFIRMED
+                        talk = StockPartSkip.Talk(plan, want)
+                        heat()
+                    }
+                    StockPartSkip.Talk.Step.NOTHING ->
+                        // The command got lost, or the file has set its own temperature since.
+                        if (!talk.talking && target != plan.hot && System.nanoTime() - heatedAt > SKIP_RESEND_NS) heat()
+                }
+            }
+            return SkipResult.NOT_CONFIRMED
+        } finally {
+            // Not after the print: that would heat a printer that nobody is using.
+            if (!talk.talking && running()) setTemperature(plan.temp, null)
+        }
+    }
 
     private fun publish(
         topic: String,
@@ -1177,6 +1251,9 @@ class LanPrintMonitor(
     companion object {
         const val TAG = "PrintMonitor"
         private const val SKIP_CHECKS = 8
+        private const val SKIP_TRIES = 3
+        private const val SKIP_GONE = 40
+        private const val SKIP_RESEND_NS = 8_000_000_000L
         private val NO_OBJECTS = Cc2CommunityApi.Objects(emptyList(), emptySet(), null)
         const val METHOD_GET_STATUS = 1002
         const val METHOD_START_PRINT = 1020

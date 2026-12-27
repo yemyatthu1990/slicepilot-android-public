@@ -72,6 +72,8 @@ fun SkipPartSheet(
     skipping: String? = null,
     /** A part that wasn't skipped, and why. */
     problem: Pair<String, String>? = null,
+    /** The printer needs minutes for it, see [world.yemyat.slicepilot.cloud.StockPartSkip]. */
+    slow: Boolean = false,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pendingSkip by remember { mutableStateOf<PrintObject?>(null) }
@@ -83,7 +85,10 @@ fun SkipPartSheet(
             onDismissRequest = { pendingSkip = null },
             title = { Text(stringResource(R.string.skip_this_part)) },
             text = {
-                Text(stringResource(R.string.ps_skip_part_confirm, target.name))
+                Text(
+                    stringResource(R.string.ps_skip_part_confirm, target.name) +
+                        if (slow) "\n\n" + stringResource(R.string.skip_part_takes_minutes) else "",
+                )
             },
             confirmButton = {
                 TextButton(
@@ -142,6 +147,9 @@ fun SkipPartSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            if (slow && skipping != null) {
+                Text(stringResource(R.string.skip_part_takes_minutes), fontSize = 13.sp, color = LanternGold)
+            }
             if (problem != null && problem.first !in status.excludedObjects) {
                 Text(problem.second, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
             }

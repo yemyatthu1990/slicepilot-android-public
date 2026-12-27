@@ -1,5 +1,6 @@
 package world.yemyat.slicepilot.model
 
+import world.yemyat.slicepilot.cloud.StockPartSkip
 import world.yemyat.slicepilot.AppStrings
 import world.yemyat.slicepilot.R
 import java.io.File
@@ -742,10 +743,16 @@ object GcodePreviewParser {
             }
         }
 
+        var inQuestion = false
         file.bufferedReader().useLines { lines ->
             for (raw in lines) {
                 read += raw.length + 1
                 if (raw.isEmpty()) continue
+                // The question about a part to skip is no part of the print.
+                if (inQuestion || raw.startsWith(StockPartSkip.BEGIN)) {
+                    inQuestion = !raw.startsWith(StockPartSkip.END)
+                    continue
+                }
                 if (raw[0] == ';') {
                     val trimmed = raw.trimStart(';', ' ', '\t')
                     val trimmedUpper = trimmed.uppercase()
