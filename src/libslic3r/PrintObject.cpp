@@ -5021,7 +5021,9 @@ void PrintObject::combine_infill()
                 // BBS: automatically calculate how many layers should be combined
                 if (current_height + layer->height >= nozzle_diameter + EPSILON) {
                     // Append combination to lower layer.
-                    combine[layer_idx - 1] = num_layers;
+                    // SlicePilot: above a raft the first layer is counted too, and has no layer below it.
+                    if (layer_idx > 0)
+                        combine[layer_idx - 1] = num_layers;
                     current_height = 0.;
                     num_layers = 0;
                 }

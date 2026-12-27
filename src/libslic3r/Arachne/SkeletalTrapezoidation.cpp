@@ -6,6 +6,7 @@
 #include <boost/log/trivial.hpp>
 #include <boost/polygon/polygon.hpp>
 #include <queue>
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -878,6 +879,14 @@ void SkeletalTrapezoidation::generateTransitionMids(ptr_vector_t<std::list<Trans
 
 void SkeletalTrapezoidation::filterTransitionMids()
 {
+    // SlicePilot: along a loop of central edges dissolveNearbyTransitions() comes back to the transition it started from, or reaches
+    // another one from both sides. Each can be taken out of its list only once, and the one it started from is still needed below.
+    const auto erase_each_once = [](std::list<TransitionMidRef>& refs, const TransitionMiddle& origin) {
+        std::set<const TransitionMiddle*> seen { &origin };
+        refs.remove_if([&seen](const TransitionMidRef& ref) { return ! seen.insert(&*ref.transition_it).second; });
+        for (TransitionMidRef& ref : refs)
+            ref.edge->data.getTransitions()->erase(ref.transition_it);
+    };
     for (edge_t& edge : graph.edges)
     {
         if (! edge.data.hasTransitions())
@@ -898,10 +907,10 @@ void SkeletalTrapezoidation::filterTransitionMids()
         bool going_up = true;
         std::list<TransitionMidRef> to_be_dissolved_back = dissolveNearbyTransitions(&edge, transitions.back(), ab_size - transitions.back().pos, transition_filter_dist, going_up);
         bool should_dissolve_back = !to_be_dissolved_back.empty();
-        for (TransitionMidRef& ref : to_be_dissolved_back)
+        if (should_dissolve_back)
         {
             dissolveBeadCountRegion(&edge, transitions.back().lower_bead_count + 1, transitions.back().lower_bead_count);
-            ref.edge->data.getTransitions()->erase(ref.transition_it);
+            erase_each_once(to_be_dissolved_back, transitions.back());
         }
 
         {
@@ -922,10 +931,10 @@ void SkeletalTrapezoidation::filterTransitionMids()
         going_up = false;
         std::list<TransitionMidRef> to_be_dissolved_front = dissolveNearbyTransitions(edge.twin, transitions.front(), transitions.front().pos, transition_filter_dist, going_up);
         bool should_dissolve_front = !to_be_dissolved_front.empty();
-        for (TransitionMidRef& ref : to_be_dissolved_front)
+        if (should_dissolve_front)
         {
             dissolveBeadCountRegion(edge.twin, transitions.front().lower_bead_count, transitions.front().lower_bead_count + 1);
-            ref.edge->data.getTransitions()->erase(ref.transition_it);
+            erase_each_once(to_be_dissolved_front, transitions.front());
         }
 
         {

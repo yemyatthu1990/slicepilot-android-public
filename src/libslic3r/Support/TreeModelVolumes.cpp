@@ -482,8 +482,12 @@ void TreeModelVolumes::calculateCollision(const coord_t radius, const LayerIndex
         [this](size_t i, size_t j) { return m_layer_outlines[i].second.size() < m_layer_outlines[j].second.size(); });
 
     // Layer range for which the collisions will be calculated.
+    const LayerIndex            first_layer_idx = m_collision_cache.getMaxCalculatedLayer(radius) + 1;
+    if (first_layer_idx > max_layer_idx)
+        // SlicePilot: another thread was faster.
+        return;
     LayerPolygonCache           data;
-    data.allocate(m_collision_cache.getMaxCalculatedLayer(radius) + 1, max_layer_idx + 1);
+    data.allocate(first_layer_idx, max_layer_idx + 1);
 
     const bool                  calculate_placable = m_support_rests_on_model && radius == 0;
     LayerPolygonCache           data_placeable;
@@ -508,9 +512,9 @@ void TreeModelVolumes::calculateCollision(const coord_t radius, const LayerIndex
 
             // 1) Calculate offsets of collision areas in parallel.
             LayerPolygonCache collision_areas_offsetted;
-            collision_areas_offsetted.allocate(
-                std::max<LayerIndex>(0, data.begin() - z_distance_bottom_layers),
-                std::min<LayerIndex>(outlines.size(), data.end() + z_distance_top_layers));
+            // SlicePilot: the round tip of a branch can reach above the top layer of the object, where there are no outlines.
+            const LayerIndex  offsetted_end = std::min<LayerIndex>(outlines.size(), data.end() + z_distance_top_layers);
+            collision_areas_offsetted.allocate(std::clamp<LayerIndex>(data.begin() - z_distance_bottom_layers, 0, offsetted_end), offsetted_end);
             tbb::parallel_for(tbb::blocked_range<LayerIndex>(collision_areas_offsetted.begin(), collision_areas_offsetted.end()),
                 [&outlines, &machine_border = std::as_const(m_machine_border), offset_value = radius + xy_distance, &collision_areas_offsetted, &throw_on_cancel]
                 (const tbb::blocked_range<LayerIndex> &range) {
@@ -598,8 +602,8 @@ void TreeModelVolumes::calculateCollision(const coord_t radius, const LayerIndex
 
             // 3) Optionally calculate placables.
             if (calculate_placable) {
-                // Now calculate the placable areas.
-                tbb::parallel_for(tbb::blocked_range<LayerIndex>(std::max(z_distance_bottom_layers + 1, data.begin()), data.end()),
+                // Now calculate the placable areas. SlicePilot: above the object there is nothing to stand on.
+                tbb::parallel_for(tbb::blocked_range<LayerIndex>(std::max(z_distance_bottom_layers + 1, data.begin()), std::min(data.end(), offsetted_end)),
                     [&collision_areas_offsetted, &outlines, &anti_overhang = m_anti_overhang, processing_last_mesh,
                      min_resolution = m_min_resolution, z_distance_bottom_layers, xy_distance, &data_placeable, &throw_on_cancel]
                 (const tbb::blocked_range<LayerIndex>& range) {

@@ -1023,7 +1023,8 @@ private:
         Polygons circle{ m_base_circle };
         circle.front().translate(p.first);
         {
-            Point hash_pos = p.first / ((config.min_radius + 1) / 10);
+            // SlicePilot: branch tips of 0 mm divided by zero here.
+            Point hash_pos = p.first / std::max<coord_t>(1, (config.min_radius + 1) / 10);
             std::lock_guard<std::mutex> critical_section_movebounds(m_mutex_movebounds);
             if (!m_already_inserted[insert_layer].count(hash_pos)) {
                 // normalize the point a bit to also catch points which are so close that inserting it would achieve nothing
