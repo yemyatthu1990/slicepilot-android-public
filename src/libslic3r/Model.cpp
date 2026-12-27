@@ -476,9 +476,16 @@ Model Model::read_from_file(const std::string&                                  
                 proFn(stage, current, total, cancel);
                 is_cb_cancel |= cancel;
             };
-        result = load_bbs_3mf(input_file.c_str(), config, config_substitutions, &model, plate_data, project_presets, is_xxx, nullptr, generator, file_version, progress, options, project, plate_id);
+        // SlicePilot: load_bbs_3mf makes the cut-outs, modifiers and support blockers of a PrusaSlicer project solid.
+        const bool from_prusa = has_prusa_model_config(input_file.c_str());
+        if (from_prusa)
+            result = load_3mf(input_file.c_str(), *config, *config_substitutions, &model, false);
+        if (!result || model.objects.empty()) {
+            model = Model();
+            result = load_bbs_3mf(input_file.c_str(), config, config_substitutions, &model, plate_data, project_presets, is_xxx, nullptr, generator, file_version, progress, options, project, plate_id);
+        }
         // A cancelled import fails too, but the other importer is for files this one can't read.
-        if (!is_cb_cancel && (!result || model.objects.empty())) {
+        if (!is_cb_cancel && !from_prusa && (!result || model.objects.empty())) {
             Model temp_model;
             if (load_3mf(input_file.c_str(), *config, *config_substitutions, &temp_model, false)) {
                 model = std::move(temp_model);

@@ -53,6 +53,9 @@ private:
     class DynamicPrintConfig;
     struct ThumbnailData;
 
+    // SlicePilot: whether the file describes its parts the way PrusaSlicer does. Only load_3mf reads that.
+    extern bool has_prusa_model_config(const char* path);
+
     // Load the content of a 3mf file into the given model and preset bundle.
     extern bool load_3mf(const char* path, DynamicPrintConfig& config, ConfigSubstitutionContext& config_substitutions, Model* model, bool check_version);
 

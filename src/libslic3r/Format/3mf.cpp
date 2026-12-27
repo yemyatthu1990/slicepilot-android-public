@@ -581,6 +581,7 @@ ModelVolumeType type_from_string(const std::string &s)
         IdToModelObjectMap m_objects;
         IdToAliasesMap m_objects_aliases;
         InstancesList m_instances;
+        size_t m_num_component_refs { 0 };
         IdToGeometryMap m_geometries;
         CurrentConfig m_curr_config;
         IdToMetadataMap m_objects_metadata;
@@ -732,6 +733,7 @@ ModelVolumeType type_from_string(const std::string &s)
         m_objects.clear();
         m_objects_aliases.clear();
         m_instances.clear();
+        m_num_component_refs = 0;
         m_geometries.clear();
         m_curr_config.object_id = -1;
         m_curr_config.volume_id = -1;
@@ -852,6 +854,17 @@ ModelVolumeType type_from_string(const std::string &s)
 
         close_zip_reader(&archive);
 
+        // SlicePilot: the apps list the parts in the order of the build items, so the objects get it too, see below.
+        std::map<const ModelInstance*, size_t> item_of;
+        for (size_t i = 0; i < m_instances.size(); ++i)
+            item_of[m_instances[i].instance] = i;
+        auto move_last_instance = [&item_of](ModelObject& from, ModelObject& to) {
+            ModelInstance* moved = to.add_instance(*from.instances.back());
+            item_of[moved] = item_of[from.instances.back()];
+            item_of.erase(from.instances.back());
+            from.delete_last_instance();
+        };
+
         if (m_version == 0) {
             // if the 3mf was not produced by PrusaSlicer and there is more than one instance,
             // split the object in as many objects as instances
@@ -887,8 +900,7 @@ ModelVolumeType type_from_string(const std::string &s)
                     while (model_object->instances.size() > 1) {
                         ModelObject* new_model_object = m_model->add_object(*model_object);
                         new_model_object->clear_instances();
-                        new_model_object->add_instance(*model_object->instances.back());
-                        model_object->delete_last_instance();
+                        move_last_instance(*model_object, *new_model_object);
                         if (!_generate_volumes(*new_model_object, *geometry, volumes, config_substitutions))
                             return false;
                     }
@@ -986,10 +998,13 @@ ModelVolumeType type_from_string(const std::string &s)
             while (object->instances.size() > 1) {
                 ModelObject* new_model_object = model.add_object(*object);
                 new_model_object->clear_instances();
-                new_model_object->add_instance(*object->instances.back());
-                object->delete_last_instance();
+                move_last_instance(*object, *new_model_object);
             }
         }
+        std::stable_sort(model.objects.begin(), model.objects.end(), [&item_of](const ModelObject* a, const ModelObject* b) {
+            auto item = [&item_of](const ModelObject* o) { return o->instances.empty() ? item_of.size() : item_of.at(o->instances.front()); };
+            return item(a) < item(b);
+        });
 
 //        // fixes the min z of the model if negative
 //        model.adjust_min_z();
@@ -1262,7 +1277,7 @@ ModelVolumeType type_from_string(const std::string &s)
                 std::vector<sla::SupportPoint> sla_support_points;
 
                 if (version == 0) {
-                    for (unsigned int i=0; i<object_data_points.size(); i+=3)
+                    for (size_t i=0; i+2<object_data_points.size(); i+=3) // SlicePilot: only complete points
                     sla_support_points.emplace_back(float(std::atof(object_data_points[i+0].c_str())),
                                                     float(std::atof(object_data_points[i+1].c_str())),
 													float(std::atof(object_data_points[i+2].c_str())),
@@ -1270,7 +1285,7 @@ ModelVolumeType type_from_string(const std::string &s)
                                                     false);
                 }
                 if (version == 1) {
-                    for (unsigned int i=0; i<object_data_points.size(); i+=5)
+                    for (size_t i=0; i+4<object_data_points.size(); i+=5) // SlicePilot: only complete points
                     sla_support_points.emplace_back(float(std::atof(object_data_points[i+0].c_str())),
                                                     float(std::atof(object_data_points[i+1].c_str())),
                                                     float(std::atof(object_data_points[i+2].c_str())),
@@ -1344,7 +1359,7 @@ ModelVolumeType type_from_string(const std::string &s)
                 sla::DrainHoles sla_drain_holes;
 
                 if (version == 1) {
-                    for (unsigned int i=0; i<object_data_points.size(); i+=8)
+                    for (size_t i=0; i+7<object_data_points.size(); i+=8) // SlicePilot: only complete points
                         sla_drain_holes.emplace_back(Vec3f{float(std::atof(object_data_points[i+0].c_str())),
                                                       float(std::atof(object_data_points[i+1].c_str())),
                                                       float(std::atof(object_data_points[i+2].c_str()))},
@@ -1747,10 +1762,15 @@ ModelVolumeType type_from_string(const std::string &s)
     {
         // appends the vertex coordinates
         // missing values are set equal to ZERO
-        m_curr_object.geometry.vertices.emplace_back(
-            m_unit_factor * get_attribute_value_float(attributes, num_attributes, X_ATTR),
-            m_unit_factor * get_attribute_value_float(attributes, num_attributes, Y_ATTR),
-            m_unit_factor * get_attribute_value_float(attributes, num_attributes, Z_ATTR));
+        const Vec3f v(m_unit_factor * get_attribute_value_float(attributes, num_attributes, X_ATTR),
+                      m_unit_factor * get_attribute_value_float(attributes, num_attributes, Y_ATTR),
+                      m_unit_factor * get_attribute_value_float(attributes, num_attributes, Z_ATTR));
+        // SlicePilot: this importer gets the files the BBS one refuses, so it has to refuse them for the same reasons.
+        if (! v.allFinite()) {
+            add_error("Invalid vertex coordinate: not a finite number");
+            return false;
+        }
+        m_curr_object.geometry.vertices.emplace_back(v);
         return true;
     }
 
@@ -1930,6 +1950,13 @@ ModelVolumeType type_from_string(const std::string &s)
         // escape from circular aliasing
         if (recur_counter > MAX_RECURSIONS) {
             add_error("Too many recursions");
+            return false;
+        }
+
+        // SlicePilot: a few parts nested in each other can stand for billions of copies, and each of them becomes an object.
+        static const size_t MAX_COMPONENT_REFS = 10000;
+        if (++m_num_component_refs > MAX_COMPONENT_REFS) {
+            add_error("Too many component references");
             return false;
         }
 
@@ -3343,6 +3370,17 @@ static void handle_legacy_project_loaded(unsigned int version_project_file, Dyna
             opt_brim_separation->value = opt_elephant_foot->value;
         }
     }
+}
+
+bool has_prusa_model_config(const char* path)
+{
+    mz_zip_archive archive;
+    mz_zip_zero_struct(&archive);
+    if (path == nullptr || !open_zip_reader(&archive, path))
+        return false;
+    const bool found = mz_zip_reader_locate_file(&archive, MODEL_CONFIG_FILE.c_str(), nullptr, 0) >= 0;
+    close_zip_reader(&archive);
+    return found;
 }
 
 bool load_3mf(const char* path, DynamicPrintConfig& config, ConfigSubstitutionContext& config_substitutions, Model* model, bool check_version)
