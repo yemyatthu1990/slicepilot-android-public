@@ -380,7 +380,13 @@ public enum GcodeToolpathParser {
             curTravels.append(GcodeTravelSegment(x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1))
         }
 
+        var inQuestion = false
         lines.forEach { raw in
+            // The question about a part to skip is no part of the print.
+            if inQuestion || raw.hasPrefix(StockPartSkip.begin) {
+                inQuestion = !raw.hasPrefix(StockPartSkip.end)
+                return
+            }
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
             guard !trimmed.isEmpty else { return }
 

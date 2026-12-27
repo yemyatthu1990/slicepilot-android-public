@@ -535,7 +535,7 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
         onStatus?(updated)
     }
 
-    // MARK: Objects of the running print, on a printer with the community firmware
+    // MARK: Objects of the running print
 
     private struct ObjectsWatch {
         var started = false
@@ -551,7 +551,10 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
         if !watch.started || watch.filename != filename {
             watch = ObjectsWatch(started: true, filename: filename)
             showObjects(Cc2CommunityApi.Objects())
+            // The same file can be printed again, with all its parts.
+            if let filename, lock.withLock({ currentStatus.currentLayer <= 1 }) { StockPartSkip.setSkipped(filename, []) }
         }
+        if filename != nil, !Cc2CommunityApi.runs(onSerial: serial) { showPlan() }
         guard Date() >= watch.nextAsk else { return }
         let api = Cc2CommunityApi(ip: ip)
         // The service can start later than the printer's own; no answer doesn't undo an earlier find.
@@ -573,6 +576,22 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
         watch.nextAsk = Date().addingTimeInterval(pause)
     }
 
+    /// How to skip parts of the running print on stock firmware, when its file was prepared for it.
+    private func skipPlan() -> (plan: StockPartSkip.Plan, skipped: Set<String>)? {
+        let now = lock.withLock { currentStatus }
+        guard let sent = StockPartSkip.sentPlan(now.filename), now.totalLayer == 0 || now.totalLayer == sent.plan.layers else { return nil }
+        return sent
+    }
+
+    public var skipsThroughFile: Bool {
+        !Cc2CommunityApi.runs(onSerial: serial) && skipPlan() != nil
+    }
+
+    private func showPlan() {
+        let sent = skipPlan()
+        showObjects(Cc2CommunityApi.Objects(objects: sent?.plan.parts ?? [], excluded: sent?.skipped ?? []))
+    }
+
     private func showObjects(_ now: Cc2CommunityApi.Objects) {
         let updated: PrintStatus? = lock.withLock {
             var next = currentStatus
@@ -590,7 +609,7 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
 
     /// Skips an object of the running print, and waits until the printer lists it as skipped.
     public func skipObject(_ name: String) async -> SkipResult {
-        guard Cc2CommunityApi.runs(onSerial: serial) else { return .refused }
+        guard Cc2CommunityApi.runs(onSerial: serial) else { return await skipThroughFile(skipPlan()?.plan, name) }
         let api = Cc2CommunityApi(ip: ip)
         // Without an answer the command may still have arrived, so look at the list either way.
         if await api.skipObject(name) == .refused { return .refused }
@@ -599,6 +618,73 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
             if let now = await api.objects(), now.excluded.contains(name) {
                 showObjects(now)
                 return .skipped
+            }
+        }
+        return .notConfirmed
+    }
+
+    /// See `StockPartSkip`. Takes until the next question in the file, plus one to four minutes.
+    private func skipThroughFile(_ plan: StockPartSkip.Plan?, _ name: String) async -> SkipResult {
+        let start = lock.withLock { currentStatus }
+        guard let plan, let want = plan.parts.firstIndex(where: { $0.name == name }), start.state == .printing,
+              start.totalLayer == 0 || start.currentLayer < start.totalLayer
+        else { return .refused }
+        let job = start.filename
+        var layer = 0
+        var over = false
+        var talk = StockPartSkip.Talk(plan: plan, want: want)
+        var missed = 0
+        var heatedAt: Date?
+
+        func running() -> Bool {
+            let now = lock.withLock { currentStatus }
+            return isConnected && now.live && now.filename == job && now.state.isInProgress && now.state != .connecting
+        }
+        // The next print may well be the same file: its parts are not this one's.
+        func ended() -> Bool {
+            let now = lock.withLock { currentStatus }
+            return now.state.isTerminal || now.state == .stopping || now.state == .idle
+                || (!now.filename.isEmpty && now.filename != job) || (now.currentLayer > 0 && now.currentLayer < layer)
+        }
+        func heat() {
+            heatedAt = Date()
+            setTemperature(extruder: plan.hot, bed: nil)
+        }
+        defer {
+            // Not after the print: that would heat a printer that nobody is using.
+            if heatedAt != nil, !over, !talk.talking, running() { setTemperature(extruder: plan.temp, bed: nil) }
+        }
+
+        // A connection that comes back within the wait carries on; a print that ends doesn't.
+        var gone = 0
+        while gone < 40, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(1500))
+            over = over || ended()
+            if over { return .notConfirmed }
+            guard running() else {
+                gone += 1
+                continue
+            }
+            gone = 0
+            requestStatus()
+            let now = lock.withLock { currentStatus }
+            layer = max(layer, now.currentLayer)
+            guard now.state == .printing, now.currentLayer >= StockPartSkip.heatFromLayer else { continue }
+            let target = Int(now.nozzleTarget)
+            switch talk.on(target) {
+            case .heat: heat()
+            case .skipped:
+                StockPartSkip.setSkipped(job, (StockPartSkip.sentPlan(job)?.skipped ?? []).union([name]))
+                showPlan()
+                return .skipped
+            case .missed:
+                missed += 1
+                if missed == 3 { return .notConfirmed }
+                talk = StockPartSkip.Talk(plan: plan, want: want)
+                heat()
+            case .nothing:
+                // Not sent yet, the command got lost, or the file has set its own temperature since.
+                if !talk.talking, target != plan.hot, heatedAt.map({ Date().timeIntervalSince($0) > 8 }) ?? true { heat() }
             }
         }
         return .notConfirmed

@@ -17,9 +17,15 @@ struct SkipPartSheet: View {
     var skipping: String? = nil
     /// A part that wasn't skipped, and why.
     var problem: (part: String, text: String)? = nil
+    /// The printer needs minutes for it, see `StockPartSkip`.
+    var slow = false
 
     @Environment(\.appColorScheme) private var colors
     @State private var pendingSkip: PrintObject? = nil
+
+    private var takesMinutes: String {
+        String(localized: "This takes a few minutes. At one of the next layers the printer drives to its waste bin, waits there a while, and then carries on without this part. Keep the app open until then.")
+    }
 
     private var remainingCount: Int {
         status.objects.filter { !status.excludedObjects.contains($0.name) }.count
@@ -44,6 +50,11 @@ struct SkipPartSheet: View {
                         .buttonStyle(.plain)
                 }
 
+                if slow, skipping != nil {
+                    Text(takesMinutes)
+                        .font(.system(size: 13))
+                        .foregroundStyle(colors.onSurfaceVariant)
+                }
                 if let problem, !status.excludedObjects.contains(problem.part) {
                     Text(problem.text)
                         .font(.system(size: 13))
@@ -149,7 +160,8 @@ struct SkipPartSheet: View {
                 pendingSkip = nil
             }
         } message: { target in
-            Text("The printer will stop printing \"\(target.name)\" and continue with the remaining parts. A skipped part cannot be resumed during this print.")
+            let text = String(localized: "The printer will stop printing \"\(target.name)\" and continue with the remaining parts. A skipped part cannot be resumed during this print.")
+            Text(slow ? text + "\n\n" + takesMinutes : text)
         }
     }
 }

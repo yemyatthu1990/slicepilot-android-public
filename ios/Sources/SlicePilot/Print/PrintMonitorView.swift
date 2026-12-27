@@ -132,7 +132,8 @@ struct PrintMonitorView: View {
                     onExclude: { printerVM.excludePrintObject($0) },
                     onDismiss: { skipSheetOpen = false },
                     skipping: printerVM.skippingPart,
-                    problem: printerVM.skipPartProblem
+                    problem: printerVM.skipPartProblem,
+                    slow: printerVM.skipsSlowly
                 )
                 .onDisappear { printerVM.clearSkipPartProblem() }
             }

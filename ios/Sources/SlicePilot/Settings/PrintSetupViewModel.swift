@@ -2332,12 +2332,18 @@ final class PrintSetupViewModel: ObservableObject {
             ).trimmingCharacters(in: .newlines)
             if !cosmosIni.isEmpty { lines.append(cosmosIni) }
         }
-        // The community firmware of the Centauri Carbon 2 can only skip what the file names.
-        if let sel = printerVM.selectedPrinter, sel.localProtocol == .cc2Mqtt, Cc2CommunityApi.runs(onSerial: sel.serial) {
+        // The Centauri Carbon 2 can only skip what the file names.
+        if printerVM.selectedPrinter?.localProtocol == .cc2Mqtt {
             lines.append("exclude_object=1")
         }
 
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Whether to prepare the file for `StockPartSkip`.
+    var preparesPartSkip: Bool {
+        guard let sel = printerVM.selectedPrinter else { return false }
+        return sel.localProtocol == .cc2Mqtt && !Cc2CommunityApi.runs(onSerial: sel.serial)
     }
 
     /// Per-extruder hex colours for 3D preview (`[T0, T1, ...]`). Uses each mapped AMS/Canvas spool

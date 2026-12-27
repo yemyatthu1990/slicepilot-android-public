@@ -1633,6 +1633,7 @@ public enum LanPrinterClient {
             let pct = Int(Double(offset) * 100.0 / Double(total))
             onStatus?(String(localized: "Uploading G-code… \(pct)%"))
         }
+        StockPartSkip.sent(fileName, plan: StockPartSkip.read(gcodeURL))
 
         onStatus?(String(localized: "Starting print…"))
         if let monitor, monitor.matches(ip: ip, serial: serial, accessCode: token) {

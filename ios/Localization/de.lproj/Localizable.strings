@@ -1078,6 +1078,7 @@
 "This is a protected MakerWorld design. Open it in MakerWorld's editor once to customize and send directly back to SlicePilot." = "Dies ist ein geschütztes MakerWorld-Design. Öffne es einmal im MakerWorld-Editor, um es anzupassen und direkt an SlicePilot zurückzusenden.";
 "This model uses %lld colours, while %lld AMS slots are available — extra colours share a slot." = "Dieses Modell nutzt %lld Farben, verfügbar sind %lld AMS-Slots – überzählige Farben teilen sich einen Slot.";
 "This parametric design uses MakerWorld's web customizer (%@)." = "Dieses parametrische Design nutzt den Web-Customizer von MakerWorld (%@).";
+"This takes a few minutes. At one of the next layers the printer drives to its waste bin, waits there a while, and then carries on without this part. Keep the app open until then." = "Das dauert ein paar Minuten. Bei einer der nächsten Schichten fährt der Drucker zum Abfallbehälter, wartet dort eine Weile und druckt dann ohne dieses Teil weiter. Lass die App bis dahin geöffnet.";
 "Threshold angle" = "Schwellenwinkel";
 "Time" = "Zeit";
 "Timed out waiting for Bambu Cloud to process the uploaded file." = "Zeitüberschreitung beim Warten auf die Verarbeitung der Datei durch Bambu Cloud.";

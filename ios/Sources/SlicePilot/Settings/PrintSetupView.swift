@@ -968,6 +968,7 @@ struct PrintSetupView: View {
             partCount: vm.mesh?.partsForRendering.count ?? 0,
             allowModelShift: vm.allowModelShift,
             spools: vm.sliceSpools(),
+            partSkip: vm.preparesPartSkip,
             gcodeHistory: gcodeHistory
         )
         vm.sliceOnScreen = true

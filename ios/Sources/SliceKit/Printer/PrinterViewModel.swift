@@ -1486,11 +1486,19 @@ public final class PrinterViewModel: ObservableObject {
         skipPartProblem = nil
     }
 
-    private func skipCommunityCc2Part(_ name: String, monitor: CC2LanMonitor) {
+    /// True when a part is skipped through the print file, which takes minutes.
+    public var skipsSlowly: Bool {
+        !demoMode && (activeLanMonitor as? CC2LanMonitor)?.skipsThroughFile == true
+    }
+
+    private func skipCc2Part(_ name: String, monitor: CC2LanMonitor) {
         guard skippingPart == nil else { return }
         skippingPart = name
         skipPartProblem = nil
         Task { [weak self] in
+            // A suspended app can't answer the printer.
+            ScreenAwake.begin()
+            defer { ScreenAwake.end() }
             let result = await monitor.skipObject(name)
             guard let self else { return }
             self.skippingPart = nil
@@ -1509,7 +1517,7 @@ public final class PrinterViewModel: ObservableObject {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let printer = selectedPrinter else { return }
         if !demoMode, printer.isLocal, let monitor = activeLanMonitor as? CC2LanMonitor {
-            skipCommunityCc2Part(trimmed, monitor: monitor)
+            skipCc2Part(trimmed, monitor: monitor)
             return
         }
         if var status = printStatus {
