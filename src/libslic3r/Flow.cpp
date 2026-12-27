@@ -163,8 +163,13 @@ Flow Flow::with_spacing(float new_spacing) const
     } else {
         assert(m_width >= m_height);
         out.m_width += new_spacing - m_spacing;
-        if (out.m_width < out.m_height)
-            throw Slic3r::InvalidArgument(L("Invalid spacing supplied to Flow::with_spacing(), check your layer height and extrusion width."));
+        if (out.m_width < out.m_height) {
+            // SlicePilot: lines this close together, as bridges with a density above 100% have them, are round threads with
+            // the same amount of filament.
+            if (new_spacing <= 0.f)
+                throw Slic3r::InvalidArgument(L("Invalid spacing supplied to Flow::with_spacing(), check your layer height and extrusion width."));
+            out.m_width = out.m_height = float(2. * sqrt(m_height * new_spacing / PI));
+        }
     }
     out.m_spacing = new_spacing;
     return out;

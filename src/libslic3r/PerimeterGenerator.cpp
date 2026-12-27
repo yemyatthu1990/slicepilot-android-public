@@ -349,7 +349,8 @@ static ClipperZUtils::ZPaths clip_extrusion(const ClipperZUtils::ZPath& subject,
         for (ClipperZUtils::ZPoint& c_pt : path)
             if (c_pt.z() == 0) {
                 // Now we must find the corresponding line on with this point is located and compute line width (Z coordinate).
-                if (subject.size() <= 2)
+                // SlicePilot: a wall of two points is one line and needs the width as well: left at zero, the whole print is refused.
+                if (subject.size() < 2)
                     continue;
 
                 const Point pt(c_pt.x(), c_pt.y());
@@ -375,7 +376,7 @@ static ClipperZUtils::ZPaths clip_extrusion(const ClipperZUtils::ZPath& subject,
                 const Point  pt_b(std::next(it_min)->x(), std::next(it_min)->y());
                 const double line_len = (pt_b - pt_a).cast<double>().norm();
                 const double dist = (projected_pt_min - pt_a).cast<double>().norm();
-                c_pt.z() = coord_t(double(it_min->z()) + (dist / line_len) * double(std::next(it_min)->z() - it_min->z()));
+                c_pt.z() = line_len > 0. ? coord_t(double(it_min->z()) + (dist / line_len) * double(std::next(it_min)->z() - it_min->z())) : it_min->z();
             }
 
     assert([&clipped_paths = std::as_const(clipped_paths)]() -> bool {

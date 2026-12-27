@@ -74,9 +74,9 @@ static coordf_t compute_slice_z(PrintObject* print_object, size_t i_layer, coord
     }
 
     coordf_t slice_z = lo + z_offset;
-    if ((slice_z < lo && !is_approx(slice_z, lo)) || (slice_z > hi && !is_approx(slice_z, hi))) {
-        throw RuntimeError("Bad min Z value");
-    }
+    // SlicePilot: a layer can be thinner than zaa_min_z, which the apps don't show. Slice it in the middle then, like without contouring.
+    if ((slice_z < lo && !is_approx(slice_z, lo)) || (slice_z > hi && !is_approx(slice_z, hi)))
+        return 0.5 * (lo + hi);
     return slice_z;
 }
 
