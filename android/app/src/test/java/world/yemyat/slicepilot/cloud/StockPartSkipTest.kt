@@ -257,6 +257,18 @@ class StockPartSkipTest {
         }
     }
 
+    @Test fun `skips the wanted part with a nozzle that heats and cools slowly`() {
+        val file = sliced(parts = 4, layers = 20)
+        val plan = StockPartSkip.addTo(file)!!
+        for (want in 0 until 4) {
+            val app = App(plan, want, from = 150.0)
+            val p = Printer(file.readLines(), app::look, heatPerSecond = 1.5, coolPerSecond = 0.25).apply { run() }
+            assertEquals(listOf(name(want)), p.skipped)
+            assertEquals(StockPartSkip.Talk.Step.SKIPPED, app.result)
+            assertEquals(emptyList<String>(), p.problems)
+        }
+    }
+
     @Test fun `never skips another part, however late or lost the commands are`() {
         val random = Random(7)
         val files = (2..StockPartSkip.MAX_PARTS).associateWith { n -> sliced(n, layers = 24).let { StockPartSkip.addTo(it)!! to it.readLines() } }

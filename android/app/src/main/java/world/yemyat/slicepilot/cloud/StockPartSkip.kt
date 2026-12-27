@@ -344,11 +344,15 @@ object StockPartSkip {
             inState(PICKED + i) {
                 line("M106 S255")
                 line("M104 S${plan.understood}")
-                waitSeconds(10)
-                remember(FINISH)
-                ifColder(cooled)
-                remember(CONFIRMING + i)
             }
+            repeat(8) {
+                inState(PICKED + i) {
+                    waitSeconds(4)
+                    ifColder(cooled)
+                    remember(CONFIRMING + i)
+                }
+            }
+            inState(PICKED + i) { remember(FINISH) }
             inState(CONFIRMING + i) {
                 line("M106 S0")
                 line("M104 S${plan.sure(i)}")
