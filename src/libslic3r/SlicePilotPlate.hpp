@@ -24,6 +24,28 @@ struct SlicePilotPlateFile {
     std::vector<int> filaments;
 };
 
+// Objects switched off in the project (printable="0") are no parts of the plate in the apps, see preview_parse.cpp.
+// With all of them off the apps show the whole file, so all of it is printed.
+inline void slicepilot_drop_switched_off(Model &model)
+{
+    bool any = false;
+    for (const ModelObject *object : model.objects)
+        for (const ModelInstance *instance : object->instances) any = any || instance->printable;
+    for (size_t i = model.objects.size(); i-- > 0;) {
+        ModelObject *object = model.objects[i];
+        bool dropped = false;
+        for (size_t k = object->instances.size(); k-- > 0;) {
+            if (object->instances[k]->printable) continue;
+            if (any) {
+                object->delete_instance(k);
+                dropped = true;
+            } else
+                object->instances[k]->printable = true;
+        }
+        if (dropped && object->instances.empty()) model.delete_object(i);
+    }
+}
+
 // What an object, a part or a height range picks a filament with, by its number. 0 means the object's own.
 inline const std::vector<std::string> &slicepilot_filament_keys()
 {
@@ -161,11 +183,26 @@ inline int slicepilot_forget_nozzle_settings(Model &model)
 inline bool slicepilot_settle_plate(const Print &print, Model &model, DynamicPrintConfig &config)
 {
     bool changed = false;
-    // One object after the other only works while the toolhead gets around the finished ones.
-    if (print.config().print_sequence == PrintSequence::ByObject && print.num_object_instances() > 1 &&
-        !Print::sequential_print_clearance_valid(print).string.empty()) {
-        config.set_key_value("print_sequence", new ConfigOptionEnum<PrintSequence>(PrintSequence::ByLayer));
-        changed = true;
+    if (print.config().print_sequence == PrintSequence::ByObject) {
+        const bool several = print.num_object_instances() > 1;
+        // A single object with a prime tower gets printed by layer anyway, but the engine then plans the order of the
+        // materials as for printing by object. With a raft that isn't the order the tower was made for, and it gives up.
+        const bool has_tower = print.objects().size() == 1 && print.extruders().size() > 1 && print.has_wipe_tower();
+        // One object after the other only works while the toolhead gets around the finished ones.
+        if (has_tower || (several && !Print::sequential_print_clearance_valid(print).string.empty())) {
+            config.set_key_value("print_sequence", new ConfigOptionEnum<PrintSequence>(PrintSequence::ByLayer));
+            changed = true;
+        } else if (several) {
+            // Both of these need a tower that grows with every layer.
+            if (print.config().timelapse_type == TimelapseType::tlSmooth) {
+                config.set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(TimelapseType::tlTraditional));
+                changed = true;
+            }
+            if (print.config().enable_wrapping_detection) {
+                config.set_key_value("enable_wrapping_detection", new ConfigOptionBool(false));
+                changed = true;
+            }
+        }
     }
     // A prime tower grows along with every object, so they need the same layers.
     if (print.has_wipe_tower() && !print.validate_wipe_tower_layering().string.empty()) {

@@ -44,6 +44,7 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/SlicePilotPlate.hpp"
 #include "libslic3r/SlicePilotPrinterSupport.hpp"
+#include "libslic3r/SlicePilotSettings.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
@@ -613,28 +614,6 @@ void apply_model_transform(Model &model, const Vec3d &bedCenter,
     }
 }
 
-void merge_embedded_print_settings(DynamicPrintConfig &config, const DynamicPrintConfig &embedded, bool multi) {
-    if (embedded.empty()) return;
-    static const std::set<std::string> always_skip = {
-        "support_filament", "support_interface_filament", "filament_type",
-        "filament_colour", "filament_multi_colour", "filament_ids",
-        "filament_settings_id", "filament_map",
-        "wipe_tower_x", "wipe_tower_y", "wipe_tower_rotation_angle",
-    };
-    static const std::set<std::string> single_only_skip = {
-        "outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",
-        "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id",
-        "wipe_tower_filament",
-    };
-    for (const std::string &key : Preset::print_options()) {
-        if (always_skip.count(key) > 0) continue;
-        if (!multi && single_only_skip.count(key) > 0) continue;
-        if (const ConfigOption *opt = embedded.option(key)) {
-            config.set_key_value(key, opt->clone());
-        }
-    }
-}
-
 size_t embedded_filament_count(const DynamicPrintConfig &embedded) {
     size_t n = 1;
     if (const auto *fc = embedded.option<ConfigOptionStrings>("filament_colour"))
@@ -669,7 +648,9 @@ void clamp_filament_selection(DynamicPrintConfig &config, int num_filaments, boo
 // libslic3r's built-in defaults (wipe_tower_x=15, wipe_tower_y=220, width=60)
 // extend past Y=256 on 256x256 beds like the Centauri Carbon 2, and foreign
 // 3MF files can carry tower coordinates from larger/different beds.
-void place_wipe_tower_on_bed(DynamicPrintConfig &config, Model &model, bool allow_model_shift) {
+// real_size is the size of the tower once it is known, otherwise it gets estimated.
+void place_wipe_tower_on_bed(DynamicPrintConfig &config, Model &model, bool allow_model_shift,
+                             const std::optional<SlicePilotTowerExtents> &real_size = std::nullopt) {
     const auto *enabled = config.option<ConfigOptionBool>("enable_prime_tower", false);
     if (!enabled || !enabled->value) return;
 
@@ -689,21 +670,7 @@ void place_wipe_tower_on_bed(DynamicPrintConfig &config, Model &model, bool allo
 
     // Active printer exclusion area (e.g. front-left filament cutter / purge corner).
     using Rect2 = SlicePilotRect2;
-    std::vector<Rect2> exclude_rects;
-    if (const auto *excl = config.option<ConfigOptionPoints>("bed_exclude_area", false)) {
-        if (excl->values.size() >= 3) {
-            double ex0 = DBL_MAX, ey0 = DBL_MAX, ex1 = -DBL_MAX, ey1 = -DBL_MAX;
-            for (const Vec2d &pt : excl->values) {
-                ex0 = std::min(ex0, pt.x());
-                ey0 = std::min(ey0, pt.y());
-                ex1 = std::max(ex1, pt.x());
-                ey1 = std::max(ey1, pt.y());
-            }
-            if (ex1 > ex0 && ey1 > ey0) {
-                exclude_rects.push_back(Rect2{ex0 - 4.0, ey0 - 4.0, ex1 + 4.0, ey1 + 4.0});
-            }
-        }
-    }
+    const std::vector<Rect2> exclude_rects = slicepilot_blocked_areas(config);
 
     // Placed model footprints expanded by 6 mm clearance, plus unpadded union bbox for auto-shift.
     std::vector<Rect2> model_rects;
@@ -733,7 +700,8 @@ void place_wipe_tower_on_bed(DynamicPrintConfig &config, Model &model, bool allo
         width = max_width;
         config.set_key_value("prime_tower_width", new ConfigOptionFloat(width));
     }
-    const SlicePilotTowerExtents ext = slicepilot_estimate_wipe_tower_extents(config, model, max_object_height, width);
+    const SlicePilotTowerExtents ext =
+        real_size ? *real_size : slicepilot_estimate_wipe_tower_extents(config, model, max_object_height, width);
     const double brim = ext.brim;
     const double est_w = ext.max_x - ext.min_x;
     const double est_depth = ext.max_y - ext.min_y;
@@ -854,12 +822,14 @@ void ensure_generated_wipe_tower_on_bed(Print *print, DynamicPrintConfig &config
     const Vec3d origin = print->get_plate_origin();
     const double cur_x = print->config().wipe_tower_x.get_at(plate_idx);
     const double cur_y = print->config().wipe_tower_y.get_at(plate_idx);
-    const bool is_type2 = print->wipe_tower_type() == WipeTowerType::Type2;
-    const Vec2f rib_off = is_type2 ? Vec2f::Zero() : print->get_rib_offset();
+    // append_tcr2() adds the rib offset before turning the tower, append_tcr() after it.
+    const Vec2f rib_off = print->get_rib_offset();
+    const bool rib_off_turns = print->wipe_tower_type() == WipeTowerType::Type2;
     const double rot_rad = print->config().wipe_tower_rotation_angle.value * (M_PI / 180.0);
     const double ca = std::cos(rot_rad);
     const double sa = std::sin(rot_rad);
 
+    double half_line = 0.5;
     double wt_min_x = DBL_MAX, wt_min_y = DBL_MAX;
     double wt_max_x = -DBL_MAX, wt_max_y = -DBL_MAX;
     auto expand = [&](double x, double y) {
@@ -880,11 +850,13 @@ void ensure_generated_wipe_tower_on_bed(Print *print, DynamicPrintConfig &config
         for (const auto &tcr : layer_tcrs) {
             if (tcr.priming) continue;
             for (const auto &ext : tcr.extrusions) {
-                const double rx = ext.pos.x() * ca - ext.pos.y() * sa;
-                const double ry = ext.pos.x() * sa + ext.pos.y() * ca;
-                const double wx = rx + cur_x + rib_off.x() + origin.x();
-                const double wy = ry + cur_y + rib_off.y() + origin.y();
+                const Vec2f pos = rib_off_turns ? Vec2f(ext.pos + rib_off) : ext.pos;
+                const double rx = pos.x() * ca - pos.y() * sa;
+                const double ry = pos.x() * sa + pos.y() * ca;
+                const double wx = rx + cur_x + (rib_off_turns ? 0.0 : rib_off.x()) + origin.x();
+                const double wy = ry + cur_y + (rib_off_turns ? 0.0 : rib_off.y()) + origin.y();
                 const double hw = std::max(0.25, static_cast<double>(ext.width) * 0.5);
+                half_line = std::max(half_line, hw);
                 expand(wx - hw, wy - hw);
                 expand(wx + hw, wy + hw);
             }
@@ -899,29 +871,8 @@ void ensure_generated_wipe_tower_on_bed(Print *print, DynamicPrintConfig &config
     const double safe_min_y = bed_min_y + kEdgeMargin;
     const double safe_max_y = bed_max_y - kEdgeMargin;
 
-    struct Rect2 {
-        double min_x, min_y, max_x, max_y;
-        double overlap_area(const Rect2 &o) const {
-            const double ox = std::max(0.0, std::min(max_x, o.max_x) - std::max(min_x, o.min_x));
-            const double oy = std::max(0.0, std::min(max_y, o.max_y) - std::max(min_y, o.min_y));
-            return ox * oy;
-        }
-    };
-    std::vector<Rect2> exclude_rects;
-    if (const auto *excl = config.option<ConfigOptionPoints>("bed_exclude_area", false)) {
-        if (excl->values.size() >= 3) {
-            double ex0 = DBL_MAX, ey0 = DBL_MAX, ex1 = -DBL_MAX, ey1 = -DBL_MAX;
-            for (const Vec2d &pt : excl->values) {
-                ex0 = std::min(ex0, pt.x());
-                ey0 = std::min(ey0, pt.y());
-                ex1 = std::max(ex1, pt.x());
-                ey1 = std::max(ey1, pt.y());
-            }
-            if (ex1 > ex0 && ey1 > ey0) {
-                exclude_rects.push_back(Rect2{ex0 - 4.0, ey0 - 4.0, ex1 + 4.0, ey1 + 4.0});
-            }
-        }
-    }
+    using Rect2 = SlicePilotRect2;
+    const std::vector<Rect2> exclude_rects = slicepilot_blocked_areas(config);
     std::vector<Rect2> model_rects;
     for (const ModelObject *obj : model.objects) {
         for (const ModelInstance *inst : obj->instances) {
@@ -1003,7 +954,18 @@ void ensure_generated_wipe_tower_on_bed(Print *print, DynamicPrintConfig &config
         }
     }
 
-    if (best_score.first > 0.0 || best_score.second > 0.0) {
+    const bool no_free_spot = best_score.first > 0.0 || best_score.second > 0.0;
+    // Half a line may lie over the edge of the bed, but the nozzle must stay on it.
+    const double line_over_edge = half_line + 0.01;
+    const double outside = std::max({bed_min_x - wt_min_x, wt_max_x - bed_max_x, bed_min_y - wt_min_y, wt_max_y - bed_max_y});
+    const double too_large = std::max(exact_w - bed_w, exact_h - bed_h) * 0.5;
+    if (too_large > line_over_edge || (no_free_spot && outside > line_over_edge)) {
+        SLICE_LOGE("Prime tower [%.1f..%.1f]x[%.1f..%.1f] is %.1f mm outside bed [%.0f..%.0f]x[%.0f..%.0f] without a free spot (excl_ov=%.1f model_ov=%.1f)",
+             wt_min_x, wt_max_x, wt_min_y, wt_max_y, outside, bed_min_x, bed_max_x, bed_min_y, bed_max_y,
+             best_score.first, best_score.second);
+        throw SlicingError("No room on the build plate for the prime tower next to the model. Scale or move the model, or print it with fewer colours.");
+    }
+    if (no_free_spot) {
         SLICE_LOGI("Skipping post-generation prime tower snap because no collision-free spot exists (excl_ov=%.1f model_ov=%.1f)",
              best_score.first, best_score.second);
         return;
@@ -1229,7 +1191,7 @@ size_t apply_user_flush_cells(const std::string &overrides_ini, size_t n_active,
 }
 
 // Multi-filament / multi-nozzle vector invariants after embedded 3MF settings and INI overrides
-// (the block after `sanitize_nozzle_flow_bounds` in core/jni/slice_jni.cpp): ToolOrdering and
+// (the block after `slicepilot_settle_bed` in core/jni/slice_jni.cpp): ToolOrdering and
 // WipeTower take the filament count from filament_colour and index flush_volumes_matrix as
 // n * n per nozzle, so every per-filament vector has to match the preset bundle size.
 void normalize_multi_filament(DynamicPrintConfig &config, size_t n_active, size_t heads,
@@ -1295,10 +1257,12 @@ Model load_plate_file(const std::string &model_path, DynamicPrintConfig &embedde
         const int done = total > 0 ? base + span * std::min(current, total) / total : base;
         report_progress(0, "Loading model", from + (to - from) * done / 12);
     };
-    return Model::read_from_file(
+    Model model = Model::read_from_file(
         model_path, &embedded, &subs,
         LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel | LoadStrategy::LoadConfig,
         nullptr, nullptr, nullptr, nullptr, on_import);
+    slicepilot_drop_switched_off(model);
+    return model;
 }
 
 void run_slice_worker(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig config, std::string overrides_ini,
@@ -1322,14 +1286,14 @@ void run_slice_worker(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig
             }
             slicepilot_renumber_filaments(file, files[i].filaments);
             if (i == 0) {
-                merge_embedded_print_settings(config, embedded, multi_colour);
+                const SlicePilotFileSettings merged = slicepilot_apply_file_settings(config, embedded, file, multi_colour);
+                SLICE_LOGI("Print settings in the model file: %d applied (multi=%d), %d for another nozzle (%.2f mm), %d unusable",
+                           merged.applied, int(multi_colour), merged.other_nozzle, merged.nozzle.diameter, merged.unusable);
                 model = std::move(file);
                 continue;
             }
             // An added model keeps what its parts bring along, the print settings are the first file's.
-            const auto *nozzles = config.option<ConfigOptionFloats>("nozzle_diameter");
-            if (nozzles && !nozzles->values.empty() &&
-                slicepilot_file_nozzle(embedded).differs_from(*std::min_element(nozzles->values.begin(), nozzles->values.end())))
+            if (slicepilot_file_nozzle(embedded).differs_from(slicepilot_min_nozzle(config)))
                 slicepilot_forget_nozzle_settings(file);
             for (const ModelObject *obj : file.objects) model.add_object(*obj);
             SLICE_LOGI("Added %s: %zu objects on the plate", files[i].path.c_str(), model.objects.size());
@@ -1337,15 +1301,23 @@ void run_slice_worker(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig
         // Without colours one filament prints everything. A second one is there for the supports, or for a second nozzle.
         if (!multi_colour && bundle_filaments > 1) slicepilot_use_first_filament(model);
         if (!overrides_ini.empty()) {
-            config.load_from_ini_string(overrides_ini, ForwardCompatibilitySubstitutionRule::EnableSilent);
-            DynamicPrintConfig parsed_overrides;
-            parsed_overrides.load_from_ini_string(overrides_ini, ForwardCompatibilitySubstitutionRule::EnableSilent);
+            std::string unusable;
+            const DynamicPrintConfig parsed_overrides = slicepilot_app_settings(overrides_ini, config, unusable);
+            if (!unusable.empty()) SLICE_LOGI("App settings left out: %s", unusable.c_str());
+            config.apply(parsed_overrides);
             static const char *kObjectAdhesionKeys[] = {"brim_type", "brim_width", "raft_layers"};
             for (const char *key : kObjectAdhesionKeys) {
                 if (!parsed_overrides.has(key)) continue;
                 for (ModelObject *obj : model.objects) obj->config.erase(key);
             }
         }
+        for (const std::string &change : slicepilot_fit_settings(config, model)) SLICE_LOGI("Setting changed: %s", change.c_str());
+        bool is_bbl_printer = false;
+        {
+            std::lock_guard<std::mutex> preset_lock(g_preset_mutex);
+            is_bbl_printer = slicepilot_is_bbl_printer(g_preset_bundle.get(), config);
+        }
+        for (const std::string &change : slicepilot_settle_bed(config, is_bbl_printer)) SLICE_LOGI("Bed changed: %s", change.c_str());
 
         const size_t heads = config.option<ConfigOptionFloats>("nozzle_diameter")
             ? std::max<size_t>(1, config.option<ConfigOptionFloats>("nozzle_diameter")->values.size())
@@ -1371,6 +1343,8 @@ void run_slice_worker(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig
         add_copies(model, part_poses);
         const size_t n_objects_before_poses = model.objects.size();
         apply_model_transform(model, bedCenter, text_modifiers);
+        if (slicepilot_beyond_printer(model, config))
+            throw std::runtime_error("The model is much larger than the printer. Scale it down and slice again.");
         {
             const auto *pip = config.option<ConfigOptionBool>("purge_in_prime_tower", false);
             const auto *semm = config.option<ConfigOptionBool>("single_extruder_multi_material", false);
@@ -1442,10 +1416,7 @@ void run_slice_worker(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig
         }
 
         {
-            {
-                std::lock_guard<std::mutex> preset_lock(g_preset_mutex);
-                g_state.print_raw->is_BBL_printer() = slicepilot_is_bbl_printer(g_preset_bundle.get(), config);
-            }
+            g_state.print_raw->is_BBL_printer() = is_bbl_printer;
             ScopedApplyCancelCallback apply_cancel_guard(g_state.print_raw);
             g_state.print_raw->apply(model, config);
             if (slicepilot_settle_plate(*g_state.print_raw, model, config)) {
@@ -1453,8 +1424,25 @@ void run_slice_worker(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig
                 g_state.print_raw->apply(model, config);
             }
         }
-        g_state.print_raw->process();
-        ensure_generated_wipe_tower_on_bed(g_state.print_raw, config, model);
+        const auto generate = [&] {
+            g_state.print_raw->process();
+            ensure_generated_wipe_tower_on_bed(g_state.print_raw, config, model);
+        };
+        try {
+            generate();
+        } catch (const SlicingError &) {
+            // The tower can come out larger than estimated. There may be room for it once the model makes way for its real size.
+            const std::optional<SlicePilotTowerExtents> real_size = slicepilot_tower_size(*g_state.print_raw);
+            if (!allow_model_shift || !real_size)
+                throw;
+            SLICE_LOGI("The prime tower needs %.0fx%.0f mm, placing it again", real_size->max_x - real_size->min_x, real_size->max_y - real_size->min_y);
+            place_wipe_tower_on_bed(config, model, allow_model_shift, real_size);
+            {
+                ScopedApplyCancelCallback apply_cancel_guard(g_state.print_raw);
+                g_state.print_raw->apply(model, config);
+            }
+            generate();
+        }
         g_state.print_raw->export_gcode(out_path, nullptr);
         SLICE_LOGI("G-code exported to %s", out_path.c_str());
 
@@ -1485,6 +1473,10 @@ void run_slice_worker(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig
     } catch (const std::exception &e) {
         SLICE_LOGE("Slice failed (%s): %s", typeid(e).name(), e.what());
         set_error(ran_out_of_memory ? kNotEnoughMemory : e.what());
+    } catch (...) {
+        // libnoise (fuzzy skin) throws exceptions of its own kind.
+        SLICE_LOGE("Slice failed: unknown exception");
+        set_error("The slicer stopped unexpectedly");
     }
     std::unique_ptr<Print> done_print;
     {
@@ -1568,6 +1560,7 @@ bool initialize(const std::string &dataDir, const std::string &resDir) {
         Slic3r::set_data_dir(dataDir);
         Slic3r::set_resources_dir(resDir);
         Slic3r::set_temporary_dir(dataDir + "/tmp");
+        slicepilot_clear_unpacked_projects();
 
         g_app_config = std::make_unique<AppConfig>();
         g_preset_bundle = std::make_unique<PresetBundle>();
@@ -1651,7 +1644,7 @@ bool selectPrinter(const std::string &printerName) {
     std::lock_guard<std::mutex> lock(g_preset_mutex);
     if (!g_preset_bundle) return false;
     try {
-        bool ok = g_preset_bundle->printers.select_preset_by_name(printerName, true);
+        bool ok = slicepilot_select(g_preset_bundle->printers, printerName);
         if (ok) g_preset_bundle->update_compatible(PresetSelectCompatibleType::Never);
         return ok;
     } catch (const std::exception &e) {
@@ -1664,7 +1657,7 @@ bool selectProcess(const std::string &processName) {
     std::lock_guard<std::mutex> lock(g_preset_mutex);
     if (!g_preset_bundle) return false;
     try {
-        bool ok = g_preset_bundle->prints.select_preset_by_name(processName, true);
+        bool ok = slicepilot_select(g_preset_bundle->prints, processName);
         if (ok) g_preset_bundle->update_compatible(PresetSelectCompatibleType::Never);
         return ok;
     } catch (const std::exception &e) {
@@ -1798,27 +1791,24 @@ bool sliceWithFilaments(std::vector<SlicePilotPlateFile> files,
             return false;
         }
         try {
-            bool ok_p = g_preset_bundle->printers.select_preset_by_name(printerName, true);
-            bool ok_f = g_preset_bundle->filaments.select_preset_by_name(requested[0], true);
-            bool ok_r = g_preset_bundle->prints.select_preset_by_name(processName, true);
+            bool ok_p = slicepilot_select(g_preset_bundle->printers, printerName);
+            bool ok_f = slicepilot_select(g_preset_bundle->filaments, requested[0]);
+            bool ok_r = slicepilot_select(g_preset_bundle->prints, processName);
             if (!ok_p || !ok_f || !ok_r) {
-                set_error("Preset not found (printer=" + std::to_string(ok_p) +
-                          " filament=" + std::to_string(ok_f) +
-                          " process=" + std::to_string(ok_r) + ")");
+                set_error(slicepilot_unknown_preset(!ok_p ? printerName : !ok_f ? requested[0] : processName));
                 return false;
             }
             const std::string primary = g_preset_bundle->filaments.get_selected_preset_name();
             std::vector<std::string> filaments = {primary};
             for (size_t i = 1; i < requested.size(); ++i) {
                 const std::string &req = requested[i];
-                if (req == primary) {
+                if (req.empty() || req == primary) {
                     filaments.push_back(primary);
-                } else if (g_preset_bundle->filaments.select_preset_by_name(req, true)) {
+                } else if (slicepilot_select(g_preset_bundle->filaments, req)) {
                     filaments.push_back(g_preset_bundle->filaments.get_selected_preset_name());
                 } else {
-                    SLICE_LOGE("Filament preset #%zu not found: %s (falling back to %s)",
-                               i + 1, req.c_str(), primary.c_str());
-                    filaments.push_back(primary);
+                    set_error(slicepilot_unknown_preset(req));
+                    return false;
                 }
             }
             g_preset_bundle->filaments.select_preset_by_name(primary, true);
@@ -1891,13 +1881,13 @@ std::vector<float> computeFlushMatrix(const std::string &printerName,
         std::lock_guard<std::mutex> lock(g_preset_mutex);
         if (!g_preset_bundle) return {};
         try {
-            if (!g_preset_bundle->printers.select_preset_by_name(printerName, true)) return {};
-            if (!g_preset_bundle->filaments.select_preset_by_name(filaments[0], true)) return {};
+            if (!slicepilot_select(g_preset_bundle->printers, printerName)) return {};
+            if (!slicepilot_select(g_preset_bundle->filaments, filaments[0])) return {};
             const std::string primary = g_preset_bundle->filaments.get_selected_preset_name();
             std::vector<std::string> resolved;
             for (size_t i = 0; i < n; ++i) {
                 const std::string &req = i < filaments.size() ? filaments[i] : filaments.back();
-                resolved.push_back(req != primary && g_preset_bundle->filaments.select_preset_by_name(req, true)
+                resolved.push_back(req != primary && slicepilot_select(g_preset_bundle->filaments, req)
                                        ? g_preset_bundle->filaments.get_selected_preset_name()
                                        : primary);
             }
@@ -1948,13 +1938,13 @@ std::vector<float> checkPrimeTowerFit(const std::string &printerName,
         std::lock_guard<std::mutex> lock(g_preset_mutex);
         if (!g_preset_bundle) return {};
         try {
-            if (!g_preset_bundle->printers.select_preset_by_name(printerName, true)) return {};
-            if (!processName.empty()) g_preset_bundle->prints.select_preset_by_name(processName, true);
-            if (!g_preset_bundle->filaments.select_preset_by_name(requested[0], true)) return {};
+            if (!slicepilot_select(g_preset_bundle->printers, printerName)) return {};
+            if (!processName.empty()) slicepilot_select(g_preset_bundle->prints, processName);
+            if (!slicepilot_select(g_preset_bundle->filaments, requested[0])) return {};
             const std::string primary = g_preset_bundle->filaments.get_selected_preset_name();
             std::vector<std::string> resolved;
             for (const std::string &req : requested) {
-                resolved.push_back(req != primary && g_preset_bundle->filaments.select_preset_by_name(req, true)
+                resolved.push_back(req != primary && slicepilot_select(g_preset_bundle->filaments, req)
                                        ? g_preset_bundle->filaments.get_selected_preset_name()
                                        : primary);
             }
@@ -1974,7 +1964,8 @@ std::vector<float> checkPrimeTowerFit(const std::string &printerName,
 
     if (!overridesIni.empty()) {
         try {
-            config.load_from_ini_string(overridesIni, ForwardCompatibilitySubstitutionRule::EnableSilent);
+            std::string unusable;
+            config.apply(slicepilot_app_settings(overridesIni, config, unusable));
         } catch (const std::exception &e) {
             SLICE_LOGE("checkPrimeTowerFit overrides failed: %s", e.what());
         }

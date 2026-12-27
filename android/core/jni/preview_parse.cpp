@@ -16,6 +16,7 @@
 #include <array>
 #include <cfloat>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -50,8 +51,8 @@ float fattr(const XML_Char **a, const char *n, float dflt = 0.f) {
 }
 
 // Parse a 3MF "transform" (12 floats, row-major 3x4), scaling the translation by unit.
-// Returns the number of floats found (0 = too few, >12 = 21-float part_platform
-// grid layout, which the streaming parser cannot map).
+// Returns the number of floats found (0 = too few or not a finite number, which the slicer
+// ignores as well, >12 = 21-float part_platform grid layout, which the streaming parser cannot map).
 int parse_matrix(const char *s, float out[12], float unit) {
     float v[24];
     int n = 0;
@@ -64,6 +65,7 @@ int parse_matrix(const char *s, float out[12], float unit) {
     }
     if (n > 12) return n;
     if (n < 12) return 0;
+    if (!std::all_of(v, v + 12, [](float x) { return std::isfinite(x); })) return 0;
     for (int i = 0; i < 9; ++i) out[i] = v[i];
     out[9] = v[9] * unit;
     out[10] = v[10] * unit;
@@ -129,13 +131,17 @@ std::string file_stem(const std::string &path) {
     return dot == std::string::npos ? leaf : leaf.substr(0, dot);
 }
 
-// Axis-aligned bounds (min xyz, max xyz) of a position array.
+// Axis-aligned bounds (min xyz, max xyz) of a position array, without the vertices in [skip] (runs of
+// first and one past the last, ascending).
 // Ignores non-finite coordinates so a malformed vertex can never poison the box with NaN.
-std::array<float, 6> bbox_of(const std::vector<float> &pos) {
+std::array<float, 6> bbox_of(const std::vector<float> &pos, const std::vector<std::pair<size_t, size_t>> &skip = {}) {
     if (pos.size() < 3) return {};
     std::array<float, 6> b{FLT_MAX, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX};
     bool any = false;
+    auto run = skip.begin();
     for (size_t i = 0; i + 2 < pos.size(); i += 3) {
+        while (run != skip.end() && i / 3 >= run->second) ++run;
+        if (run != skip.end() && i / 3 >= run->first) continue;
         const float x = pos[i], y = pos[i + 1], z = pos[i + 2];
         if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) continue;
         if (x < b[0]) b[0] = x;
@@ -459,10 +465,25 @@ struct MObject {
     std::string name;           // pass 1: the author's label, empty when unnamed
 };
 
+// What the project says about the <part>s (Bambu Studio) or <volume>s (PrusaSlicer) of an object. Cut-outs, support
+// blockers and the like aren't printed, so they are neither shown nor counted in the size: the slicer places an object
+// by the parts it prints.
+struct ObjectParts {
+    enum Kind : char {
+        Printed,
+        Colour, // a modifier with a filament of its own: shown, because the print needs that colour
+        Hidden,
+    };
+    std::vector<Kind> kinds;                 // one per component
+    std::vector<std::pair<int, int>> hidden; // first and last triangle: a <volume> is a run in the object's mesh
+    bool printed = false;                    // whether anything is
+};
+
 struct MItem {
     std::string path;           // empty = same file
     int objectid = 0;
     bool has_tr = false;
+    bool printable = true;
     std::array<float, 12> tr{};
 };
 
@@ -573,13 +594,10 @@ void XMLCALL mf_start(void *ud, const XML_Char *name, const XML_Char **attribs) 
         o.comp_obj.push_back(std::atoi(oid));
         o.comp_path.push_back(p ? p : "");
         std::array<float, 12> m{};
-        const int nf = tr ? parse_matrix(tr, m.data(), c.unit) : 12;
-        if (nf > 12) {
-            c.has_grid = true;
+        const int nf = tr ? parse_matrix(tr, m.data(), c.unit) : 0; // no transform: where it was drawn
+        if (nf > 12) c.has_grid = true;
+        if (nf != 12)
             for (int i = 0; i < 9; ++i) m[i] = (i % 4 == 0) ? 1.f : 0.f;
-        } else if (nf < 12) {
-            for (int i = 0; i < 9; ++i) m[i] = (i % 4 == 0) ? 1.f : 0.f;
-        }
         o.comp_tr.push_back(m);
     } else if (!std::strcmp(el, "item")) {
         if (!c.in_build || c.pass2) return;
@@ -598,6 +616,8 @@ void XMLCALL mf_start(void *ud, const XML_Char *name, const XML_Char **attribs) 
             if (nf > 12) c.has_grid = true; // 21-float part_platform grid
             it.has_tr = nf == 12;
         }
+        const XML_Char *printable = attr(attribs, "printable");
+        it.printable = !printable || std::atoi(printable) != 0;
         f.items.push_back(it);
     }
 }
@@ -668,19 +688,24 @@ std::string comp_file(const std::string &fp, const std::string &comp_path) {
     return comp_path.empty() ? fp : resolve_path(fp, comp_path);
 }
 
+// A few objects nested in each other can stand for billions of copies. The slicer refuses a
+// file above the same number (max_components in bbs_3mf.cpp).
+constexpr size_t kMaxComponentRefs = 100000;
+
 // Vertices an item contributes, including its whole component chain. Used to hand every
-// part a share of the preview budget proportional to its size.
+// part a share of the preview budget proportional to its size. Counts the objects it visits
+// in [refs] and stops above kMaxComponentRefs.
 size_t count_verts(const std::map<std::string, MFFile> &files, const std::string &fp,
-                   int oid, int depth) {
-    if (depth > 32) return 0;
+                   int oid, int depth, size_t &refs) {
+    if (depth > 32 || ++refs > kMaxComponentRefs) return 0;
     const auto fit = files.find(fp);
     if (fit == files.end()) return 0;
     const auto oit = fit->second.objects.find(oid);
     if (oit == fit->second.objects.end()) return 0;
     const MObject &o = oit->second;
     size_t n = o.verts.size() / 3;
-    for (size_t c = 0; c < o.comp_obj.size(); ++c)
-        n += count_verts(files, comp_file(fp, o.comp_path[c]), o.comp_obj[c], depth + 1);
+    for (size_t c = 0; c < o.comp_obj.size() && refs <= kMaxComponentRefs; ++c)
+        n += count_verts(files, comp_file(fp, o.comp_path[c]), o.comp_obj[c], depth + 1, refs);
     return n;
 }
 
@@ -688,12 +713,14 @@ size_t count_verts(const std::map<std::string, MFFile> &files, const std::string
 // matrices multiplied along the way — into one part's own [pos]/[tris]/[tri_ext]/[tri_paint],
 // consuming at most [budget] triangles from the shared budget.
 // `part_exts`, when set, holds the 1-based extruder of each of the object's <part>/<volume>
-// components in document order; nullptr on deeper levels.
+// components in document order, `parts` what they are; nullptr on deeper levels. [aside] gets the vertices
+// that don't count in the size.
 void place_object(const std::map<std::string, MFFile> &files, const std::string &fp, int oid,
                   const float *tr, int depth, size_t max_verts, size_t &budget,
-                  int ext, const std::vector<int> *part_exts,
+                  int ext, const std::vector<int> *part_exts, const ObjectParts *parts,
                   std::vector<float> &pos, std::vector<int> &tris,
-                  std::vector<int> &tri_ext, std::vector<int> &tri_paint) {
+                  std::vector<int> &tri_ext, std::vector<int> &tri_paint,
+                  std::vector<std::pair<size_t, size_t>> &aside) {
     if (depth > 32 || budget == 0) return;
     if (pos.size() / 3 >= max_verts) return;
     const auto fit = files.find(fp);
@@ -714,10 +741,17 @@ void place_object(const std::map<std::string, MFFile> &files, const std::string 
         }
     }
     const size_t appended = pos.size() / 3 - base;
+    // The runs count all triangles of the mesh, so they are no use in a thinned one.
+    size_t run = parts && o.tris.size() / 3 == o.tri_count ? 0 : SIZE_MAX;
     for (size_t t = 0; t + 2 < o.tris.size(); t += 3) {
         if (budget == 0) break;
+        if (run != SIZE_MAX) {
+            const int number = (int) (t / 3);
+            while (run < parts->hidden.size() && number > parts->hidden[run].second) ++run;
+            if (run < parts->hidden.size() && number >= parts->hidden[run].first) continue;
+        }
         const int i0 = o.tris[t], i1 = o.tris[t + 1], i2 = o.tris[t + 2];
-        if (i0 < (int) appended && i1 < (int) appended && i2 < (int) appended) {
+        if (std::min({i0, i1, i2}) >= 0 && std::max({i0, i1, i2}) < (int) appended) {
             tris.push_back((int) (base + i0));
             tris.push_back((int) (base + i1));
             tris.push_back((int) (base + i2));
@@ -734,8 +768,12 @@ void place_object(const std::map<std::string, MFFile> &files, const std::string 
         int child_ext = ext;
         if (use_part_ext && c < part_exts->size() && (*part_exts)[c] > 0)
             child_ext = (*part_exts)[c];
+        const ObjectParts::Kind kind = parts && c < parts->kinds.size() ? parts->kinds[c] : ObjectParts::Printed;
+        if (kind == ObjectParts::Hidden) continue;
+        const size_t first = pos.size() / 3;
         place_object(files, comp_file(fp, o.comp_path[c]), o.comp_obj[c], m.data(), depth + 1,
-                     max_verts, budget, child_ext, nullptr, pos, tris, tri_ext, tri_paint);
+                     max_verts, budget, child_ext, nullptr, nullptr, pos, tris, tri_ext, tri_paint, aside);
+        if (kind == ObjectParts::Colour) aside.emplace_back(first, pos.size() / 3);
     }
 }
 
@@ -785,13 +823,18 @@ bool parse_3mf(const std::string &path, int target, Preview &out, std::string &e
     // in document order.
     std::unordered_map<int, int> ext_map;
     std::unordered_map<int, std::vector<int>> part_ext_map;
+    std::unordered_map<int, ObjectParts> parts_map;
     {
         struct ExtCtx {
             std::unordered_map<int, int> *obj = nullptr;
             std::unordered_map<int, std::vector<int>> *parts = nullptr;
+            std::unordered_map<int, ObjectParts> *kinds = nullptr;
             int cur = -1;
             bool in_part = false;
             int part_ext = 0;
+            bool printed = true;
+            bool modifier = false;
+            int first = -1, last = -1;
         };
         auto se = [](void *ud, const XML_Char *name, const XML_Char **attribs) {
             ExtCtx &c = *(ExtCtx *) ud;
@@ -805,6 +848,12 @@ bool parse_3mf(const std::string &path, int target, Preview &out, std::string &e
             } else if (is_volume && c.cur >= 0) {
                 c.in_part = true;
                 c.part_ext = 0;
+                const XML_Char *subtype = attr(attribs, "subtype");
+                c.printed = !subtype || !std::strcmp(subtype, "normal_part");
+                c.modifier = subtype && !std::strcmp(subtype, "modifier_part");
+                const XML_Char *first = attr(attribs, "firstid"), *last = attr(attribs, "lastid");
+                c.first = first ? std::atoi(first) : -1;
+                c.last = last ? std::atoi(last) : -1;
             } else if (!std::strcmp(el, "metadata") && c.cur >= 0) {
                 const XML_Char *k = attr(attribs, "key"), *v = attr(attribs, "value");
                 if (k && v && !std::strcmp(k, "extruder")) {
@@ -813,6 +862,10 @@ bool parse_3mf(const std::string &path, int target, Preview &out, std::string &e
                     else
                         (*c.obj)[c.cur] = std::atoi(v);
                 }
+                if (k && v && c.in_part && c.first >= 0 &&
+                    ((!std::strcmp(k, "volume_type") && std::strcmp(v, "ModelPart")) ||
+                     (!std::strcmp(k, "modifier") && !std::strcmp(v, "1"))))
+                    c.printed = false;
             }
         };
         auto ee = [](void *ud, const XML_Char *name) {
@@ -820,7 +873,15 @@ bool parse_3mf(const std::string &path, int target, Preview &out, std::string &e
             const char *el = bare_name(name);
             const bool is_volume = !std::strcmp(el, "part") || !std::strcmp(el, "volume");
             if (is_volume && c.in_part) {
-                if (c.cur >= 0) (*c.parts)[c.cur].push_back(c.part_ext);
+                if (c.cur >= 0) {
+                    (*c.parts)[c.cur].push_back(c.part_ext);
+                    ObjectParts &kinds = (*c.kinds)[c.cur];
+                    const auto own = c.obj->find(c.cur);
+                    const bool colour = c.modifier && c.part_ext > 0 && c.part_ext != (own == c.obj->end() ? 1 : own->second);
+                    kinds.kinds.push_back(c.printed ? ObjectParts::Printed : colour ? ObjectParts::Colour : ObjectParts::Hidden);
+                    kinds.printed |= c.printed;
+                    if (!c.printed && c.first >= 0) kinds.hidden.emplace_back(c.first, c.last);
+                }
                 c.in_part = false;
                 c.part_ext = 0;
             } else if (!std::strcmp(el, "object")) {
@@ -838,7 +899,7 @@ bool parse_3mf(const std::string &path, int target, Preview &out, std::string &e
             if (!mz_zip_reader_extract_to_mem(&zip, (mz_uint) ci, buf.data(), buf.size(), 0))
                 continue;
             XML_Parser p = XML_ParserCreate(nullptr);
-            ExtCtx ctx{&ext_map, &part_ext_map};
+            ExtCtx ctx{&ext_map, &part_ext_map, &parts_map};
             XML_SetUserData(p, &ctx);
             XML_SetStartElementHandler(p, se);
             XML_SetEndElementHandler(p, ee);
@@ -846,6 +907,7 @@ bool parse_3mf(const std::string &path, int target, Preview &out, std::string &e
             XML_ParserFree(p);
             if (!ext_map.empty() || !part_ext_map.empty()) break;
         }
+        for (auto &object : parts_map) std::sort(object.second.hidden.begin(), object.second.hidden.end());
     }
 
     // Pass 1 over the referenced file graph: counts, build items, components.
@@ -957,7 +1019,11 @@ bool parse_3mf(const std::string &path, int target, Preview &out, std::string &e
     MFFile &rf = files[root];
     std::vector<MItem> items = rf.items;
     if (items.empty())
-        for (const auto &kv : rf.objects) items.push_back(MItem{std::string(), kv.first, false, {}});
+        for (const auto &kv : rf.objects) items.push_back(MItem{std::string(), kv.first});
+    // An object switched off in the project isn't printed, so it is no part here either. With all of them off the
+    // whole file is shown. The engine does the same, see slicepilot_drop_switched_off.
+    if (std::any_of(items.begin(), items.end(), [](const MItem &item) { return item.printable; }))
+        items.erase(std::remove_if(items.begin(), items.end(), [](const MItem &item) { return !item.printable; }), items.end());
 
     // Memory guards for pathological files; normal files stay below these.
     const size_t max_verts = 12000000;
@@ -965,9 +1031,16 @@ bool parse_3mf(const std::string &path, int target, Preview &out, std::string &e
 
     std::vector<size_t> item_verts(items.size(), 0);
     size_t total_verts = 0;
+    size_t total_refs = 0;
     for (size_t i = 0; i < items.size(); ++i) {
-        item_verts[i] = count_verts(files, comp_file(root, items[i].path), items[i].objectid, 0);
+        size_t refs = 0;
+        item_verts[i] = count_verts(files, comp_file(root, items[i].path), items[i].objectid, 0, refs);
         total_verts += item_verts[i];
+        total_refs += refs;
+        if (refs > kMaxComponentRefs || total_refs > 10 * kMaxComponentRefs) {
+            err = "too many component references";
+            return false;
+        }
     }
 
     std::vector<float> raw;
@@ -990,15 +1063,24 @@ bool parse_3mf(const std::string &path, int target, Preview &out, std::string &e
         std::vector<int> p_ext;
         std::vector<int> p_paint;
         p.reserve(item_verts[i]);
+        std::vector<std::pair<size_t, size_t>> aside;
         auto pit = part_ext_map.find(it.objectid);
+        const auto kinds = parts_map.find(it.objectid);
+        const ObjectParts *parts = kinds != parts_map.end() && kinds->second.printed ? &kinds->second : nullptr;
         const int obj_ext = ext_map.count(it.objectid) && ext_map[it.objectid] > 0 ? ext_map[it.objectid] : 1;
         place_object(files, fp, it.objectid, it.has_tr ? it.tr.data() : nullptr, 0,
                      max_verts, budget, obj_ext,
-                     pit == part_ext_map.end() ? nullptr : &pit->second,
-                     p, t, p_ext, p_paint);
+                     pit == part_ext_map.end() ? nullptr : &pit->second, parts,
+                     p, t, p_ext, p_paint, aside);
+        if (parts && !parts->hidden.empty()) compact_vertices(p, t);
         if (p.empty()) continue;
+        // The slicer refuses such a file, too. Same limit as for an STL.
+        if (!std::all_of(p.begin(), p.end(), [](float v) { return std::fabs(v) <= 1e9f; })) {
+            err = "a coordinate is out of range";
+            return false;
+        }
         // Authored bounds, before the clusterer moves vertices onto grid centres.
-        const std::array<float, 6> authored = bbox_of(p);
+        const std::array<float, 6> authored = bbox_of(p, aside);
         // This part's own share of the budget, so a small part beside a huge one keeps its
         // shape instead of being thinned to a handful of triangles.
         const int part_target =

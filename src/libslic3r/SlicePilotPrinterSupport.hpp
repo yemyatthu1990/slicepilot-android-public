@@ -6,15 +6,18 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "BoundingBox.hpp"
+#include "ClipperUtils.hpp"
 #include "GCode/WipeTowerEstimate.hpp"
 #include "Model.hpp"
 #include "Polygon.hpp"
 #include "PresetBundle.hpp"
+#include "Print.hpp"
 #include "PrintConfig.hpp"
 
 namespace Slic3r {
@@ -166,6 +169,17 @@ inline SlicePilotTowerExtents slicepilot_estimate_wipe_tower_extents(const Dynam
     return slicepilot_estimate_wipe_tower_extents(config, filament_ids, max_object_height, fallback_width);
 }
 
+// The size of the tower the print has just generated, brim included. The estimate above can be some mm short of it.
+inline std::optional<SlicePilotTowerExtents> slicepilot_tower_size(const Print &print)
+{
+    const auto &mesh = print.wipe_tower_data().wipe_tower_mesh_data;
+    if (!mesh || mesh->bottom.points.empty())
+        return std::nullopt;
+    const BoundingBox bb = get_extents(mesh->bottom);
+    return SlicePilotTowerExtents{unscale<double>(bb.min.x()), unscale<double>(bb.min.y()), unscale<double>(bb.max.x()),
+                                  unscale<double>(bb.max.y()), 0.0};
+}
+
 struct SlicePilotRect2 {
     double min_x = 0.0;
     double min_y = 0.0;
@@ -178,6 +192,34 @@ struct SlicePilotRect2 {
         return ox * oy;
     }
 };
+
+// The areas of the bed the printer can't use, each with a margin around it. One outline can hold several of them
+// (a strip on either side, a ring along the edge), and a single rectangle round the lot would take the whole bed.
+inline std::vector<SlicePilotRect2> slicepilot_blocked_areas(const DynamicPrintConfig &config, double margin = 4.0)
+{
+    std::vector<SlicePilotRect2> rects;
+    const auto *points = config.option<ConfigOptionPoints>("bed_exclude_area");
+    if (points == nullptr || points->values.size() < 3)
+        return rects;
+    Polygon            outline;
+    std::set<coord_t>  cuts;
+    for (const Vec2d &pt : points->values) {
+        outline.points.emplace_back(scale_(pt.x()), scale_(pt.y()));
+        cuts.insert(outline.points.back().x());
+    }
+    outline.make_counter_clockwise();
+    // Cut at every corner: between two cuts an outline with straight edges consists of rectangles.
+    const BoundingBox bounds = get_extents(outline);
+    for (auto right = std::next(cuts.begin()); right != cuts.end(); ++right) {
+        const Polygon column = BoundingBox(Point(*std::prev(right), bounds.min.y()), Point(*right, bounds.max.y())).polygon();
+        for (const ExPolygon &piece : intersection_ex(Polygons{outline}, Polygons{column})) {
+            const BoundingBox bb = get_extents(piece);
+            rects.push_back(SlicePilotRect2{unscale<double>(bb.min.x()) - margin, unscale<double>(bb.min.y()) - margin,
+                                            unscale<double>(bb.max.x()) + margin, unscale<double>(bb.max.y()) + margin});
+        }
+    }
+    return rects;
+}
 
 struct SlicePilotTowerShiftPlan {
     bool   found   = false;
@@ -348,18 +390,7 @@ inline SlicePilotTowerFitResult slicepilot_check_prime_tower_fit(
     if (bed_w < 60.0 || bed_h < 60.0)
         return res;
 
-    std::vector<SlicePilotRect2> exclude_rects;
-    if (const auto *excl = config.option<ConfigOptionPoints>("bed_exclude_area"); excl && excl->values.size() >= 3) {
-        double ex0 = DBL_MAX, ey0 = DBL_MAX, ex1 = -DBL_MAX, ey1 = -DBL_MAX;
-        for (const Vec2d &pt : excl->values) {
-            ex0 = std::min(ex0, pt.x());
-            ey0 = std::min(ey0, pt.y());
-            ex1 = std::max(ex1, pt.x());
-            ey1 = std::max(ey1, pt.y());
-        }
-        if (ex1 > ex0 && ey1 > ey0)
-            exclude_rects.push_back(SlicePilotRect2{ex0 - 4.0, ey0 - 4.0, ex1 + 4.0, ey1 + 4.0});
-    }
+    const std::vector<SlicePilotRect2> exclude_rects = slicepilot_blocked_areas(config);
 
     const auto *w_opt = config.option<ConfigOptionFloat>("prime_tower_width");
     double width = (w_opt && w_opt->value > 2.0) ? w_opt->value : 35.0;
@@ -410,6 +441,9 @@ inline SlicePilotTowerFitResult slicepilot_check_prime_tower_fit(
         const SlicePilotTowerShiftPlan plan = slicepilot_find_shift_for_prime_tower(
             bed_min_x, bed_min_y, bed_max_x, bed_max_y, ext, model_union, exclude_rects, 6.0);
         if (plan.found) {
+            // The apps give whole mm, and "moves by 0 mm" is nothing to tell.
+            if (std::hypot(plan.model_dx, plan.model_dy) < 0.5)
+                return res;
             res.status = SlicePilotTowerFitStatus::WillShift;
             res.shift_dx = plan.model_dx;
             res.shift_dy = plan.model_dy;
