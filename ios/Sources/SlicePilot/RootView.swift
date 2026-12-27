@@ -47,6 +47,8 @@ struct RootView: View {
     @State private var expandedSource: ModelSource? = nil
     @State private var showHistoryGcodePreview = false
     @State private var historyPrintJob: PrintMonitorJob?
+    /// Opens once the G-code screen is gone: opened any earlier, the print screen appears twice.
+    @State private var nextPrintJob: PrintMonitorJob?
     /// Android `PREF_OWNED_PRINTER`: nil until the first-run question is answered or skipped.
     @State private var ownedPrinter: String? = OwnedPrinter.answer
 
@@ -165,7 +167,10 @@ struct RootView: View {
                 onLocalFilesPicked: { urls in openPicked(urls) }
             )
         }
-        .fullScreenCover(isPresented: $showHistoryGcodePreview) {
+        .fullScreenCover(isPresented: $showHistoryGcodePreview, onDismiss: {
+            historyPrintJob = nextPrintJob
+            nextPrintJob = nil
+        }) {
             SliceFlowView(
                 vm: historySliceFlow,
                 setup: printSetup,
@@ -180,11 +185,8 @@ struct RootView: View {
                         bedLeveling: historySliceFlow.bedLeveling,
                         slots: slots
                     )
+                    nextPrintJob = job
                     showHistoryGcodePreview = false
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(350))
-                        historyPrintJob = job
-                    }
                 }
             )
         }

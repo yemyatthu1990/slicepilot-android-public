@@ -41,6 +41,8 @@ struct PrintSetupView: View {
     @State private var showAdvanced = false
     @State private var showPartsSheet = false
     @State private var printMonitorJob: PrintMonitorJob?
+    /// Opens once the slice screen is gone: opened any earlier, the print screen appears twice.
+    @State private var nextPrintJob: PrintMonitorJob?
     @StateObject private var sliceFlow = SliceFlowViewModel()
     /// Print tapped on G-code sliced with no printer connected: open the connect sheet.
     @State private var showConnect = false
@@ -267,7 +269,10 @@ struct PrintSetupView: View {
                 onClose: { fullscreen = false }
             )
         }
-        .fullScreenCover(isPresented: $vm.sliceOnScreen) {
+        .fullScreenCover(isPresented: $vm.sliceOnScreen, onDismiss: {
+            printMonitorJob = nextPrintJob
+            nextPrintJob = nil
+        }) {
             SliceFlowView(
                 vm: sliceFlow,
                 setup: vm,
@@ -284,11 +289,8 @@ struct PrintSetupView: View {
                         slots: slots
                     )
                     vm.recordNextPlateForActivePrint()
+                    nextPrintJob = job
                     vm.sliceOnScreen = false
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(350))
-                        printMonitorJob = job
-                    }
                 }
             )
         }

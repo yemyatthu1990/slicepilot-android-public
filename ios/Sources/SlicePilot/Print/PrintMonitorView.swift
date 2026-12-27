@@ -571,6 +571,8 @@ struct PrintMonitorView: View {
     }
 
     private func runSendFlow() async {
+        // A screen that comes and goes while it opens leaves a cancelled run behind; the next one sends.
+        guard !Task.isCancelled else { return }
         // Already viewing live monitor (opened from Home banner with no new file to send).
         if sendComplete || gcodePath == nil {
             sendComplete = true
@@ -649,13 +651,12 @@ struct PrintMonitorView: View {
             statusText = String(localized: "Print started")
             try? await Task.sleep(for: .milliseconds(250))
             sendComplete = true
-        } catch is CancellationError {
-            FirebaseTelemetry.logEvent("print_send_cancelled", parameters: outcome())
-            return
-        } catch let urlErr as URLError where urlErr.code == .cancelled {
-            FirebaseTelemetry.logEvent("print_send_cancelled", parameters: outcome())
-            return
         } catch {
+            // Most Wi-Fi printers' errors carry a text of their own, also for a cancelled request.
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                FirebaseTelemetry.logEvent("print_send_cancelled", parameters: outcome())
+                return
+            }
             let message = error.localizedDescription
             FirebaseTelemetry.recordError("print_failed", message: message, properties: outcome(["message": message]))
             sendError = message
