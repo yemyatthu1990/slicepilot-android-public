@@ -52,37 +52,43 @@ struct OwnedPrinterQuestion: View {
                 .ignoresSafeArea()
                 .onTapGesture { onSkip() }
             BrandCard(contentPadding: Space.lg, background: colors.surface) {
-                ScrollView {
-                    VStack(spacing: Space.xs) {
-                        Text("Which printer do you have?")
-                            .font(.system(size: 22, weight: .bold))
-                            .foregroundStyle(colors.onSurface)
-                            .multilineTextAlignment(.center)
-                        Text("We'll set slicing up for it. You can connect it any time.")
-                            .font(.system(size: 14))
-                            .foregroundStyle(colors.onSurfaceVariant)
-                            .multilineTextAlignment(.center)
-                            .padding(.bottom, Space.sm)
-                        ForEach(Array(OwnedPrinter.options.enumerated()), id: \.element.key) { index, option in
-                            BrandButton(
-                                text: option.label,
-                                onClick: { onAnswer(option.key) },
-                                role: index == 0 ? .Primary : .Secondary,
-                                height: 46,
-                                fullWidth: true
-                            )
-                        }
-                        Button("Skip") { onSkip() }
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(colors.onSurfaceVariant)
-                            .padding(.top, Space.xs)
-                    }
+                // Scrolls only where the list is taller than the screen, so "Skip" is never cut off.
+                ViewThatFits(in: .vertical) {
+                    question
+                    ScrollView { question }
                 }
-                .frame(maxHeight: 620)
             }
             .frame(maxWidth: 440)
             .padding(.horizontal, Space.lg)
+            .padding(.vertical, Space.md)
         }
         .transition(.opacity)
+    }
+
+    private var question: some View {
+        VStack(spacing: Space.xs) {
+            Text("Which printer do you have?")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(colors.onSurface)
+                .multilineTextAlignment(.center)
+            Text("We'll set slicing up for it. You can connect it any time.")
+                .font(.system(size: 14))
+                .foregroundStyle(colors.onSurfaceVariant)
+                .multilineTextAlignment(.center)
+                .padding(.bottom, Space.sm)
+            ForEach(Array(OwnedPrinter.options.enumerated()), id: \.element.key) { index, option in
+                BrandButton(
+                    text: option.label,
+                    onClick: { onAnswer(option.key) },
+                    role: index == 0 ? .Primary : .Secondary,
+                    height: 46,
+                    fullWidth: true
+                )
+            }
+            Button("Skip") { onSkip() }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(colors.onSurfaceVariant)
+                .padding(.top, Space.xs)
+        }
     }
 }
