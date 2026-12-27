@@ -612,7 +612,7 @@ private fun MoonrakerManualConnectCard(vm: AppViewModel) {
                 placeholder = { Text(hostPlaceholder) },
                 singleLine = true,
                 enabled = !connecting,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
                 keyboardActions =
                     KeyboardActions(
                         onDone = {
@@ -641,6 +641,7 @@ private fun MoonrakerManualConnectCard(vm: AppViewModel) {
                     },
                     singleLine = true,
                     enabled = !connecting,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -654,6 +655,7 @@ private fun MoonrakerManualConnectCard(vm: AppViewModel) {
                     label = { Text(credLabel) },
                     singleLine = true,
                     enabled = !connecting,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

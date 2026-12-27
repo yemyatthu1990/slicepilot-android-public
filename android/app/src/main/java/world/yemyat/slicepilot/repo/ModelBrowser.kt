@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -286,6 +289,13 @@ class ModelBrowser(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val _state = MutableStateFlow(BrowseState())
     val state: StateFlow<BrowseState> = _state.asStateFlow()
+
+    /**
+     * The text in the search bar, the same as [BrowseState.query]. The bar needs it at once: [state] comes back a
+     * frame later, and a letter typed in between would be added to the older text and lose the one before it.
+     */
+    var searchText by mutableStateOf("")
+        private set
 
     /** MakerWorld parametric-model customization (see [MakerworldCustomizer]). */
     val customizer = MakerworldCustomizer(prefs, cacheDir)
@@ -803,7 +813,8 @@ class ModelBrowser(
         }
 
     fun setQuery(q: String) {
-        _state.value = _state.value.copy(query = q)
+        searchText = q
+        _state.update { it.copy(query = q) }
         // Clearing the search bar goes back to the popular-models home feed.
         if (q.isBlank() && _state.value.hasSearched) loadHome()
     }
@@ -946,7 +957,7 @@ class ModelBrowser(
     fun searchQuery(query: String) {
         val q = query.trim()
         if (q.isEmpty()) return
-        _state.value = _state.value.copy(query = q)
+        setQuery(q)
         search()
     }
 

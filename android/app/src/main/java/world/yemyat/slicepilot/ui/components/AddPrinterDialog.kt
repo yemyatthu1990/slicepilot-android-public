@@ -84,6 +84,7 @@ fun AddPrinterDialog(
                     enabled = !busy,
                     keyboardOptions =
                         KeyboardOptions(
+                            autoCorrectEnabled = false,
                             keyboardType = KeyboardType.Text,
                             imeAction = ImeAction.Done,
                         ),

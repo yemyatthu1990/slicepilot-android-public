@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -181,6 +182,8 @@ fun PrinterProfilePickerSheet(
                         null
                     },
                 singleLine = true,
+                // Keyboards turn a model name into one they know, H2S into H2D.
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                 shape = RoundedCornerShape(Radius.md),
                 modifier = Modifier.fillMaxWidth(),
             )

@@ -114,6 +114,7 @@ struct PrinterProfilePickerSheet: View {
                 }
             }
             .searchable(text: $query, prompt: "Search Snapmaker, Bambu, Creality, Klipper…")
+            .autocorrectionDisabled()
             .navigationTitle("Slicer printer profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

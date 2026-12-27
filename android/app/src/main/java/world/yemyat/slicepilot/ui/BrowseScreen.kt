@@ -157,7 +157,7 @@ fun ModelFindFeed(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 FeedSearchField(
-                    query = st.query,
+                    query = browser.searchText,
                     onQueryChange = { browser.setQuery(it) },
                     onFocusChanged = { searchFocused = it },
                     onSearch = {
@@ -191,7 +191,7 @@ fun ModelFindFeed(
             }
         } else {
             FeedSearchField(
-                query = st.query,
+                query = browser.searchText,
                 onQueryChange = { browser.setQuery(it) },
                 onFocusChanged = { searchFocused = it },
                 onSearch = {
