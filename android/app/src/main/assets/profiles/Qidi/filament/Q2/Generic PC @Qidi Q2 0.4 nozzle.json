@@ -14,6 +14,12 @@
 	"pressure_advance": [
 		"0.04"
 	],
+	"textured_plate_temp": [
+		"110"
+	],
+	"textured_plate_temp_initial_layer": [
+		"110"
+	],
 	"compatible_printers": [
 		"Qidi Q2 0.4 nozzle"
 	]

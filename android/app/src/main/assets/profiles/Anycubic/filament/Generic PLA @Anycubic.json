@@ -16,6 +16,12 @@
 	"slow_down_layer_time": [
 		"8"
 	],
+	"textured_plate_temp": [
+		"45"
+	],
+	"textured_plate_temp_initial_layer": [
+		"45"
+	],
 	"compatible_printers": [
 		"Anycubic i3 Mega S 0.4 nozzle",
 		"Anycubic Chiron 0.4 nozzle",
