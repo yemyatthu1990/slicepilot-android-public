@@ -5270,9 +5270,9 @@ class AppViewModel(
         return resolveSupportMachineProfile(profile, model, presets)
     }
 
-    /** Reverse of [dualizeProfile]: back to the plain single-material profile. */
+    /** Reverse of [dualizeProfile]: back to the plain single-material profile. A Snapmaker U1 with 0.4 and 0.6 mm nozzles stays one. */
     private fun undualizeProfile(profile: String?): String? =
-        profile?.replace(Regex("(\\d+\\.\\d+)(\\+\\d+\\.\\d+|C) nozzle", RegexOption.IGNORE_CASE), "$1 nozzle")
+        profile?.replace(Regex("^(Elegoo .*\\d+\\.\\d+)(\\+\\d+\\.\\d+|C) nozzle", RegexOption.IGNORE_CASE), "$1 nozzle")
 
     fun setLayerHeight(v: Float?) {
         updateConfig { it.copy(layerHeight = v) }
