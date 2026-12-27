@@ -137,8 +137,8 @@ object ThreeMFPlateReader {
                             if (inBuild) {
                                 val oid = attr(p, "objectid")?.toIntOrNull()
                                 if (oid != null) {
-                                    val printable = attr(p, "printable") != "0"
-                                    all.add(oid to printable)
+                                    val printable = attr(p, "printable")
+                                    all.add(oid to (printable != "0" && !printable.equals("false", ignoreCase = true)))
                                 }
                             }
                         }

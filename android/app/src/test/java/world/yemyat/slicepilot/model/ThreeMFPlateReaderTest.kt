@@ -97,6 +97,36 @@ class ThreeMFPlateReaderTest {
     }
 
     @Test
+    fun countsSwitchedOffObjectsOnlyWhenAllOfThemAre() {
+        fun plates(
+            first: String,
+            second: String,
+            parts: Int,
+        ) = ThreeMFPlateReader
+            .read(
+                writeZip(
+                    "off_${first}_$second.3mf",
+                    mapOf(
+                        "3D/3dmodel.model" to
+                            """<model><build><item objectid="2" printable="$first"/><item objectid="5" printable="$second"/></build></model>""",
+                        "Metadata/model_settings.config" to
+                            "<config>" +
+                            listOf(1 to 2, 2 to 5).joinToString("") { (plate, id) ->
+                                """<plate><metadata key="plater_id" value="$plate"/><model_instance><metadata key="object_id" value="$id"/>""" +
+                                    """<metadata key="instance_id" value="0"/></model_instance></plate>"""
+                            } + "</config>",
+                    ),
+                ),
+                expectedPartCount = parts,
+            ).map { it.partIndices }
+
+        assertEquals(listOf(setOf(0), setOf(1)), plates("0", "0", parts = 2))
+        assertEquals(listOf(setOf(0), setOf(1)), plates("1", "true", parts = 2))
+        // One plate is left, and that needs no choice.
+        assertEquals(emptyList<Set<Int>>(), plates("false", "1", parts = 1))
+    }
+
+    @Test
     fun returnsEmptyForSinglePlateOrMissingConfig() {
         val modelXml =
             """

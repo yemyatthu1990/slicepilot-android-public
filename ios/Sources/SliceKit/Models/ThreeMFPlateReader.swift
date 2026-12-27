@@ -149,7 +149,13 @@ public enum ThreeMFPlateReader {
 
     private final class BuildItemsParserDelegate: NSObject, XMLParserDelegate {
         var inBuild = false
-        var objectIds: [Int] = []
+        private var items: [(id: Int, printable: Bool)] = []
+
+        /// The objects that are switched on. All of them when none is.
+        var objectIds: [Int] {
+            let printable = items.filter(\.printable)
+            return (printable.isEmpty ? items : printable).map(\.id)
+        }
 
         func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String]) {
             let name = ThreeMFPlateReader.localName(elementName)
@@ -157,10 +163,9 @@ public enum ThreeMFPlateReader {
                 inBuild = true
             } else if name == "item", inBuild {
                 let printable = ThreeMFPlateReader.attr(attributeDict, "printable")
-                if printable == "0" || printable?.lowercased() == "false" { return }
                 if let oidStr = ThreeMFPlateReader.attr(attributeDict, "objectid"),
                    let oid = Int(oidStr) {
-                    objectIds.append(oid)
+                    items.append((oid, printable != "0" && printable?.lowercased() != "false"))
                 }
             }
         }
