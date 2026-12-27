@@ -4,6 +4,15 @@ import Foundation
 /// machine profile catalog without trapping non-Elegoo printers on a hardcoded Elegoo fallback.
 /// Mirrors Android `PrinterProfileMatcher.kt`.
 public enum PrinterProfileMatcher {
+    private static let singleNozzleRegex = try! NSRegularExpression(
+        pattern: #"(?<![+.\d])(\d+\.\d+)\s+nozzle"#,
+        options: [.caseInsensitive]
+    )
+    private static let trailingNozzleSuffixRegex = try! NSRegularExpression(
+        pattern: #"\s*\(?\d+\.\d+(?:\+\d+\.\d+|c)?\s+nozzle\)?\s*$"#,
+        options: [.caseInsensitive]
+    )
+
     private static let genericModels: Set<String> = [
         "klipper",
         "moonraker",
@@ -30,12 +39,8 @@ public enum PrinterProfileMatcher {
 
     /// Extract a standalone nozzle diameter (e.g. "0.4", "0.25") from a machine profile name.
     public static func extractNozzleSize(_ profileName: String) -> String? {
-        guard let regex = try? NSRegularExpression(
-            pattern: #"(?<![+.\d])(\d+\.\d+)\s+nozzle"#,
-            options: [.caseInsensitive]
-        ) else { return nil }
         let range = NSRange(profileName.startIndex..., in: profileName)
-        guard let match = regex.firstMatch(in: profileName, options: [], range: range),
+        guard let match = singleNozzleRegex.firstMatch(in: profileName, options: [], range: range),
               match.numberOfRanges > 1,
               let r = Range(match.range(at: 1), in: profileName) else { return nil }
         return String(profileName[r])
@@ -43,12 +48,9 @@ public enum PrinterProfileMatcher {
 
     /// Strip the trailing nozzle token to recover the base printer model family name.
     public static func profileModelFamily(_ profileName: String) -> String? {
-        guard let regex = try? NSRegularExpression(
-            pattern: #"\s*\(?\d+\.\d+(?:\+\d+\.\d+|c)?\s+nozzle\)?\s*$"#,
-            options: [.caseInsensitive]
-        ) else { return nil }
         let range = NSRange(profileName.startIndex..., in: profileName)
-        let stripped = regex.stringByReplacingMatches(in: profileName, options: [], range: range, withTemplate: "")
+        let stripped = trailingNozzleSuffixRegex
+            .stringByReplacingMatches(in: profileName, options: [], range: range, withTemplate: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let orig = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
         return (!stripped.isEmpty && stripped != orig) ? stripped : nil

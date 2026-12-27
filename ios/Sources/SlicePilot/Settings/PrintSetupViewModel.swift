@@ -497,19 +497,45 @@ final class PrintSetupViewModel: ObservableObject {
         plate == "Smooth" ? "#8C93A0" : "#2A2E36"
     }
 
+    /// What the printer and nozzle rows depend on. A LAN printer reports several times a second and
+    /// the screens are drawn anew each time, so the bundled printers are only gone through again
+    /// when one of these changes (Android: `remember(printer, config.printer)`).
+    private struct PrinterRowInputs: Equatable {
+        let model: String
+        let name: String
+        let isKlipper: Bool
+        let profile: String?
+    }
+
+    private var printerOptionsMemo: (inputs: PrinterRowInputs, options: [String])?
+    private var nozzleSizesMemo: (inputs: PrinterRowInputs, sizes: [String])?
+
+    private func printerRowInputs(_ printer: ConnectedPrinter) -> PrinterRowInputs {
+        PrinterRowInputs(
+            model: printer.model,
+            name: printer.name,
+            isKlipper: printer.localProtocol == .moonraker,
+            profile: config.printer
+        )
+    }
+
     /// Machine profiles the Printer row offers: strict matches for the connected printer, or all
     /// bundled profiles (prioritizing current / Klipper profiles) when unmatched or generic.
     func setupPrinterOptions() -> [String] {
         let all = printerProfiles
         guard let printer = printerVM.selectedPrinter else { return all.sorted() }
-        return PrinterProfileMatcher.setupPrinterOptions(
-            model: printer.model,
+        let inputs = printerRowInputs(printer)
+        if let memo = printerOptionsMemo, memo.inputs == inputs { return memo.options }
+        let options = PrinterProfileMatcher.setupPrinterOptions(
+            model: inputs.model,
             catalog: all,
-            name: printer.name,
-            currentProfile: config.printer,
-            dualizedCurrent: config.printer.flatMap { Self.dualizeProfile($0, model: printer.model) },
-            isKlipperProtocol: printer.localProtocol == .moonraker
+            name: inputs.name,
+            currentProfile: inputs.profile,
+            dualizedCurrent: inputs.profile.flatMap { Self.dualizeProfile($0, model: inputs.model) },
+            isKlipperProtocol: inputs.isKlipper
         )
+        printerOptionsMemo = (inputs, options)
+        return options
     }
 
     var allPrinterProfiles: [String] {
@@ -518,13 +544,17 @@ final class PrintSetupViewModel: ObservableObject {
 
     func nozzleSizesForSelectedPrinter() -> [String] {
         guard let printer = printerVM.selectedPrinter else { return ["0.4"] }
-        return PrinterProfileMatcher.nozzleSizesFor(
-            model: printer.model,
+        let inputs = printerRowInputs(printer)
+        if let memo = nozzleSizesMemo, memo.inputs == inputs { return memo.sizes }
+        let sizes = PrinterProfileMatcher.nozzleSizesFor(
+            model: inputs.model,
             catalog: printerProfiles,
-            name: printer.name,
-            currentProfile: config.printer,
-            isKlipperProtocol: printer.localProtocol == .moonraker
+            name: inputs.name,
+            currentProfile: inputs.profile,
+            isKlipperProtocol: inputs.isKlipper
         )
+        nozzleSizesMemo = (inputs, sizes)
+        return sizes
     }
 
     private func printerProfilePrefKey(for printer: ConnectedPrinter) -> String {
