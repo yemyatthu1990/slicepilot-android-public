@@ -49,6 +49,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import world.yemyat.slicepilot.model.BundledProfileCatalog
 import world.yemyat.slicepilot.model.GcodePart
 import world.yemyat.slicepilot.model.GcodePreview
 import world.yemyat.slicepilot.model.GcodePreviewParser
@@ -321,6 +322,10 @@ fun SlicePreviewScreen(
         remember(activePrinterProfile) {
             printVolumeForProfile(context, activePrinterProfile ?: "")
         }
+    val bedOrigin =
+        remember(activePrinterProfile) {
+            BundledProfileCatalog.bedOriginFor(context, activePrinterProfile ?: "")
+        }
     val standardBedCoords =
         remember(preview) {
             preview.minX >= -10f && preview.minY >= -10f && preview.maxX <= 300f && preview.maxY <= 300f
@@ -339,9 +344,9 @@ fun SlicePreviewScreen(
             }
         }
     val bedCenter =
-        remember(printVolume, bedHalf, preview, standardBedCoords) {
+        remember(printVolume, bedOrigin, bedHalf, preview, standardBedCoords) {
             if (printVolume != null || standardBedCoords) {
-                Pair(bedHalf.first, bedHalf.second)
+                Pair(bedOrigin.first + bedHalf.first, bedOrigin.second + bedHalf.second)
             } else {
                 Pair(preview.centerX, preview.centerY)
             }
@@ -368,12 +373,14 @@ fun SlicePreviewScreen(
             GcodePart.SUPPORT in presentParts || GcodePart.SUPPORT_INTERFACE in presentParts
         }
     val safetyWarnings =
-        remember(preview, printVolume) {
+        remember(preview, printVolume, bedOrigin) {
             GcodeSafetyValidator.validate(
                 preview = preview,
                 bedWidthMm = printVolume?.first,
                 bedDepthMm = printVolume?.second,
                 bedHeightMm = printVolume?.third,
+                bedOriginXMm = bedOrigin.first,
+                bedOriginYMm = bedOrigin.second,
             )
         }
     val criticalWarnings =

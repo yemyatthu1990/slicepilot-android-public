@@ -493,7 +493,9 @@ struct SliceFlowView: View {
             toolpath: toolpath,
             plateWidth: volume.width,
             plateDepth: volume.depth,
-            plateHeight: volume.height
+            plateHeight: volume.height,
+            plateOriginX: volume.originX,
+            plateOriginY: volume.originY
         )
         let hasCriticalWarning = safetyWarnings.contains { $0.severity == .critical }
         let darkViewport = colors.background == .NightBackground

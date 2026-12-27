@@ -31,6 +31,8 @@ object GcodeSafetyValidator {
         bedWidthMm: Float? = null,
         bedDepthMm: Float? = null,
         bedHeightMm: Float? = null,
+        bedOriginXMm: Float = 0f,
+        bedOriginYMm: Float = 0f,
         maxNozzleTempC: Float = DEFAULT_MAX_NOZZLE_C,
         maxBedTempC: Float = DEFAULT_MAX_BED_C,
     ): List<GcodeSafetyWarning> {
@@ -51,8 +53,12 @@ object GcodeSafetyValidator {
 
         // Build-volume bounds checks (only when a printer profile volume is known).
         if (bedWidthMm != null && bedDepthMm != null && bedWidthMm > 0f && bedDepthMm > 0f) {
-            val outX = preview.minX < -BOUNDS_TOLERANCE_MM || preview.maxX > bedWidthMm + BOUNDS_TOLERANCE_MM
-            val outY = preview.minY < -BOUNDS_TOLERANCE_MM || preview.maxY > bedDepthMm + BOUNDS_TOLERANCE_MM
+            val minX = preview.minX - bedOriginXMm
+            val maxX = preview.maxX - bedOriginXMm
+            val minY = preview.minY - bedOriginYMm
+            val maxY = preview.maxY - bedOriginYMm
+            val outX = minX < -BOUNDS_TOLERANCE_MM || maxX > bedWidthMm + BOUNDS_TOLERANCE_MM
+            val outY = minY < -BOUNDS_TOLERANCE_MM || maxY > bedDepthMm + BOUNDS_TOLERANCE_MM
             if (outX || outY) {
                 val axes =
                     buildList {
@@ -61,8 +67,8 @@ object GcodeSafetyValidator {
                                 AppStrings.get(
                                     R.string.sys_safety_axis_out,
                                     "X",
-                                    preview.minX.roundToInt(),
-                                    preview.maxX.roundToInt(),
+                                    minX.roundToInt(),
+                                    maxX.roundToInt(),
                                     bedWidthMm.roundToInt(),
                                 ),
                             )
@@ -72,8 +78,8 @@ object GcodeSafetyValidator {
                                 AppStrings.get(
                                     R.string.sys_safety_axis_out,
                                     "Y",
-                                    preview.minY.roundToInt(),
-                                    preview.maxY.roundToInt(),
+                                    minY.roundToInt(),
+                                    maxY.roundToInt(),
                                     bedDepthMm.roundToInt(),
                                 ),
                             )

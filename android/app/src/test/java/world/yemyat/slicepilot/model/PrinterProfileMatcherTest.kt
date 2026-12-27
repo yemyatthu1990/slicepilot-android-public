@@ -188,8 +188,29 @@ class PrinterProfileMatcherTest {
         val creality = loadVendor("Creality")
         val k2Plus = creality["creality k2 plus 0.4 nozzle"]
         assertNotNull(k2Plus)
-        assertEquals(350f, k2Plus!!.volume!!.first, 0.5f)
+        assertEquals("0.16mm Optimal @Creality K2 Plus 0.4 nozzle", k2Plus!!.defaultProcess)
+        assertEquals(350f, k2Plus.volume!!.first, 0.5f)
         assertEquals(350f, k2Plus.volume!!.third, 0.5f)
+        // Writes its corners as one text.
+        assertEquals(220f, creality["creality ender-3 v3 0.8 nozzle"]!!.volume!!.first, 0.5f)
+        for (file in File(root, "").listFiles().orEmpty().filter { File(it, "machine").isDirectory }) {
+            val sizeless = loadVendor(file.name).filterKeys { "nozzle" in it && "template" !in it }.filterValues { it.volume == null }.keys
+            assertTrue("${file.name}: no bed size for $sizeless", sizeless.isEmpty())
+        }
+
+        val flashforge = loadVendor("Flashforge")
+        val ad5m = flashforge["flashforge adventurer 5m 0.4 nozzle"]
+        assertNotNull(ad5m)
+        assertEquals(220f, ad5m!!.volume!!.first, 0.5f)
+        assertEquals(-110f, ad5m.originX, 0.01f)
+        assertEquals(-110f, ad5m.originY, 0.01f)
+
+        val elegoo = loadVendor("Elegoo")
+        val neptune = elegoo["elegoo neptune 4 pro 0.4 nozzle"]
+        assertNotNull(neptune)
+        assertEquals(2.5f, neptune!!.originX, 0.01f)
+        assertEquals(3.5f, neptune.originY, 0.01f)
+        assertEquals(0.5f, u1.originX, 0.01f)
 
         val prusa = loadVendor("Prusa")
         val xl5t = prusa["prusa xl 5t 0.4 nozzle"]
@@ -197,7 +218,6 @@ class PrinterProfileMatcherTest {
         assertEquals(360f, xl5t!!.volume!!.first, 0.5f)
         assertEquals(5, xl5t.extruderCount)
 
-        val elegoo = loadVendor("Elegoo")
         val cc2 = elegoo["elegoo centauri carbon 2 0.4 nozzle"]
         assertNotNull(cc2)
         assertEquals(256f, cc2!!.volume!!.first, 0.5f)

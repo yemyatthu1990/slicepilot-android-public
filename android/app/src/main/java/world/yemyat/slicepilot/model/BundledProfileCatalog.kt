@@ -25,6 +25,9 @@ object BundledProfileCatalog {
         val height: Float,
         val extruderCount: Int,
         val toolGcode: ToolGcode? = null,
+        /** Where the plate starts in the G-code: 0,0 can be its middle, and the nozzle can sit beside the point the printer moves. */
+        val originX: Float = minX,
+        val originY: Float = minY,
         /** The slicer preset the maker starts with. */
         val defaultProcess: String? = null,
     ) {
@@ -47,6 +50,12 @@ object BundledProfileCatalog {
         if (profileName.isBlank()) return null
         return loadMetadata(context)[normalizeKey(profileName)]?.volume
     }
+
+    fun bedOriginFor(
+        context: Context,
+        profileName: String,
+    ): Pair<Float, Float> =
+        loadMetadata(context)[normalizeKey(profileName)]?.let { Pair(it.originX, it.originY) } ?: Pair(0f, 0f)
 
     fun extruderCountFor(
         context: Context,
@@ -144,18 +153,22 @@ object BundledProfileCatalog {
             var maxX = -Float.MAX_VALUE
             var maxY = -Float.MAX_VALUE
 
-            val area = resolveOpt(name, "printable_area") as? org.json.JSONArray
-            if (area != null) {
-                for (i in 0 until area.length()) {
-                    val parts = area.optString(i, "").split("x", "X")
-                    if (parts.size != 2) continue
-                    val x = parts[0].trim().toFloatOrNull() ?: continue
-                    val y = parts[1].trim().toFloatOrNull() ?: continue
-                    if (x < minX) minX = x
-                    if (x > maxX) maxX = x
-                    if (y < minY) minY = y
-                    if (y > maxY) maxY = y
+            // A list of corners, or all of them in one text.
+            val corners =
+                when (val area = resolveOpt(name, "printable_area")) {
+                    is org.json.JSONArray -> (0 until area.length()).map { area.optString(it, "") }
+                    is String -> area.split(",")
+                    else -> emptyList()
                 }
+            for (corner in corners) {
+                val parts = corner.split("x", "X")
+                if (parts.size != 2) continue
+                val x = parts[0].trim().toFloatOrNull() ?: continue
+                val y = parts[1].trim().toFloatOrNull() ?: continue
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
             }
             val heightVal = resolveOpt(name, "printable_height")
             val height = heightVal?.toString()?.toFloatOrNull() ?: 0f
@@ -179,6 +192,13 @@ object BundledProfileCatalog {
             val start = resolveOpt(name, "machine_start_gcode") as? String
             val change = (resolveOpt(name, "change_filament_gcode") ?: "") as? String
 
+            val nozzleOffset =
+                (resolveOpt(name, "extruder_offset") as? org.json.JSONArray)
+                    ?.optString(0, "")
+                    ?.split("x", "X")
+                    ?.mapNotNull { it.trim().toFloatOrNull() }
+                    ?.takeIf { it.size == 2 } ?: listOf(0f, 0f)
+
             val hasBounds = maxX > minX && maxY > minY && height > 0f
             out[normalizeKey(name)] =
                 MachineMetadata(
@@ -189,6 +209,8 @@ object BundledProfileCatalog {
                     height = if (hasBounds) height else 0f,
                     extruderCount = extruders,
                     toolGcode = if (loadsFilaments && start != null && change != null) ToolGcode(start, change) else null,
+                    originX = if (hasBounds) minX - nozzleOffset[0] else 0f,
+                    originY = if (hasBounds) minY - nozzleOffset[1] else 0f,
                     defaultProcess = resolveOpt(name, "default_print_profile") as? String,
                 )
         }

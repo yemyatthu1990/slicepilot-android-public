@@ -175,6 +175,33 @@ class GcodePreviewUpgradesTest {
     }
 
     @Test
+    fun `a plate with its zero point in the middle is checked from its corner`() {
+        val f = File.createTempFile("safety_origin", ".gcode")
+
+        fun warningsFor(x: Int): List<String> {
+            f.writeText(
+                """
+                M109 S215
+                M83
+                ; CHANGE_LAYER
+                G1 X-10 Y-10 Z0.2 F6000
+                ; FEATURE: Outer wall
+                G1 X$x Y-10 E1.0
+                """.trimIndent(),
+            )
+            return GcodeSafetyValidator
+                .validate(GcodePreviewParser.parse(f), 220f, 220f, 220f, bedOriginXMm = -110f, bedOriginYMm = -110f)
+                .map { it.detail }
+        }
+        try {
+            assertTrue("a centred print fits, got ${warningsFor(10)}", warningsFor(10).isEmpty())
+            assertTrue("115 mm is off the plate", warningsFor(115).isNotEmpty())
+        } finally {
+            f.delete()
+        }
+    }
+
+    @Test
     fun `anycubic G9111 start command counts as heating and is range-checked`() {
         val f = File.createTempFile("safety_g9111", ".gcode")
         fun warningsFor(extruder: Int): List<String> {

@@ -62,7 +62,9 @@ public enum GcodeSafetyValidator {
         toolpath: GcodeToolpath,
         plateWidth: Float,
         plateDepth: Float,
-        plateHeight: Float
+        plateHeight: Float,
+        plateOriginX: Float = 0,
+        plateOriginY: Float = 0
     ) -> [GcodeSafetyWarning] {
         var out: [GcodeSafetyWarning] = []
         let m = toolpath.safety
@@ -78,20 +80,24 @@ public enum GcodeSafetyValidator {
         }
 
         if plateWidth > 0 && plateDepth > 0 {
-            if toolpath.minX < -boundsMarginMm || toolpath.maxX > plateWidth + boundsMarginMm {
+            let minX = toolpath.minX - plateOriginX
+            let maxX = toolpath.maxX - plateOriginX
+            let minY = toolpath.minY - plateOriginY
+            let maxY = toolpath.maxY - plateOriginY
+            if minX < -boundsMarginMm || maxX > plateWidth + boundsMarginMm {
                 out.append(GcodeSafetyWarning(
                     id: "bounds_x",
                     severity: .critical,
                     title: String(localized: "Exceeds build plate (X)"),
-                    detail: String(localized: "X \(Int(toolpath.minX.rounded()))..\(Int(toolpath.maxX.rounded())) mm (bed 0..\(Int(plateWidth)))")
+                    detail: String(localized: "X \(minX.rounded().wholeNumber)..\(maxX.rounded().wholeNumber) mm (bed 0..\(Int(plateWidth)))")
                 ))
             }
-            if toolpath.minY < -boundsMarginMm || toolpath.maxY > plateDepth + boundsMarginMm {
+            if minY < -boundsMarginMm || maxY > plateDepth + boundsMarginMm {
                 out.append(GcodeSafetyWarning(
                     id: "bounds_y",
                     severity: .critical,
                     title: String(localized: "Exceeds build plate (Y)"),
-                    detail: String(localized: "Y \(Int(toolpath.minY.rounded()))..\(Int(toolpath.maxY.rounded())) mm (bed 0..\(Int(plateDepth)))")
+                    detail: String(localized: "Y \(minY.rounded().wholeNumber)..\(maxY.rounded().wholeNumber) mm (bed 0..\(Int(plateDepth)))")
                 ))
             }
         }
@@ -109,7 +115,7 @@ public enum GcodeSafetyValidator {
                 id: "nozzle_high",
                 severity: .critical,
                 title: String(localized: "Nozzle temperature very high"),
-                detail: String(localized: "Target \(Int(maxNoz.rounded()))°C exceeds safe limit (\(Int(maxSafeNozzleC))°C).")
+                detail: String(localized: "Target \(maxNoz.rounded().wholeNumber)°C exceeds safe limit (\(Int(maxSafeNozzleC))°C).")
             ))
         }
         if let minNoz = m.minPositiveNozzleTemp, minNoz < minSafeNozzleC, (m.maxNozzleTemp ?? 0) < minSafeNozzleC {
@@ -117,7 +123,7 @@ public enum GcodeSafetyValidator {
                 id: "nozzle_low",
                 severity: .warning,
                 title: String(localized: "Low nozzle temperature"),
-                detail: String(localized: "Nozzle target \(Int(minNoz.rounded()))°C may be too cold to extrude.")
+                detail: String(localized: "Nozzle target \(minNoz.rounded().wholeNumber)°C may be too cold to extrude.")
             ))
         }
         if !m.hasHeatingCommand && !m.hasStartMacro {
@@ -133,7 +139,7 @@ public enum GcodeSafetyValidator {
                 id: "bed_high",
                 severity: .critical,
                 title: String(localized: "Bed temperature very high"),
-                detail: String(localized: "Bed target \(Int(maxBed.rounded()))°C exceeds safe limit (\(Int(maxSafeBedC))°C).")
+                detail: String(localized: "Bed target \(maxBed.rounded().wholeNumber)°C exceeds safe limit (\(Int(maxSafeBedC))°C).")
             ))
         }
         if m.malformedCoordCount > 0 {

@@ -1590,8 +1590,9 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
 
     private func rebuildPlateBuffers() {
         guard let dev = MetalPipelineCache.shared.device else { return }
+        // The toolpath is drawn where the G-code puts it, so the plate goes where the G-code has it.
         let (pos, norm) = BuildPlateGeometry.plateQuad(width: volume.width, depth: volume.depth)
-        let packedPos = pos.flatMap { [$0.x, $0.y, $0.z] }
+        let packedPos = pos.flatMap { [$0.x + volume.originX, $0.y + volume.originY, $0.z] }
         let packedNorm = norm.flatMap { [$0.x, $0.y, $0.z] }
         platePosBuffer = dev.makeBuffer(bytes: packedPos, length: packedPos.count * MemoryLayout<Float>.size)
         plateNormBuffer = dev.makeBuffer(bytes: packedNorm, length: packedNorm.count * MemoryLayout<Float>.size)
@@ -1601,7 +1602,10 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
         var packedGrid: [Float] = []
         packedGrid.reserveCapacity(grid.count * 7)
         for v in grid {
-            packedGrid.append(contentsOf: [v.position.x, v.position.y, v.position.z, v.color.x, v.color.y, v.color.z, v.color.w])
+            packedGrid.append(contentsOf: [
+                v.position.x + volume.originX, v.position.y + volume.originY, v.position.z,
+                v.color.x, v.color.y, v.color.z, v.color.w,
+            ])
         }
         if !packedGrid.isEmpty {
             gridBuffer = dev.makeBuffer(bytes: packedGrid, length: packedGrid.count * MemoryLayout<Float>.size)
@@ -1810,7 +1814,9 @@ private final class MetalGcodeCoordinator: NSObject, MTKViewDelegate {
                 model: matrix_identity_float4x4,
                 viewProj: vp,
                 color: SIMD4<Float>(plateColor.x, plateColor.y, plateColor.z, alpha),
-                plateMinMax: SIMD4<Float>(0, 0, volume.width, volume.depth),
+                plateMinMax: SIMD4<Float>(
+                    volume.originX, volume.originY, volume.originX + volume.width, volume.originY + volume.depth
+                ),
                 cameraPos: camPos4,
                 plateEdge: 3.0
             )
@@ -2121,10 +2127,10 @@ private struct SoftwareGcodeViewport: View {
             // Build plate
             let pColor = ViewportColors.rgb(hex: plateColorHex, fallback: SIMD3<Float>(0.20, 0.22, 0.26))
             let corners = [
-                SIMD3<Float>(0, 0, 0),
-                SIMD3<Float>(volume.width, 0, 0),
-                SIMD3<Float>(volume.width, volume.depth, 0),
-                SIMD3<Float>(0, volume.depth, 0),
+                SIMD3<Float>(volume.originX, volume.originY, 0),
+                SIMD3<Float>(volume.originX + volume.width, volume.originY, 0),
+                SIMD3<Float>(volume.originX + volume.width, volume.originY + volume.depth, 0),
+                SIMD3<Float>(volume.originX, volume.originY + volume.depth, 0),
             ].compactMap(project)
             if corners.count == 4 {
                 var plate = Path()

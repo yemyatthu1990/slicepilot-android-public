@@ -39,11 +39,16 @@ public struct PrintVolume: Hashable, Sendable {
     public let width: Float
     public let depth: Float
     public let height: Float
+    /// Where the plate starts in the G-code: 0,0 can be its middle, and the nozzle can sit beside the point the printer moves.
+    public let originX: Float
+    public let originY: Float
 
-    public init(width: Float, depth: Float, height: Float) {
+    public init(width: Float, depth: Float, height: Float, originX: Float = 0, originY: Float = 0) {
         self.width = width
         self.depth = depth
         self.height = height
+        self.originX = originX
+        self.originY = originY
     }
 }
 
@@ -1991,7 +1996,9 @@ final class PrintSetupViewModel: ObservableObject {
 
             for (name, obj) in rawByName {
                 var volume: PrintVolume? = nil
-                if let area = resolve(name, key: "printable_area") as? [String], !area.isEmpty {
+                // A list of corners, or all of them in one text.
+                let area = resolve(name, key: "printable_area")
+                if let area = (area as? [String]) ?? (area as? String)?.components(separatedBy: ","), !area.isEmpty {
                     var minX: Float = .greatestFiniteMagnitude
                     var minY: Float = .greatestFiniteMagnitude
                     var maxX: Float = -.greatestFiniteMagnitude
@@ -2012,7 +2019,16 @@ final class PrintSetupViewModel: ObservableObject {
                         ?? "256"
                     let maxZ = Float(hStr) ?? 256
                     if maxX > minX && maxY > minY && maxZ > 0 {
-                        volume = PrintVolume(width: maxX - minX, depth: maxY - minY, height: maxZ)
+                        let offset = (resolve(name, key: "extruder_offset") as? [String])?.first?
+                            .split(whereSeparator: { $0 == "x" || $0 == "X" })
+                            .compactMap { Float($0.trimmingCharacters(in: .whitespaces)) } ?? []
+                        volume = PrintVolume(
+                            width: maxX - minX,
+                            depth: maxY - minY,
+                            height: maxZ,
+                            originX: minX - (offset.count == 2 ? offset[0] : 0),
+                            originY: minY - (offset.count == 2 ? offset[1] : 0)
+                        )
                     }
                 }
 
