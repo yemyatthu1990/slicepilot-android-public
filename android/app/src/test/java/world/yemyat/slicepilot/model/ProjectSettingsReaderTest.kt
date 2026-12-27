@@ -2,6 +2,7 @@ package world.yemyat.slicepilot.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ProjectSettingsReaderTest {
@@ -103,5 +104,30 @@ class ProjectSettingsReaderTest {
             """{"raft_layers": "0", "brim_width": "4", "skirt_height": "0"}""",
         )
         assertEquals("brim", brim!!.adhesion)
+    }
+
+    @Test
+    fun layerHeightOnlyCountsForTheNozzleItWasChosenFor() {
+        val file = ProjectSettingsReader.parse("""{"layer_height": "0.28", "nozzle_diameter": ["0.4"]}""")!!
+        assertEquals(0.28f, file.layerHeightFor(0.4f))
+        assertNull(file.layerHeightFor(0.6f))
+        assertNull(file.layerHeightFor(0.2f))
+
+        // PrusaSlicer writes the nozzles as text, and with several of them the smallest one counts.
+        assertEquals(0.4f, ProjectSettingsReader.parse("""{"layer_height": "0.2", "nozzle_diameter": "0.6,0.4"}""")!!.nozzleDiameter)
+
+        // Without a nozzle in the file the height counts as long as this one can print it.
+        val anyNozzle = ProjectSettingsReader.parse("""{"layer_height": "0.2"}""")!!
+        assertEquals(0.2f, anyNozzle.layerHeightFor(0.4f))
+        assertNull(anyNozzle.layerHeightFor(0.2f))
+    }
+
+    @Test
+    fun numbersThatCannotBePrintedAreLeftOut() {
+        for (height in listOf("nan", "inf", "1e60", "0", "-0.2")) {
+            val file = ProjectSettingsReader.parse("""{"layer_height": "$height", "nozzle_diameter": ["nan", "0"], "wall_loops": "$height"}""")!!
+            assertNull(height, file.layerHeightFor(0.4f))
+            assertNull(height, file.nozzleDiameter)
+        }
     }
 }

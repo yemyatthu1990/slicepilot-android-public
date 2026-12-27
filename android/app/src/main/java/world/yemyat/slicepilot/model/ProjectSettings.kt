@@ -3,6 +3,7 @@ package world.yemyat.slicepilot.model
 import org.json.JSONObject
 import java.io.File
 import java.util.zip.ZipFile
+import kotlin.math.abs
 
 data class ProjectPrintSettings(
     val supportEnabled: Boolean? = null,
@@ -24,7 +25,14 @@ data class ProjectPrintSettings(
     val wallSpeed: Int? = null,
     val infillSpeed: Int? = null,
     val travelSpeed: Int? = null,
-)
+    val nozzleDiameter: Float? = null,
+) {
+    /** The file's layer height, unless it was chosen for another [nozzle]: the slicer leaves it out then, too (SlicePilotFileNozzle). */
+    fun layerHeightFor(nozzle: Float): Float? =
+        layerHeight?.takeIf {
+            it > 0f && LayerHeights.fits(it, nozzle) && (nozzleDiameter == null || abs(nozzleDiameter - nozzle) <= 0.05f)
+        }
+}
 
 object ProjectSettingsReader {
     private const val PROJECT_CONFIG = "Metadata/project_settings.config"
@@ -67,10 +75,15 @@ object ProjectSettingsReader {
         }
 
         fun float(vararg keys: String): Float? = str(*keys)?.let {
-            it.removeSuffix("%").removeSuffix("mm").trim().toFloatOrNull()
+            it.removeSuffix("%").removeSuffix("mm").trim().toFloatOrNull()?.takeIf { n -> n.isFinite() }
         }
 
         fun int(vararg keys: String): Int? = float(*keys)?.toInt()
+
+        // One for each nozzle of the printer. As in the slicer the smallest one counts.
+        val nozzles =
+            obj.optJSONArray("nozzle_diameter")?.let { list -> List(list.length()) { list.optString(it) } }
+                ?: str("nozzle_diameter")?.split(',').orEmpty()
 
         val supportType = str("support_type") ?: ""
         val supportStyleRaw = str("support_style") ?: ""
@@ -135,6 +148,7 @@ object ProjectSettingsReader {
             wallSpeed = int("outer_wall_speed", "inner_wall_speed"),
             infillSpeed = int("sparse_infill_speed"),
             travelSpeed = int("travel_speed"),
+            nozzleDiameter = nozzles.mapNotNull { it.trim().toFloatOrNull() }.filter { it.isFinite() && it > 0.05f }.minOrNull(),
         )
     }
 }

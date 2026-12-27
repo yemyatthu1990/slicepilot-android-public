@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
 import world.yemyat.slicepilot.AppStrings
 import world.yemyat.slicepilot.R
+import world.yemyat.slicepilot.model.LayerHeights
 
 /**
  * The per-print slicer settings, in one sheet.
@@ -76,6 +77,7 @@ fun AdvancedSettingsSheet(
     val spoolProfiles by vm.spoolProfileOverrides.collectAsStateWithLifecycle()
     val quality by vm.setupQuality.collectAsStateWithLifecycle()
     val customPresets by vm.customPresets.collectAsStateWithLifecycle()
+    val nozzle by vm.selectedNozzle.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var presetNameInput by remember { mutableStateOf("") }
@@ -318,7 +320,7 @@ fun AdvancedSettingsSheet(
             ) {
                 StepperRow(
                     label = stringResource(R.string.layer_height),
-                    options = LayerHeights,
+                    options = LayerHeights.forNozzle(nozzle.toFloatOrNull() ?: 0.4f),
                     current = config.layerHeight,
                     format = { mm(it) },
                 ) { vm.setLayerHeight(it) }
@@ -671,7 +673,6 @@ private fun resetOverrides(vm: AppViewModel) {
 // field, because the accepted values are a fixed ladder and a typed "0.175" is a typo generator.
 // The ranges are the ones the slice step used to draw with sliders (walls 1-6, shells 1-8,
 // speeds 20-300/20-400/50-600, support angle 10-80, Z 0.05-0.40), kept as rungs.
-private val LayerHeights = listOf(0.08f, 0.10f, 0.12f, 0.16f, 0.20f, 0.24f, 0.28f, 0.32f)
 private val ShellLayers = listOf(1, 2, 3, 4, 5, 6, 7, 8)
 private val WallLoops = listOf(1, 2, 3, 4, 5, 6)
 private val InfillPercents = listOf(3, 5, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100)

@@ -82,7 +82,15 @@ final class PrintSetupViewModel: ObservableObject {
     @Published private(set) var setupPlate: String
 
     /// `selectedNozzle` - the nozzle the chosen printer profile carries (Kotlin default `"0.4"`).
-    @Published private(set) var selectedNozzle: String
+    @Published private(set) var selectedNozzle: String {
+        didSet {
+            // A layer height picked for a wider nozzle goes when this one can't print it.
+            guard let nozzle = Float(selectedNozzle) else { return }
+            if [config, ownConfig].contains(where: { $0.layerHeight.map { !LayerHeights.fits($0, nozzle: nozzle) } ?? false }) {
+                mutate { $0.layerHeight = $0.layerHeight.flatMap { LayerHeights.fits($0, nozzle: nozzle) ? $0 : nil } }
+            }
+        }
+    }
 
     // MARK: - Multi-colour / AMS (AppViewModel.kt:2855-2870)
 
@@ -457,23 +465,21 @@ final class PrintSetupViewModel: ObservableObject {
     /// `setupProcessOptions()` - every preset the selected printer offers; the Process row's list.
     var setupProcessOptions: [String] { processProfiles }
 
-    /// `printSetupProcess(tier:procs:)` (AppViewModel.kt:3013) - the preset a slice uses for a tier:
-    /// the explicit Process pick when it still exists, otherwise the preset named after the tier
-    /// (Draft → "Draft", Quality → "Optimal", Standard → "Standard"), otherwise anything. One answer
-    /// serves the row, the Advanced sheet header, the slice and the print, so a label cannot disagree
-    /// with what gets sliced.
+    /// `printSetupProcess(tier:procs:)` (AppViewModel.kt) - the preset a slice uses for a tier:
+    /// the explicit Process pick when it still exists, otherwise the one `QualityTiers` finds for the
+    /// tier. One answer serves the row, the Advanced sheet header, the slice and the print, so a label
+    /// cannot disagree with what gets sliced.
     func printSetupProcess(tier: String? = nil, procs: [String]? = nil) -> String? {
         let tier = tier ?? setupQuality
         let procs = procs ?? setupProcessOptions
-        let word: String
-        switch tier {
-        case "Draft": word = "Draft"
-        case "Quality": word = "Optimal"
-        default: word = "Standard"
-        }
         if let picked = setupProcess, procs.contains(picked) { return picked }
-        if let byWord = procs.first(where: { $0.range(of: word, options: .caseInsensitive) != nil }) { return byWord }
-        return procs.first
+        let printer = config.printer ?? ""
+        return QualityTiers.pick(
+            tier: tier,
+            presets: procs,
+            makerDefault: Self.defaultProcess(for: printer),
+            nozzle: Float(selectedNozzle) ?? 0.4
+        )
     }
 
     /// `bedTypeForPlate(plate)` - the slicer's bed name for a plate surface.
@@ -860,7 +866,7 @@ final class PrintSetupViewModel: ObservableObject {
             offsetX = t.offsetX
             offsetY = t.offsetY
         }
-        let process = setupProcess ?? printSetupProcess(tier: setupQuality) ?? ""
+        let process = printSetupProcess(tier: setupQuality) ?? ""
         let overrides = buildSliceOverridesIni(printerName: set.printer)
 
         return await Task.detached(priority: .userInitiated) {
@@ -1060,14 +1066,14 @@ final class PrintSetupViewModel: ObservableObject {
         if let ps {
             cfg.supportEnabled = ps.supportEnabled ?? false
             cfg.supportStyle = ps.supportStyle ?? "grid"
-            cfg.layerHeight = ps.layerHeight
+            cfg.layerHeight = ps.layerHeight(for: Float(selectedNozzle) ?? 0.4)
             cfg.wallLoops = ps.wallLoops
             cfg.topShellLayers = ps.topShellLayers
             cfg.bottomShellLayers = ps.bottomShellLayers
             cfg.infillDensity = ps.infillDensity
             cfg.infillPattern = ps.infillPattern
             cfg.adhesion = ps.adhesion ?? "auto"
-            cfg.brimWidth = ps.brimWidth.map { Int($0) }
+            cfg.brimWidth = ps.brimWidth?.wholeNumber
             cfg.seamPosition = ps.seamPosition ?? "aligned"
             cfg.ironing = ps.ironing ?? false
             cfg.supportOnPlateOnly = ps.supportOnPlateOnly ?? false
@@ -1942,6 +1948,8 @@ final class PrintSetupViewModel: ObservableObject {
         let volume: PrintVolume?
         let extruderCount: Int
         var toolGcode: CosmosGcodeOverrides.ToolGcode?
+        /// The slicer preset the maker starts with.
+        var defaultProcess: String?
     }
 
     private static let bundledMachineMetadata: [String: BundledMachineMetadata] = {
@@ -2030,7 +2038,12 @@ final class PrintSetupViewModel: ObservableObject {
                     toolGcode = CosmosGcodeOverrides.ToolGcode(start: start, change: change)
                 }
                 result[normalizeProfileName(name)] =
-                    BundledMachineMetadata(volume: volume, extruderCount: extruders, toolGcode: toolGcode)
+                    BundledMachineMetadata(
+                        volume: volume,
+                        extruderCount: extruders,
+                        toolGcode: toolGcode,
+                        defaultProcess: resolve(name, key: "default_print_profile") as? String
+                    )
             }
         }
         return result
@@ -2040,6 +2053,10 @@ final class PrintSetupViewModel: ObservableObject {
     /// back to 256×256×256 in callers when unknown.
     static func printVolume(for profile: String) -> PrintVolume? {
         bundledMachineMetadata[Self.normalizeProfileName(profile)]?.volume
+    }
+
+    static func defaultProcess(for profile: String) -> String? {
+        bundledMachineMetadata[Self.normalizeProfileName(profile)]?.defaultProcess
     }
 
     /// Extruder / multi-material count from bundled machine metadata (e.g. 4 for Snapmaker U1 /
@@ -2379,7 +2396,7 @@ final class PrintSetupViewModel: ObservableObject {
     @Published private(set) var lastSliceOutputPath: String?
 
     func sliceFromSetup() {
-        let process = setupProcess ?? printSetupProcess(tier: setupQuality)
+        let process = printSetupProcess(tier: setupQuality)
         let selected = setupMaterial ?? printSetupMaterials.first
         if let selected {
             setupMaterial = selected

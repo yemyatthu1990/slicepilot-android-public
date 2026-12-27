@@ -25,6 +25,8 @@ object BundledProfileCatalog {
         val height: Float,
         val extruderCount: Int,
         val toolGcode: ToolGcode? = null,
+        /** The slicer preset the maker starts with. */
+        val defaultProcess: String? = null,
     ) {
         val volume: Triple<Float, Float, Float>?
             get() =
@@ -53,6 +55,11 @@ object BundledProfileCatalog {
         if (profileName.isBlank()) return 1
         return loadMetadata(context)[normalizeKey(profileName)]?.extruderCount ?: 1
     }
+
+    fun defaultProcessFor(
+        context: Context,
+        profileName: String,
+    ): String? = loadMetadata(context)[normalizeKey(profileName)]?.defaultProcess
 
     /** Null for several nozzles, for machines whose filament is changed by hand, and for Bambu's. */
     fun toolGcodeFor(
@@ -182,6 +189,7 @@ object BundledProfileCatalog {
                     height = if (hasBounds) height else 0f,
                     extruderCount = extruders,
                     toolGcode = if (loadsFilaments && start != null && change != null) ToolGcode(start, change) else null,
+                    defaultProcess = resolveOpt(name, "default_print_profile") as? String,
                 )
         }
         return out

@@ -27,6 +27,14 @@ public struct ProjectPrintSettings: Hashable, Sendable {
     public let wallSpeed: Int?
     public let infillSpeed: Int?
     public let travelSpeed: Int?
+    public let nozzleDiameter: Float?
+
+    /// The file's layer height, unless it was chosen for another nozzle: the slicer leaves it out then, too (SlicePilotFileNozzle).
+    public func layerHeight(for nozzle: Float) -> Float? {
+        guard let layerHeight, layerHeight > 0, LayerHeights.fits(layerHeight, nozzle: nozzle) else { return nil }
+        if let nozzleDiameter, abs(nozzleDiameter - nozzle) > 0.05 { return nil }
+        return layerHeight
+    }
 }
 
 public enum ProjectSettingsReader {
@@ -81,14 +89,14 @@ public enum ProjectSettingsReader {
                     .replacingOccurrences(of: "%", with: "")
                     .replacingOccurrences(of: "mm", with: "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                if let v = Float(cleaned) { return v }
+                if let v = Float(cleaned), v.isFinite { return v }
             }
             return nil
         }
 
         func int(_ keys: String...) -> Int? {
             for key in keys {
-                if let f = float(key) { return Int(f) }
+                if let f = float(key) { return f.wholeNumber }
             }
             return nil
         }
@@ -139,6 +147,10 @@ public enum ProjectSettingsReader {
             return nil
         }()
 
+        // One for each nozzle of the printer. As in the slicer the smallest one counts.
+        let nozzles = (obj["nozzle_diameter"] as? [Any])?.map { "\($0)" }
+            ?? str("nozzle_diameter")?.components(separatedBy: ",") ?? []
+
         let validSeams: Set<String> = ["aligned", "aligned_back", "nearest", "back", "random"]
         let rawSeam = str("seam_position")?.lowercased()
         let seam: String? = rawSeam.flatMap { validSeams.contains($0) ? $0 : nil }
@@ -162,7 +174,9 @@ public enum ProjectSettingsReader {
             supportZDistance: float("support_top_z_distance"),
             wallSpeed: int("outer_wall_speed", "inner_wall_speed"),
             infillSpeed: int("sparse_infill_speed"),
-            travelSpeed: int("travel_speed")
+            travelSpeed: int("travel_speed"),
+            nozzleDiameter: nozzles.compactMap { Float($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                .filter { $0.isFinite && $0 > 0.05 }.min()
         )
     }
 }

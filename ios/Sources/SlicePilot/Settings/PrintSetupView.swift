@@ -64,7 +64,7 @@ struct PrintSetupView: View {
         let multiColourActive = multiAssignments.count > 1
         let printerOptions = vm.setupPrinterOptions()
         let processOptions = vm.setupProcessOptions
-        let process = vm.setupProcess ?? vm.printSetupProcess(tier: vm.setupQuality, procs: processOptions)
+        let process = vm.printSetupProcess(tier: vm.setupQuality, procs: processOptions)
         let volume = PrintSetupViewModel.printVolume(for: vm.config.printer ?? "")
             ?? PrintVolume(width: 256, depth: 256, height: 256)
 
@@ -935,7 +935,7 @@ struct PrintSetupView: View {
 
     private func startLiveSlice() {
         guard let modelPath = vm.modelPath else { return }
-        let process = vm.setupProcess ?? vm.printSetupProcess(tier: vm.setupQuality) ?? ""
+        let process = vm.printSetupProcess(tier: vm.setupQuality) ?? ""
         let selected = vm.setupMaterial ?? vm.printSetupMaterials.first
         if let selected {
             vm.setSetupMaterial(selected)

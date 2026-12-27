@@ -307,7 +307,7 @@ struct AdvancedSettingsSheet: View {
                 ) {
                     StepperRow(
                         label: String(localized: "Layer height"),
-                        options: layerHeights,
+                        options: LayerHeights.forNozzle(Float(vm.selectedNozzle) ?? 0.4),
                         current: config.layerHeight,
                         format: formatMm,
                         onPick: { vm.setLayerHeight($0) }
@@ -597,7 +597,6 @@ private struct SavedPresetsStrip: View {
 
 // MARK: - Ladder constants (AdvancedSettings.kt:416-452)
 
-private let layerHeights: [Float] = [0.08, 0.10, 0.12, 0.16, 0.20, 0.24, 0.28, 0.32]
 private let shellLayers: [Int] = [1, 2, 3, 4, 5, 6, 7, 8]
 private let wallLoopsOptions: [Int] = [1, 2, 3, 4, 5, 6]
 private let infillPercents: [Int] = [3, 5, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100]

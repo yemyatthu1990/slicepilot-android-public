@@ -43,8 +43,10 @@ import world.yemyat.slicepilot.cloud.PairingCode
 import world.yemyat.slicepilot.cloud.PairingValues
 import world.yemyat.slicepilot.cloud.auth.CloudAuthResult
 import world.yemyat.slicepilot.cloud.auth.CloudSocialLogin
+import world.yemyat.slicepilot.model.BundledProfileCatalog
 import world.yemyat.slicepilot.model.GcodePreview
 import world.yemyat.slicepilot.model.GcodePreviewParser
+import world.yemyat.slicepilot.model.LayerHeights
 import world.yemyat.slicepilot.model.MeshData
 import world.yemyat.slicepilot.model.MeshDecimator
 import world.yemyat.slicepilot.model.ModelParser
@@ -57,6 +59,7 @@ import world.yemyat.slicepilot.model.PlateMesh
 import world.yemyat.slicepilot.model.PrinterProfileMatcher
 import world.yemyat.slicepilot.model.ProjectPrintSettings
 import world.yemyat.slicepilot.model.ProjectSettingsReader
+import world.yemyat.slicepilot.model.QualityTiers
 import world.yemyat.slicepilot.model.StlParser
 import world.yemyat.slicepilot.model.TextFont
 import world.yemyat.slicepilot.model.TextFit
@@ -4435,6 +4438,15 @@ class AppViewModel(
             refreshPrinters()
             ensureDemoModel()
         }
+        // A layer height picked for a wider nozzle goes when this one can't print it.
+        viewModelScope.launch {
+            _selectedNozzle.collect { size ->
+                val nozzle = size.toFloatOrNull() ?: return@collect
+                if (listOf(_config.value, ownConfig).any { it.layerHeight?.let { height -> !LayerHeights.fits(height, nozzle) } == true }) {
+                    updateConfig { it.copy(layerHeight = it.layerHeight?.takeIf { height -> LayerHeights.fits(height, nozzle) }) }
+                }
+            }
+        }
         viewModelScope.launch {
             mqtt.filaments.collect { live ->
                 if (live.isNotEmpty()) {
@@ -4869,24 +4881,22 @@ class AppViewModel(
 
     /**
      * The preset a slice uses for [tier]: the explicit pick from the Process row when it still
-     * applies, otherwise the preset named after the tier (Draft / Standard / Optimal). [procs] can
-     * be passed in when the caller already fetched the list for a dropdown, so one answer serves the
-     * row, the Advanced sheet header, the slice and the print, and a label cannot disagree with what
-     * gets sliced.
+     * applies, otherwise the one [QualityTiers] finds for the tier. [procs] can be passed in when the
+     * caller already fetched the list for a dropdown, so one answer serves the row, the Advanced
+     * sheet header, the slice and the print, and a label cannot disagree with what gets sliced.
      */
     fun printSetupProcess(
         tier: String,
         procs: List<String> = setupProcessOptions(),
     ): String? {
-        val word =
-            when (tier) {
-                "Draft" -> "Draft"
-                "Quality" -> "Optimal"
-                else -> "Standard"
-            }
+        val printer = _config.value.printer.orEmpty()
         return _setupProcess.value?.takeIf { it in procs }
-            ?: procs.firstOrNull { it.contains(word, true) }
-            ?: procs.firstOrNull()
+            ?: QualityTiers.pick(
+                tier,
+                procs,
+                BundledProfileCatalog.defaultProcessFor(context, printer),
+                _selectedNozzle.value.toFloatOrNull() ?: 0.4f,
+            )
     }
 
     fun bedTypeForPlate(plate: String): String =
@@ -5135,7 +5145,7 @@ class AppViewModel(
         val opts = printSetupMaterials()
         val selected = opts.firstOrNull { it.key == _setupMaterial.value } ?: opts.firstOrNull() ?: return false
         _setupMaterial.value = selected.key
-        val process = _setupProcess.value ?: printSetupProcess(_setupQuality.value) ?: return false
+        val process = printSetupProcess(_setupQuality.value) ?: return false
         updateConfig {
             it.copy(
                 filament = selected.profile,
@@ -5439,7 +5449,7 @@ class AppViewModel(
                 )
             }
 
-            val process = _setupProcess.value ?: printSetupProcess(tier = _setupQuality.value).orEmpty()
+            val process = printSetupProcess(tier = _setupQuality.value).orEmpty()
             val overrides =
                 buildString {
                     appendLine("enable_prime_tower=1")
@@ -6428,7 +6438,7 @@ class AppViewModel(
             ownConfig.copy(
                 supportEnabled = ps.supportEnabled ?: false,
                 supportStyle = ps.supportStyle ?: "grid",
-                layerHeight = ps.layerHeight,
+                layerHeight = ps.layerHeightFor(_selectedNozzle.value.toFloatOrNull() ?: 0.4f),
                 wallLoops = ps.wallLoops,
                 topShellLayers = ps.topShellLayers,
                 bottomShellLayers = ps.bottomShellLayers,
