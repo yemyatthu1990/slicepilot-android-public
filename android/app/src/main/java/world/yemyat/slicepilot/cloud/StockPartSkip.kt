@@ -195,16 +195,22 @@ object StockPartSkip {
     private val DEFINE = Regex("""NAME=(\S+)(?: CENTER=([\d.\-]+),([\d.\-]+))?(?: POLYGON=(\S+))?""")
     private val POINT = Regex("""\[([\d.\-]+),([\d.\-]+)]""")
 
-    /** The printer turns the names into capitals, so the app shows them the same way as on Klipper. */
+    /** The printer turns a-z in the names into capitals and leaves other letters alone, so the app does too. */
     private fun partOf(line: String): PrintObject? {
         val m = DEFINE.find(line) ?: return null
         val (name, x, y, outline) = m.destructured
         return PrintObject(
-            name.uppercase(),
+            String(name.map { if (it in 'a'..'z') it - 32 else it }.toCharArray()).recode(Charsets.ISO_8859_1, Charsets.UTF_8),
             if (x.isEmpty()) null else x.toFloat() to y.toFloat(),
             POINT.findAll(outline).map { it.groupValues[1].toFloat() to it.groupValues[2].toFloat() }.toList(),
         )
     }
+
+    /** The file is read and written as single bytes, but its names are UTF-8. */
+    private fun String.recode(
+        from: java.nio.charset.Charset,
+        to: java.nio.charset.Charset,
+    ) = String(toByteArray(from), to)
 
     /** Where the print is and how it is set, as far as a question has to put it back. */
     private class Walk {
@@ -362,7 +368,7 @@ object StockPartSkip {
                 remember(FINISH)
             }
             inState(CONFIRMED + i) {
-                line("EXCLUDE_OBJECT NAME=${part.name}")
+                line("EXCLUDE_OBJECT NAME=${part.name.recode(Charsets.UTF_8, Charsets.ISO_8859_1)}")
                 line("M104 S${plan.done}")
                 waitSeconds(8)
                 remember(FINISH)

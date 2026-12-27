@@ -148,7 +148,7 @@ fun SkipPartSheet(
             )
 
             if (slow && skipping != null) {
-                Text(stringResource(R.string.skip_part_takes_minutes), fontSize = 13.sp, color = LanternGold)
+                Text(stringResource(R.string.skip_part_takes_minutes), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (problem != null && problem.first !in status.excludedObjects) {
                 Text(problem.second, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)

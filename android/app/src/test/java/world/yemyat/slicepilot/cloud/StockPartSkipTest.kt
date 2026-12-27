@@ -339,6 +339,15 @@ class StockPartSkipTest {
         assertNull("not twice", StockPartSkip.addTo(file))
     }
 
+    @Test fun `keeps part names in other alphabets`() {
+        val file = sliced(parts = 2)
+        file.writeText(file.readText().replace("Part_id_0", "Größe_你好_id_0").replace("Part_id_1", "Крышка_вес_id_1"))
+        val names = listOf("GRößE_你好_ID_0_COPY_0", "Крышка_вес_ID_1_COPY_0")
+        assertEquals(names, StockPartSkip.addTo(file)!!.parts.map { it.name })
+        assertEquals(names, StockPartSkip.read(file)!!.parts.map { it.name })
+        assertEquals(names.toSet(), file.readLines().filter { it.startsWith("EXCLUDE_OBJECT NAME=") }.map { it.removePrefix("EXCLUDE_OBJECT NAME=") }.toSet())
+    }
+
     @Test fun `the preview shows the same print`() {
         val file = sliced(parts = 3)
         val before = GcodePreviewParser.parse(file)
