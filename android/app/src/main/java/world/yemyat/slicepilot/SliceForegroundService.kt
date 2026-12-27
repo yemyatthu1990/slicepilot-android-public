@@ -442,13 +442,13 @@ class SliceForegroundService : Service() {
         sliceJob =
             scope.launch {
                 // `start()` synchronously overwrites `_state.jobId` before `onStartCommand` runs,
-                // and `nativeCancel()` stops the previous worker asynchronously. Wait briefly for
-                // the prior native slice thread to unwind so `nativeSliceWithOverrides` never fails
-                // with "A slice is already running".
+                // and `nativeCancel()` stops the previous worker asynchronously. Wait for the prior
+                // native slice thread to unwind, which takes a big model many seconds, so
+                // `nativeSliceWithOverrides` never fails with "A slice is already running".
                 if (NativeLib.nativeIsRunning()) {
                     NativeLib.nativeCancel()
                     var waited = 0
-                    while (NativeLib.nativeIsRunning() && waited < 30) {
+                    while (NativeLib.nativeIsRunning() && waited < 600) {
                         delay(100)
                         waited++
                     }
@@ -656,6 +656,7 @@ class SliceForegroundService : Service() {
 
         var stats: GcodeStats? = null
         try {
+            if (_state.value.jobId != jobId) return
             _state.update { it.copy(status = getString(R.string.sys_parsing_stats), progress = 0.98f) }
             showProgressNotification(force = true)
             stats = GcodePreviewParser.parseStats(File(outPath))

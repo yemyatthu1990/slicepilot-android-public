@@ -47,6 +47,8 @@ final class SliceFlowViewModel: ObservableObject {
 
     private var pollTask: Task<Void, Never>?
     private var playTask: Task<Void, Never>?
+    /// Where the latest slice writes. Tells it from the one before, which may still be coming to its end.
+    private var sliceFolder: URL?
 
     private func resetPreviewControls(totalLayers: Int) {
         stopPlayback()
@@ -159,57 +161,71 @@ final class SliceFlowViewModel: ObservableObject {
         spoolCheck = nil
         phase = .slicing(progress: 0.02, stage: String(localized: "Loading model"))
 
-        SliceEngine.setModelTransform(modelTransform)
-        if let rows = partPoseRows, partCount > 1 {
-            SliceEngine.setPartPoses(rows, rowCount: partCount)
-        } else {
-            SliceEngine.setPartPoses([], rowCount: 0)
-        }
-        SliceEngine.setAllowModelShift(allowModelShift)
-
         let modelStem = URL(fileURLWithPath: modelPath).deletingPathExtension().lastPathComponent
         let several = !addedModels.isEmpty
-        // The history names a slice of one model after the model, and one of several after this file.
-        let outURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(several ? "\(plateTitle ?? modelStem).gcode" : "\(modelStem)_slicepilot.gcode")
-        try? FileManager.default.removeItem(at: outURL)
-
-        let started = SliceEngine.sliceWithFilaments(
-            modelPath: modelPath,
-            addedModels: addedModels,
-            fileFilaments: fileFilaments,
-            printerName: printerName,
-            filamentNames: filamentPlan.names,
-            processName: processName,
-            overridesIni: overridesIni,
-            multiColour: filamentPlan.multiColour,
-            outPath: outURL.path,
-            onProgress: { [weak self] _, text, percent in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    if case .slicing = self.phase {
-                        let frac = min(max(Double(percent) / 100.0, 0.0), 1.0)
-                        self.phase = .slicing(progress: frac, stage: text.isEmpty ? String(localized: "Slicing…") : SliceStageText.localize(text))
-                    }
-                }
-            }
-        )
-
-        guard started else {
-            let err = SliceEngine.lastError
-            phase = .failed(message: err.isEmpty ? String(localized: "Could not start slicer") : err)
-            return
+        // A slice that was stopped may still be reading its file, so each one gets a folder of its own.
+        let fm = FileManager.default
+        for old in (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+        where old.lastPathComponent.hasPrefix("slice-") {
+            try? fm.removeItem(at: old)
         }
+        let folder = fm.temporaryDirectory.appendingPathComponent("slice-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        sliceFolder = folder
+        // The history names a slice of one model after the model, and one of several after this file.
+        let outURL = folder.appendingPathComponent(several ? "\(plateTitle ?? modelStem).gcode" : "\(modelStem)_slicepilot.gcode")
 
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             ScreenAwake.begin()
             defer { ScreenAwake.end() }
+            // The engine takes one slice at a time, and one that was just stopped needs a moment to end.
+            if SliceEngine.isRunning { SliceEngine.cancel() }
+            while SliceEngine.isRunning {
+                if Task.isCancelled { return }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let self, !Task.isCancelled else { return }
+
+            SliceEngine.setModelTransform(modelTransform)
+            if let rows = partPoseRows, partCount > 1 {
+                SliceEngine.setPartPoses(rows, rowCount: partCount)
+            } else {
+                SliceEngine.setPartPoses([], rowCount: 0)
+            }
+            SliceEngine.setAllowModelShift(allowModelShift)
+
+            let started = SliceEngine.sliceWithFilaments(
+                modelPath: modelPath,
+                addedModels: addedModels,
+                fileFilaments: fileFilaments,
+                printerName: printerName,
+                filamentNames: filamentPlan.names,
+                processName: processName,
+                overridesIni: overridesIni,
+                multiColour: filamentPlan.multiColour,
+                outPath: outURL.path,
+                onProgress: { [weak self] _, text, percent in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.sliceFolder == folder else { return }
+                        if case .slicing = self.phase {
+                            let frac = min(max(Double(percent) / 100.0, 0.0), 1.0)
+                            self.phase = .slicing(progress: frac, stage: text.isEmpty ? String(localized: "Slicing…") : SliceStageText.localize(text))
+                        }
+                    }
+                }
+            )
+            guard started else {
+                let err = SliceEngine.lastError
+                self.phase = .failed(message: err.isEmpty ? String(localized: "Could not start slicer") : err)
+                return
+            }
+
             while SliceEngine.isRunning {
                 if Task.isCancelled { return }
                 try? await Task.sleep(for: .milliseconds(120))
             }
-            guard let self, !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return }
             let err = SliceEngine.lastError
             if !err.isEmpty {
                 self.phase = .failed(message: SliceErrorText.localize(err))
@@ -224,6 +240,8 @@ final class SliceFlowViewModel: ObservableObject {
                     }
                     return (stats, toolpath)
                 }.value
+                // Stopped while the file was read: this result isn't wanted, and the next slice may be on screen.
+                guard !Task.isCancelled else { return }
                 let total = max(1, max(parsed.0.layerCount ?? 1, parsed.1.layers.count))
                 self.resetPreviewControls(totalLayers: total)
                 // Automatically file every completed slice into the Files -> G-code history
