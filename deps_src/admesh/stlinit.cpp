@@ -300,15 +300,13 @@ static bool stl_read(stl_file *stl, FILE *fp, int first_facet, bool first, Impor
 		}
 #endif
 
-		// Write the facet into memory if none of facet vertices is NAN.
-		bool someone_is_nan = false;
-		for (size_t j = 0; j < 3; ++j) {
-			if (isnan(facet.vertex[j](0)) || isnan(facet.vertex[j](1)) || isnan(facet.vertex[j](2))) { 
-				someone_is_nan = true;
-				break; 
-			}
-		}
-		if(someone_is_nan)
+		// Write the facet into memory if all of its vertices are usable.
+		// SlicePilot: infinite and absurdly large ones are not either. The preview (preview_parse.cpp) leaves the same
+		// facets out, so the model on the screen is the one that gets sliced.
+		bool usable = true;
+		for (size_t j = 0; usable && j < 3; ++j)
+			usable = facet.vertex[j].allFinite() && facet.vertex[j].cwiseAbs().maxCoeff() <= 1e9f;
+		if (! usable)
             continue;
 
 		stl->facet_start[i] = facet;

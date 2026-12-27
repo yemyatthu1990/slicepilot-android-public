@@ -167,7 +167,8 @@ private:
 		// https://planetmath.org/goodhashtableprimes
 		static std::vector<uint32_t> primes{ 98317, 196613, 393241, 786433, 1572869, 3145739, 6291469, 12582917, 25165843, 50331653, 100663319, 201326611, 402653189, 805306457, 1610612741 };
 		// Find a prime number for 50% filling of the shared triangle edges in the mesh.
-		auto it = std::upper_bound(primes.begin(), primes.end(), nr_faces * 3 * 2 - 1);
+		// SlicePilot: no "- 1", it wrapped around for a mesh without faces and asked for the largest table, 13 GB.
+		auto it = std::upper_bound(primes.begin(), primes.end(), nr_faces * 3 * 2);
 		return (it == primes.end()) ? primes.back() : *it;
 	}
 

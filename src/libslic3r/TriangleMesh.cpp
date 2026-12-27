@@ -1360,6 +1360,12 @@ indexed_triangle_set its_convex_hull(const std::vector<Vec3f> &pts)
     std::vector<Vec3f>  dst_vertices;
     std::vector<Vec3i32>  dst_facets;
 
+    // SlicePilot: qhull crashes on "nan" instead of throwing.
+    if (std::any_of(pts.begin(), pts.end(), [](const Vec3f &pt) { return ! pt.allFinite(); })) {
+        BOOST_LOG_TRIVIAL(error) << "its_convex_hull: A coordinate is not a finite number";
+        return {};
+    }
+
     if (! pts.empty()) {
         // The qhull call:
         orgQhull::Qhull qhull;

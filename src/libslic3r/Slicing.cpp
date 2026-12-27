@@ -256,7 +256,9 @@ std::vector<coordf_t> layer_height_profile_from_ranges(
     for (t_layer_config_ranges::const_iterator it_range = layer_config_ranges.begin(); it_range != layer_config_ranges.end(); ++ it_range) {
         coordf_t lo = it_range->first.first;
         coordf_t hi = std::min(it_range->first.second, slicing_params.object_print_z_uncompensated_height());
-        coordf_t height = it_range->second.option("layer_height")->getFloat();
+        // SlicePilot: a file can have a range without a layer height, and reading it anyway crashed.
+        const ConfigOption *range_height = it_range->second.option("layer_height");
+        coordf_t height = range_height != nullptr ? range_height->getFloat() : slicing_params.layer_height;
         if (! ranges_non_overlapping.empty())
             // Trim current low with the last high.
             lo = std::max(lo, ranges_non_overlapping.back().first.second);
@@ -863,6 +865,9 @@ std::vector<coordf_t> generate_object_layers(
                 assert(height >= slicing_params.min_layer_height - EPSILON && height <= slicing_params.max_layer_height + EPSILON);
             }
         }
+        // SlicePilot: with a height of 0 from a damaged file this loop added layers until the memory was full.
+        if (! (height >= MIN_LAYER_HEIGHT))
+            height = MIN_LAYER_HEIGHT;
         slice_z = print_z + 0.5 * height;
         if (slice_z >= slicing_params.object_print_z_height())
             break;
