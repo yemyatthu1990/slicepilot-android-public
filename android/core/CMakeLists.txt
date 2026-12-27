@@ -5,6 +5,12 @@ project(slice_core CXX C)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# clang 18 (NDK r27, all of its versions) miscompiles "i < size ? v[i] : v[0]" inside a loop: its SLP vectorizer
+# compares only the lowest bit of i. ConfigOptionVector::get_at() is exactly that, so on a printer with one nozzle the
+# third colour read past the end of the nozzle list, and "avoid crossing walls" with supports crashed the app.
+# clang 19 (NDK r28) gets it right: this can go together with NDK r27.
+add_compile_options(-fno-slp-vectorize)
+
 get_filename_component(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 include_directories("${REPO_ROOT}/src" "${CMAKE_BINARY_DIR}/gen")
 set(LIBSLIC3R_DIR "${REPO_ROOT}/src/libslic3r")
