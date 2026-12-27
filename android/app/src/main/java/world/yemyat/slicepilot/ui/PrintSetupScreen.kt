@@ -369,8 +369,8 @@ fun PrintSetupScreen(vm: AppViewModel) {
     // bottom. It is pinned now, and it explains itself.
     val blockReason: String? =
         when {
-            model == null -> stringResource(R.string.ps_block_pick_model)
             modelError != null -> stringResource(R.string.ps_block_file_unreadable)
+            model == null -> stringResource(R.string.ps_block_pick_model)
             modelLoading || addingModel != null -> stringResource(R.string.ps_block_still_reading)
             printer == null && !profileOnly -> stringResource(R.string.ps_block_pick_printer)
             !multiColourActive && material == null -> stringResource(R.string.ps_block_pick_material)
@@ -445,17 +445,18 @@ fun PrintSetupScreen(vm: AppViewModel) {
                     }
                 }
                 val loadErr = modelError
-                if (model == null) {
-                    Text(
-                        stringResource(R.string.no_file_selected_yet_pick_one_from_home_or_the_f),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else if (loadErr != null) {
+                if (loadErr != null) {
+                    // A file that can't be read leaves the plate empty, so this comes before "no file selected".
                     Text(
                         stringResource(R.string.ps_file_unreadable_detail, "${loadErr.code} ${loadErr.message}"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
+                    )
+                } else if (model == null) {
+                    Text(
+                        stringResource(R.string.no_file_selected_yet_pick_one_from_home_or_the_f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else if (mesh == null && modelLoading) {
                     val progress = vm.modelLoadProgress.collectAsStateWithLifecycle().value
