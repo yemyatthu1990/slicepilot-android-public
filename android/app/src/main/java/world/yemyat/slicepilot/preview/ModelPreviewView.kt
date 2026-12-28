@@ -857,19 +857,25 @@ class ModelPreviewView(
         val k = palette?.size ?: 0
         val useMultiColor = k > 0 && ext != null && ext.size * 3 == mesh.indices.size
         val poses = posesForMesh(mesh)
+        val picked = k > 0 && mesh.parts.any { it.filament != null }
 
         if (poses != null) {
             scene.modelGroups = null
-            if (useMultiColor && palette != null && ext != null) {
-                val ordered = mesh.indices.copyOf()
+            if ((useMultiColor || picked) && palette != null) {
+                val own = ext.takeIf { useMultiColor }
+                val ordered = if (own != null) mesh.indices.copyOf() else mesh.indices
                 val draws = ArrayList<ModelPartDraw>(mesh.parts.size * 2)
                 // Copies draw the same triangles as their source, so each range is sorted once.
                 val startsByRange = HashMap<Int, IntArray>()
                 mesh.parts.forEachIndexed { index, part ->
                     if (index in partsSkipped || part.indexCount <= 0) return@forEachIndexed
+                    // One filament for the whole piece: the one picked for it, or the only one there is.
+                    val single = if (own == null) part.filament ?: 0 else part.filament
                     val starts =
-                        startsByRange.getOrPut(part.indexOffset) {
-                            sortByFilament(mesh.indices, ext, part.indexOffset, part.indexCount, k, ordered)
+                        own?.let {
+                            startsByRange.getOrPut(part.indexOffset) {
+                                sortByFilament(mesh.indices, it, part.indexOffset, part.indexCount, k, ordered)
+                            }
                         }
                     val pose = poses[index]
                     val matrix =
@@ -892,6 +898,18 @@ class ModelPreviewView(
                         } else {
                             null
                         }
+                    if (single != null || starts == null) {
+                        draws.add(
+                            ModelPartDraw(
+                                indexOffset = part.indexOffset,
+                                indexCount = part.indexCount,
+                                matrix = matrix,
+                                color = palette[(single ?: 0).coerceIn(0, k - 1)],
+                                outlineMatrix = outline,
+                            ),
+                        )
+                        return@forEachIndexed
+                    }
                     for (f in 0 until k) {
                         val count = starts[f + 1] - starts[f]
                         if (count <= 0) continue
@@ -906,7 +924,7 @@ class ModelPreviewView(
                         )
                     }
                 }
-                scene.model = MeshGeometry(verts, ordered)
+                if (scene.model?.indices !== ordered) scene.model = MeshGeometry(verts, ordered)
                 scene.partDraws = draws
             } else {
                 if (scene.model?.indices !== mesh.indices) {

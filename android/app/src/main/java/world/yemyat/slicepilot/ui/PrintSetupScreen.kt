@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -167,6 +168,8 @@ fun PrintSetupScreen(vm: AppViewModel) {
     val selectedPart by vm.selectedPart.collectAsStateWithLifecycle()
     val modelPlates by vm.modelPlates.collectAsStateWithLifecycle()
     val selectedPlateIndex by vm.selectedPlateIndex.collectAsStateWithLifecycle()
+    val partColourChoices =
+        remember(multiAssignments, reportedTrays, materials, material, amsCapable, config.filamentTrayId) { vm.partColourChoices() }
     // Which colours each piece and each plate prints in (0-based filament indices), so a
     // multi-colour file says what lands where instead of only showing it on the 3D plate.
     val partFilaments = remember(mesh) { mesh?.filamentsPerPart() }
@@ -584,6 +587,25 @@ fun PrintSetupScreen(vm: AppViewModel) {
                         onPose = { fullscreenTool = FullscreenTool.MOVE },
                         onManage = { showPartsSheet = true },
                     )
+                    if (partColourChoices.isNotEmpty() && !modelLoading) {
+                        val part = selectedPart.coerceIn(0, partNames.lastIndex)
+                        val printsIn = partFilaments?.getOrNull(part)
+                        PartColourRow(
+                            choices = partColourChoices,
+                            selected =
+                                when {
+                                    multiColourActive -> (printsIn ?: listOf(0)).singleOrNull()?.let { multiAssignments.getOrNull(it)?.slot }
+                                    else ->
+                                        materials
+                                            .firstOrNull { it.key == material }
+                                            ?.let { FilamentSlot(it.canvasId ?: 0, it.trayId ?: config.filamentTrayId ?: 0) }
+                                },
+                            // The way back for a part that comes in several colours, or in another one.
+                            canReset = multiColourActive && mesh?.parts?.getOrNull(part)?.filament != null,
+                            onSelect = { vm.setPartColour(part, it) },
+                            onReset = { vm.setPartColour(part, null) },
+                        )
+                    }
                 }
             }
         }
@@ -1751,6 +1773,75 @@ private fun InlinePartsStrip(
     }
 }
 
+/** The spools the selected part can print with. The one it does print with has a gold ring. */
+@Composable
+private fun PartColourRow(
+    choices: List<SpoolChoice>,
+    selected: FilamentSlot?,
+    canReset: Boolean,
+    onSelect: (SpoolChoice) -> Unit,
+    onReset: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val multiCanvas = choices.map { it.slot.canvasId }.distinct().size > 1
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BrandSectionLabel(stringResource(R.string.ps_part_colour), modifier = Modifier.weight(1f))
+            if (canReset) {
+                TextButton(
+                    onClick = onReset,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(40.dp),
+                ) {
+                    Text(stringResource(R.string.ps_part_colour_reset), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            choices.forEach { choice ->
+                val isSelected = choice.slot == selected
+                Row(
+                    modifier =
+                        Modifier
+                            .heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isSelected) scheme.secondaryContainer else scheme.surfaceVariant.copy(alpha = 0.55f))
+                            .border(
+                                if (isSelected) 1.5.dp else 1.dp,
+                                if (isSelected) LanternGold else LanternGold.copy(alpha = 0.16f),
+                                RoundedCornerShape(10.dp),
+                            ).selectable(selected = isSelected, role = Role.RadioButton) { onSelect(choice) }
+                            .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(filamentColor(choice.colorHex) ?: scheme.primary)
+                            .border(1.dp, scheme.outline.copy(alpha = 0.45f), CircleShape),
+                    )
+                    Text(
+                        "${MultiColourMapping.formatSlotTag(choice.slot, multiCanvas)} \u00b7 ${choice.type}",
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
 /**
  * Full checklist for multi-part models (bulk All/None, dimensions per part, Auto-arrange, and
  * direct jump into 3D Pose for any part).
@@ -1910,18 +2001,23 @@ private fun AmsFilamentMapSection(
     val visibleRows = remember(assignments) { assignments.filter { it.used }.ifEmpty { assignments } }
 
     Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-        Row(
+        // Like the parts' header: the button gets a line of its own where the words are too long for one.
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            BrandSectionLabel(stringResource(R.string.ps_ams_filament_map))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                pluralStringResource(R.plurals.ps_colours_count_suffix, visibleRows.size, visibleRows.size),
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
+            Row(
+                modifier = Modifier.align(Alignment.CenterVertically),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                BrandSectionLabel(stringResource(R.string.ps_ams_filament_map))
+                Text(
+                    pluralStringResource(R.plurals.ps_colours_count_suffix, visibleRows.size, visibleRows.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
             if (hasCustomMapping && reportedTrays.isNotEmpty()) {
                 TextButton(
                     onClick = onAutoMatch,

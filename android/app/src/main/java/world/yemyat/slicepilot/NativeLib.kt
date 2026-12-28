@@ -203,8 +203,8 @@ object NativeLib {
 
     /**
      * [addedModels] are the files the user put on the plate next to [modelPath]; their parts follow its parts in the
-     * pose rows, file by file. Every file has a filament list of its own, so with more than one on the plate
-     * [fileFilaments] says for each, [modelPath] first, which of the print's filaments each of its filaments is
+     * pose rows, file by file. Every file has a filament list of its own, so with more than one on the plate,
+     * or a colour picked for a part, [fileFilaments] says for each, [modelPath] first, which of the print's filaments each of its filaments is
      * (both counted from 0).
      */
     external fun nativeSliceWithOverrides(
@@ -235,19 +235,20 @@ object NativeLib {
     )
 
     /**
-     * Per-piece placement: one flat array holding a row of thirteen floats per piece, in the
+     * Per-piece placement: one flat array holding a row of fourteen floats per piece, in the
      * order the parser reported them and followed by the copies made on the plate -
-     * `[rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, scaleX, scaleY, scaleZ, print, copyOf]` -
+     * `[rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, scaleX, scaleY, scaleZ, print, copyOf, filament]` -
      * degrees, 0/1 flags, offset in mm relative to the bed centre, scale factors, 1 to print
-     * the piece / 0 to leave it off the plate, and the row of the file's piece a copy repeats
-     * (-1 for the file's own). [rowCount] is the number of rows packed in [poses].
+     * the piece / 0 to leave it off the plate, the row of the file's piece a copy repeats
+     * (-1 for the file's own), and the filament picked for the piece, counted from 1 (0 for the
+     * colours the file has; only a multi-colour slice looks at it). [rowCount] is the number of rows packed in [poses].
      *
      * The slicer applies one pose per object instead of moving the whole model as a unit,
      * which is what makes "print only this model out of the 3MF", "resize one piece", and
      * "slide the two models together so they fit the plate" possible: all are placement data,
      * not a re-mesh.
      *
-     * A null array, a size that is not rowCount * 13, or a rowCount that does not match the
+     * A null array, a size that is not rowCount * 14, or a rowCount that does not match the
      * number of objects in the model clears the poses, and the file is placed by
      * [nativeSetModelTransform] alone, exactly as before pieces existed. Above 512 rows the
      * same fallback applies rather than placing part of the model from stale data. With copies

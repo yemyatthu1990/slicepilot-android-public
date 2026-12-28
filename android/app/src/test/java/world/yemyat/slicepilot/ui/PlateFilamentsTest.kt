@@ -55,6 +55,7 @@ class PlateFilamentsTest {
         val plate = PlateFilaments(files)
         assertNull(plate.info)
         assertEquals(listOf(null, null), plate.sources(files).map { it.triExtruders })
+        assertEquals(listOf(listOf(0), listOf(0)), places(plate))
     }
 
     @Test

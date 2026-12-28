@@ -77,7 +77,10 @@ class PlateFilaments(
     /** The filaments of the print, or null when no file says anything about them. */
     val info: ModelFilamentInfo?
 
-    /** For each file, where in [info] each of its own filaments is, counted from 0. */
+    /**
+     * For each file, where in [info] each of its own filaments is, counted from 0. Files without colours print
+     * in the first one, whatever number they give it.
+     */
     val places: List<IntArray>
 
     private val coloured: Boolean
@@ -88,7 +91,7 @@ class PlateFilaments(
         coloured = lead >= 0
         if (files.size < 2 || !coloured) {
             info = infos.firstNotNullOfOrNull { it }
-            places = infos.map { own -> IntArray(own?.filaments?.size ?: 0) { it } }
+            places = infos.map { own -> IntArray((own?.filaments?.size ?: 0).coerceAtLeast(1)) { if (coloured) it else 0 } }
         } else {
             val list = infos[lead]!!.filaments.toMutableList()
             val first = list.indexOfFirst { it.used }.coerceAtLeast(0)
@@ -175,15 +178,17 @@ class PlateFilaments(
         return IntArray(triangles) { t -> (places.getOrNull((own?.get(t) ?: 1) - 1) ?: places[0]) + 1 }
     }
 
-    private fun ModelFilament.matches(other: ModelFilament): Boolean =
-        type.trim().equals(other.type.trim(), ignoreCase = true) && colorHex.equals(other.colorHex, ignoreCase = true)
-
-    private fun ModelFilament.distanceTo(other: ModelFilament): Long =
-        MultiColourMapping.colorDistanceSq(colorHex, other.colorHex) +
-            if (MultiColourMapping.typesCompatible(type, other.type)) 0L else 1_000_000L
-
-    private companion object {
+    companion object {
         /** The slicer has no more than this many (EnforcerBlockerType::ExtruderMax). */
         const val MAX_FILAMENTS = 32
     }
 }
+
+/** The same material in the same colour. */
+internal fun ModelFilament.matches(other: ModelFilament): Boolean =
+    type.trim().equals(other.type.trim(), ignoreCase = true) && colorHex.equals(other.colorHex, ignoreCase = true)
+
+/** How far off [other] would be in place of this one. */
+internal fun ModelFilament.distanceTo(other: ModelFilament): Long =
+    MultiColourMapping.colorDistanceSq(colorHex, other.colorHex) +
+        if (MultiColourMapping.typesCompatible(type, other.type)) 0L else 1_000_000L

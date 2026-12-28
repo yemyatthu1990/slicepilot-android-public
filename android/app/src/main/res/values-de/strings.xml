@@ -847,6 +847,8 @@
     <string name="ps_spool">Spule</string>
     <string name="ps_slot_n_type">Slot %1$d · %2$s</string>
     <string name="ps_colour_n">Farbe %1$d</string>
+    <string name="ps_part_colour">Farbe des Teils</string>
+    <string name="ps_part_colour_reset">Farbe zurücksetzen</string>
     <string name="ps_not_on_plate">%1$s · nicht auf %2$s</string>
     <string name="ps_slot_filament_profile">Filamentprofil %1$s</string>
     <string name="ps_part_cant_pose">%1$s kann nicht so ausgerichtet werden</string>

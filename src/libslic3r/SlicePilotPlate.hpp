@@ -101,23 +101,29 @@ inline void slicepilot_renumber_filaments(Model &model, const std::vector<int> &
     }
 }
 
-// Everything in the print's first filament: the colours are switched off.
-inline void slicepilot_use_first_filament(Model &model)
+// Prints all of an object in one of the print's filaments, counted from 1, whatever the file says about its parts, its
+// paint and its height ranges.
+inline void slicepilot_use_filament(ModelObject &object, int filament)
 {
     auto forget = [](ModelConfig &config) {
         for (const std::string &key : slicepilot_filament_keys())
             config.erase(key);
     };
-    for (ModelObject *object : model.objects) {
-        forget(object->config);
-        object->config.set_key_value("extruder", new ConfigOptionInt(1));
-        for (auto &range : object->layer_config_ranges)
-            forget(range.second);
-        for (ModelVolume *volume : object->volumes) {
-            forget(volume->config);
-            volume->mmu_segmentation_facets.reset();
-        }
+    forget(object.config);
+    object.config.set_key_value("extruder", new ConfigOptionInt(filament));
+    for (auto &range : object.layer_config_ranges)
+        forget(range.second);
+    for (ModelVolume *volume : object.volumes) {
+        forget(volume->config);
+        volume->mmu_segmentation_facets.reset();
     }
+}
+
+// Everything in the print's first filament: the colours are switched off.
+inline void slicepilot_use_first_filament(Model &model)
+{
+    for (ModelObject *object : model.objects)
+        slicepilot_use_filament(*object, 1);
 }
 
 // Print settings that only make sense with the nozzle size they were chosen for.

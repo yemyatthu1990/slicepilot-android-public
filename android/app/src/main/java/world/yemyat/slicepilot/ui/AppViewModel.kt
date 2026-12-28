@@ -870,7 +870,7 @@ class AppViewModel(
         if (next.parts.size < 2) {
             val pose = left.first()
             setModelTransform(if (partsUserPlaced) pose else pose.copy(offsetX = 0f, offsetY = 0f))
-            _mesh.value = next
+            showWithColours(next)
             clearPartPoses()
             moveTextStamps { -1 }
             return
@@ -878,7 +878,7 @@ class AppViewModel(
         // The one before it in line, so "-" after "-" walks back through the copies.
         val selected = if (_selectedPart.value == index) family[family.indexOf(index) - 1] else _selectedPart.value
         _partsSkipped.value = _partsSkipped.value.mapNotNullTo(HashSet(), ::moved)
-        _mesh.value = next
+        showWithColours(next)
         val printed = printedParts(next)
         _partPoses.value =
             if (!partsUserPlaced && PartCopies.areLoose(next.parts, printed)) {
@@ -4843,13 +4843,20 @@ class AppViewModel(
     fun activeMultiColourAssignments(): List<ResolvedFilamentAssignment> {
         val info = _modelFilamentInfo.value ?: return emptyList()
         if (!info.isMultiColour || !_multiColourEnabled.value || !amsCapablePrinter()) return emptyList()
+        return assignments(info, _amsSlotOverrides.value)
+    }
+
+    private fun assignments(
+        info: ModelFilamentInfo,
+        overrides: Map<Int, FilamentSlot>,
+    ): List<ResolvedFilamentAssignment> {
         val compatible = parseJsonStringArray(NativeLib.nativeGetCompatibleFilaments())
         val fallback = _config.value.filament ?: compatible.firstOrNull().orEmpty()
         return MultiColourMapping.resolveAssignments(
             modelFilaments = info.filaments,
             reportedTrays = reportedPrinterTrays(),
             compatiblePresets = compatible,
-            overrides = _amsSlotOverrides.value,
+            overrides = overrides,
             fallbackPreset = fallback,
             trayProfileOverride = { tray ->
                 _spoolProfileOverrides.value[spoolProfileKey(tray.trayId, tray.canvasId, tray.type.ifBlank { tray.name })]
@@ -4877,6 +4884,107 @@ class AppViewModel(
     fun autoMatchAmsSlots() {
         _amsSlotOverrides.value = emptyMap()
         EventNotifier.trackEvent("ams_slots_auto_matched")
+    }
+
+    // ---- A colour for a single part ----
+
+    /** The spools [setPartColour] can pick from; empty when the printer prints everything from one. */
+    fun partColourChoices(): List<SpoolChoice> {
+        if (!amsCapablePrinter()) return emptyList()
+        val trays = reportedPrinterTrays()
+        val assigned = activeMultiColourAssignments().filter { it.used }
+        val material = setupMaterialFilament()
+        val slots = MultiColourMapping.availableSlots(trays)
+        if (slots.size < 2) return emptyList()
+        return slots.mapIndexed { i, slot ->
+            val tray = trays.firstOrNull { it.canvasId == slot.canvasId && it.trayId == slot.trayId }
+            // A printer that doesn't tell what is loaded: what prints from the spool says its colour.
+            val known =
+                if (assigned.isEmpty()) {
+                    material.filament.colorHex.takeIf { slot == material.slot }
+                } else {
+                    assigned.firstOrNull { it.slot == slot }?.spoolColorHex
+                }
+            SpoolChoice(
+                slot = slot,
+                type = tray?.let { it.type.ifBlank { it.name } }?.ifBlank { null } ?: material.filament.type,
+                colorHex =
+                    MultiColourMapping.normalizeHex(tray?.colorHex)
+                        ?: known
+                        ?: MultiColourMapping.FALLBACK_PALETTE[i % MultiColourMapping.FALLBACK_PALETTE.size],
+            )
+        }
+    }
+
+    /** The spool a plate without colours prints from. */
+    private fun setupMaterialFilament(): PartColours.Material {
+        val options = printSetupMaterials()
+        val material = options.firstOrNull { it.key == _setupMaterial.value } ?: options.firstOrNull()
+        val cfg = _config.value
+        return PartColours.Material(
+            filament =
+                ModelFilament(
+                    index = 0,
+                    type = material?.spoolType ?: material?.label ?: "PLA",
+                    colorHex = MultiColourMapping.normalizeHex(material?.colorHex) ?: "#26A69A",
+                    preset = material?.profile.orEmpty(),
+                ),
+            slot = FilamentSlot(material?.canvasId ?: cfg.filamentCanvasId ?: 0, material?.trayId ?: cfg.filamentTrayId ?: 0),
+        )
+    }
+
+    /** The filaments raised text prints in, where it has one of its own. */
+    private fun textFilaments(): Set<Int> =
+        _textStamps.value.filter { !it.isEngrave && it.extruder > 0 }.mapTo(HashSet()) { it.extruder - 1 }
+
+    /** Shows [mesh], the plate with a copy less, and forgets the colours only that one had. */
+    private fun showWithColours(mesh: MeshData) {
+        val info = _modelFilamentInfo.value
+        val last = mesh.parts.singleOrNull()?.filament?.let { filament -> _amsSlotOverrides.value[filament] }
+        if (_mesh.value?.parts?.any { it.filament != null } == true && info != null) {
+            val files = PlateFilaments(_plateFiles.value).info
+            val next = PartColours.settled(PlateColours(mesh, info, _amsSlotOverrides.value), files, textFilaments())
+            _amsSlotOverrides.value = next.slots
+            _modelFilamentInfo.value = next.info
+            _mesh.value = next.mesh
+            // The one model left keeps its spool: that is the material now.
+            printSetupMaterials()
+                .firstOrNull { last != null && it.canvasId == last.canvasId && it.trayId == last.trayId }
+                ?.let { setSetupMaterial(it.key) }
+        } else {
+            _mesh.value = mesh
+        }
+    }
+
+    /** Print part [index] from [spool], or in the colours its file has when that is null. */
+    fun setPartColour(
+        index: Int,
+        spool: SpoolChoice?,
+    ) {
+        val mesh = _mesh.value ?: return
+        if (mesh.parts.size < 2 || index !in mesh.parts.indices || _modelLoading.value) return
+        val files = PlateFilaments(_plateFiles.value).info
+        val now = PlateColours(mesh, _modelFilamentInfo.value, _amsSlotOverrides.value)
+        val next =
+            if (spool == null) {
+                PartColours.reset(now, index, files, textFilaments())
+            } else {
+                PartColours.pick(now, index, spool, files, setupMaterialFilament(), textFilaments()) { plate ->
+                    assignments(plate.info!!, plate.slots).map { it.slot }
+                } ?: return
+            }
+        if (spool != null) _multiColourEnabled.value = true
+        _amsSlotOverrides.value = next.slots
+        _modelFilamentInfo.value = next.info
+        _mesh.value = next.mesh
+        EventNotifier.trackEvent(
+            "part_colour_picked",
+            mapOf(
+                "own" to (spool == null),
+                "parts" to mesh.parts.size,
+                "filaments" to (next.info?.usedFilaments?.size ?: 1),
+            ),
+        )
     }
 
     fun friendlyMaterial(profile: String): String = profile.removePrefix("Elegoo ").substringBefore(" @").ifBlank { profile }
@@ -6215,7 +6323,16 @@ class AppViewModel(
         change: PlateMesh.Change,
     ) {
         val (plateW, plateH) = plateSize()
-        val parts = change.mesh.parts
+        val (colours, filamentNow) =
+            PartColours.afterChange(
+                was = PlateColours(before, _modelFilamentInfo.value, _amsSlotOverrides.value),
+                mesh = change.mesh,
+                before = PlateFilaments(files.dropLast(1)),
+                after = filaments,
+                material = setupMaterialFilament(),
+                text = textFilaments(),
+            ) { it }
+        val parts = colours.mesh.parts
         val own = parts.indices.filter { parts[it].file == files.lastIndex }
         // Of a file with several build plates the first one, as when it is opened on its own.
         val firstPlate = files.last().plates.takeIf { it.size > 1 }?.firstOrNull { it.partIndices.isNotEmpty() }
@@ -6246,7 +6363,9 @@ class AppViewModel(
         val wasMultiColour = _modelFilamentInfo.value?.isMultiColour == true
         forgetSlice()
         _plateFiles.value = files
-        _mesh.value = change.mesh
+        _amsSlotOverrides.value = colours.slots
+        _modelFilamentInfo.value = colours.info
+        _mesh.value = colours.mesh
         _partPoses.value = placed ?: laidOut
         _partsSkipped.value = skipped + if (placed != null) own - added else own
         // Packed again for lack of a free spot: the layout is the app's from here on.
@@ -6259,9 +6378,9 @@ class AppViewModel(
                 val kept = plate.partIndices.mapNotNullTo(HashSet()) { change.moved.getOrNull(it) }
                 plate.copy(partIndices = if (i == activePlate) kept + added else kept)
             }
-        _modelFilamentInfo.value = filaments.info
-        if (!wasMultiColour && filaments.info?.isMultiColour == true) _multiColourEnabled.value = amsCapablePrinter()
+        if (!wasMultiColour && colours.info?.isMultiColour == true) _multiColourEnabled.value = amsCapablePrinter()
         if (wasOnePiece) moveTextStamps { 0 } else renumberTextStamps(change.moved)
+        renumberTextFilaments(filamentNow)
         if (placed == null) {
             plateReport = plateReport.copy(noRoom = plateReport.noRoom + files.last().title)
         }
@@ -6272,7 +6391,7 @@ class AppViewModel(
                 "models" to files.size,
                 "parts" to parts.size,
                 "fits" to (placed != null),
-                "multi_colour" to (filaments.info?.isMultiColour == true),
+                "multi_colour" to (colours.info?.isMultiColour == true),
             ),
         )
     }
@@ -6321,7 +6440,16 @@ class AppViewModel(
     ) {
         val (plateW, plateH) = plateSize()
         val left = before.filterIndexed { i, _ -> i != index }
-        val parts = change.mesh.partsForRendering
+        val (colours, filamentNow) =
+            PartColours.afterChange(
+                was = PlateColours(change.mesh, _modelFilamentInfo.value, _amsSlotOverrides.value),
+                mesh = change.mesh,
+                before = PlateFilaments(before),
+                after = filaments,
+                material = setupMaterialFilament(),
+                text = textFilaments(),
+            ) { PartCopies.indexAfterRemoval(it, index) }
+        val parts = colours.mesh.partsForRendering
 
         fun moved(part: Int): Int? = change.moved.getOrNull(part)
 
@@ -6345,7 +6473,9 @@ class AppViewModel(
         forgetSlice()
         modelPath = left.first().path
         _plateFiles.value = left
-        _mesh.value = change.mesh
+        _amsSlotOverrides.value = colours.slots
+        _modelFilamentInfo.value = colours.info
+        _mesh.value = colours.mesh
         if (parts.size < 2) {
             val pose = poses?.single() ?: world.yemyat.slicepilot.preview.ModelTransform()
             setModelTransform(if (partsUserPlaced) pose else pose.copy(offsetX = 0f, offsetY = 0f))
@@ -6372,16 +6502,17 @@ class AppViewModel(
             renumberTextStamps(change.moved)
         }
 
-        val filamentNow = PlateFilaments(before).movedTo(filaments) { PartCopies.indexAfterRemoval(it, index) }
-        _modelFilamentInfo.value = filaments.info
-        _amsSlotOverrides.value =
-            _amsSlotOverrides.value.mapNotNull { (filament, slot) -> filamentNow[filament]?.let { it to slot } }.toMap()
-        _textStamps.value =
-            _textStamps.value.map { if (it.extruder > 0) it.copy(extruder = (filamentNow[it.extruder - 1] ?: -1) + 1) else it }
+        renumberTextFilaments(filamentNow)
         val path = before[index].path
         // Its next build plate may be waiting to be printed.
         if (path != _nextPlateAfterPrint.value?.modelPath) deleteImported(path)
         EventNotifier.trackEvent("model_removed_from_plate", mapOf("models" to left.size, "parts" to parts.size))
+    }
+
+    /** Keep raised text in its filament after they were numbered anew: [now] has the number each has. */
+    private fun renumberTextFilaments(now: Map<Int, Int>) {
+        _textStamps.value =
+            _textStamps.value.map { if (it.extruder > 0) it.copy(extruder = (now[it.extruder - 1] ?: -1) + 1) else it }
     }
 
     /** Width and depth of the printer's plate, as print setup shows it. */
@@ -6844,7 +6975,12 @@ class AppViewModel(
                 partPoseRows = partPoseRows(),
                 partPoseCount = _partPoses.value?.size ?: 0,
                 addedModels = plateFiles.drop(1).map { it.path },
-                fileFilaments = if (plateFiles.size > 1 && multiColourActive) PlateFilaments(plateFiles).places else emptyList(),
+                fileFilaments =
+                    if (multiColourActive && (plateFiles.size > 1 || _mesh.value?.parts?.any { it.filament != null } == true)) {
+                        PlateFilaments(plateFiles).places
+                    } else {
+                        emptyList()
+                    },
                 allowModelShift = allowModelShift(),
                 partSkip =
                     slicesForCc2(printer) &&

@@ -63,7 +63,7 @@ object MultiColourMapping {
     private const val PREF_SEPARATOR = ','
     private const val CANVAS_SEPARATOR = ':'
 
-    private val FALLBACK_PALETTE =
+    internal val FALLBACK_PALETTE =
         listOf("#E53935", "#1E88E5", "#43A047", "#FDD835", "#8E24AA", "#FB8C00", "#00ACC1", "#F5F5F5")
 
     fun parseInspectJson(

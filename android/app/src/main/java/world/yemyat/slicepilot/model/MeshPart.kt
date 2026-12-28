@@ -40,6 +40,8 @@ data class MeshPart(
     val copyOf: Int? = null,
     /** Which of the files on the plate the part comes from, counted from 0 (see [PlateMesh]). */
     val file: Int = 0,
+    /** The filament of the print, counted from 0, the user picked for the part. Null for the file's own colours. */
+    val filament: Int? = null,
 ) {
     val halfX get() = max(0f, (maxX - minX) / 2f)
     val halfY get() = max(0f, (maxY - minY) / 2f)
@@ -73,17 +75,18 @@ data class MeshPart(
     }
 
     /**
-     * This part's row for NativeLib.nativeSetPartPoses: the pose, whether it is printed, and the
-     * file part it is a copy of (-1 for a part the file holds).
+     * This part's row for NativeLib.nativeSetPartPoses: the pose, whether it is printed, the file
+     * part it is a copy of (-1 for a part the file holds), and the filament picked for it, counted
+     * from 1 (0 for the file's own colours).
      */
     fun poseRow(
         pose: ModelTransform,
         print: Boolean,
-    ): FloatArray = pose.toArray() + floatArrayOf(if (print) 1f else 0f, (copyOf ?: -1).toFloat())
+    ): FloatArray = pose.toArray() + floatArrayOf(if (print) 1f else 0f, (copyOf ?: -1).toFloat(), ((filament ?: -1) + 1).toFloat())
 
     companion object {
-        /** Floats per part in a pose row (the 11 ModelTransform values, the print flag, the copy source). */
-        const val POSE_ROW_FLOATS = ModelTransform.ARRAY_SIZE + 2
+        /** Floats per part in a pose row (the 11 ModelTransform values, the print flag, the copy source, the filament). */
+        const val POSE_ROW_FLOATS = ModelTransform.ARRAY_SIZE + 3
 
         /**
          * Floats per part in the native parser's row table: the four range values (vertex

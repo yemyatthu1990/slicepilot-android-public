@@ -847,6 +847,8 @@
     <string name="ps_spool">Bobina</string>
     <string name="ps_slot_n_type">Ranura %1$d · %2$s</string>
     <string name="ps_colour_n">Color %1$d</string>
+    <string name="ps_part_colour">Color de la pieza</string>
+    <string name="ps_part_colour_reset">Restablecer color</string>
     <string name="ps_not_on_plate">%1$s · no está en %2$s</string>
     <string name="ps_slot_filament_profile">Perfil de filamento %1$s</string>
     <string name="ps_part_cant_pose">%1$s no se puede colocar así</string>

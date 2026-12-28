@@ -847,6 +847,8 @@
     <string name="ps_spool">Spool</string>
     <string name="ps_slot_n_type">Slot %1$d · %2$s</string>
     <string name="ps_colour_n">Colour %1$d</string>
+    <string name="ps_part_colour">Part colour</string>
+    <string name="ps_part_colour_reset">Reset colour</string>
     <string name="ps_not_on_plate">%1$s · not on %2$s</string>
     <string name="ps_slot_filament_profile">%1$s filament profile</string>
     <string name="ps_part_cant_pose">%1$s can\'t be posed that way</string>

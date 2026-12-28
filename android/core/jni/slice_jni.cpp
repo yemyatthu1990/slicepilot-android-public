@@ -139,10 +139,12 @@ struct PartPose {
     bool print = true;
     // The file's piece this one repeats ("print two of these"), or -1 for a piece of the file.
     int copy_of = -1;
+    // The filament of the print the user picked for this piece, counted from 1, or 0 for the file's own colours.
+    int filament = 0;
 };
 
 // Floats per pose row, matching NativeLib.nativeSetPartPoses.
-constexpr int kPartPoseRowSize = 13;
+constexpr int kPartPoseRowSize = 14;
 // Posed pieces, in the order the parser reported them. A pose only ever exists for a piece
 // the parser named, so the list is either complete or absent - see nativeSetPartPoses.
 constexpr size_t kMaxPartPoses = 512;
@@ -369,6 +371,18 @@ void add_copies(Model &model, const std::vector<PartPose> &poses) {
         copy->name = source->name + " (" + std::to_string(++on_plate[poses[i].copy_of]) + ")";
     }
     LOGI("Added %zu copies to %zu pieces", poses.size() - own, own);
+}
+
+// Print the pieces the user picked a colour for in that filament. Text joins a piece later and keeps its own.
+void use_picked_filaments(Model &model, const std::vector<PartPose> &poses, int filaments) {
+    if (poses.size() != model.objects.size()) return;
+    int picked = 0;
+    for (size_t i = 0; i < poses.size(); ++i) {
+        if (poses[i].filament < 1 || poses[i].filament > filaments) continue;
+        slicepilot_use_filament(*model.objects[i], poses[i].filament);
+        ++picked;
+    }
+    if (picked > 0) LOGI("%d of %zu pieces print in a picked filament", picked, poses.size());
 }
 
 // Place every object with the pose the app gave that piece: scale, turn and mirror its own
@@ -1256,6 +1270,7 @@ void run_slice(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig config
             throw std::runtime_error("The models on this plate can't be placed. Remove the added ones and slice again.");
         }
         add_copies(model, g_part_poses);
+        if (multi_colour) use_picked_filaments(model, g_part_poses, static_cast<int>(bundle_filaments));
         const size_t n_objects_before_poses = model.objects.size();
         apply_model_transform(model, bedCenter, text_modifiers);
         if (slicepilot_beyond_printer(model, config))
@@ -1964,11 +1979,11 @@ Java_world_yemyat_slicepilot_NativeLib_nativeSetModelTransform(JNIEnv *, jclass,
          g_model_transform.scaleX, g_model_transform.scaleY, g_model_transform.scaleZ);
 }
 
-// Per-piece placement for a file the parser split into pieces: [rowCount * 13] floats, one
+// Per-piece placement for a file the parser split into pieces: [rowCount * 14] floats, one
 // row per piece in the order the parser reported them, then one per copy made on the plate -
-//   [rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, scaleX, scaleY, scaleZ, print, copyOf]
+//   [rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, scaleX, scaleY, scaleZ, print, copyOf, filament]
 // (degrees, 0/1 flags, mm relative to the bed centre, scale factors, 0/1 for "print this piece",
-// the row of the file's piece a copy repeats or -1).
+// the row of the file's piece a copy repeats or -1, the filament picked for it from 1 or 0).
 // A row count that does not match the model, or a null array, clears the poses and the whole
 // file is placed by nativeSetModelTransform as before.
 JNIEXPORT void JNICALL
@@ -1996,6 +2011,7 @@ Java_world_yemyat_slicepilot_NativeLib_nativeSetPartPoses(JNIEnv *env, jclass, j
                 p.scaleZ = static_cast<float>(sanitize_scale_factor(row[10]));
                 p.print = row[11] != 0.f;
                 p.copy_of = static_cast<int>(row[12]);
+                p.filament = static_cast<int>(row[13]);
                 parsed.push_back(p);
             }
             env->ReleaseFloatArrayElements(poses, const_cast<jfloat *>(v), JNI_ABORT);

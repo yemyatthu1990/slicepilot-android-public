@@ -73,7 +73,8 @@ object PlateMesh {
     /**
      * The plate with [files] on it, after one joined or left. [before] are the parts it had, and
      * [fileNow] tells which of [files] each file from before is now, or null when it left. Copies
-     * stay as long as what they are a copy of does.
+     * stay as long as what they are a copy of does. Parts keep the filament picked for them, by the
+     * number it had before.
      */
     fun rebuild(
         before: List<MeshPart>,
@@ -95,8 +96,14 @@ object PlateMesh {
                 copies += own[source].copy(copyOf = source)
             }
         }
+        val parts = (own + copies).toMutableList()
+        for ((i, part) in before.withIndex()) {
+            val now = moved[i] ?: continue
+            if (part.filament != null) parts[now] = parts[now].copy(filament = part.filament)
+        }
+        val asRead = copies.isEmpty() && parts.none { it.filament != null }
         return Change(
-            mesh = if (copies.isEmpty()) mesh else mesh.withParts(PartCopies.numbered(own + copies)),
+            mesh = if (asRead) mesh else mesh.withParts(PartCopies.numbered(parts)),
             moved = moved.toList(),
         )
     }

@@ -40,14 +40,14 @@ object PartCopies {
         return parts.indices.filter { sourceOf(parts, it) == source }
     }
 
-    /** [mesh] with one more copy of part [index], as the last part. */
+    /** [mesh] with one more copy of part [index], in its colour, as the last part. */
     fun add(
         mesh: MeshData,
         index: Int,
     ): MeshData {
         val parts = mesh.partsForRendering
         val source = sourceOf(parts, index)
-        return mesh.withParts(numbered(parts + parts[source].copy(copyOf = source)))
+        return mesh.withParts(numbered(parts + parts[source].copy(copyOf = source, filament = parts[index].filament)))
     }
 
     /** [mesh] without the copy at [index]; what sat behind it moves up ([indexAfterRemoval]). */

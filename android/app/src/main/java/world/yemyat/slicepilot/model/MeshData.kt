@@ -70,24 +70,42 @@ class MeshData(
     fun withParts(parts: List<MeshPart>): MeshData =
         MeshData(positions, normals, indices, minX, minY, minZ, maxX, maxY, maxZ, parts, triExtruders)
 
+    /** This mesh with nothing said about colours: everything is in the print's first filament. */
+    fun inOneFilament(): MeshData = MeshData(positions, normals, indices, minX, minY, minZ, maxX, maxY, maxZ, parts)
+
     /** True when [other] draws from the same buffers, i.e. differs in its part list at most. */
     fun sharesGeometryWith(other: MeshData?): Boolean =
         other != null && positions === other.positions && indices === other.indices
 
+    /** Which filament each triangle prints in, or null when the files say nothing about it. */
+    private val ownFilaments: IntArray?
+        get() = triExtruders?.takeIf { it.size * 3 == indices.size }
+
     /**
      * The 0-based filament indices (tool T<n>) each entry of [partsForRendering] is printed
      * with, ascending - so the UI can show what colour a piece or a plate gets. Null for a
-     * single-colour mesh (no [triExtruders]).
+     * single-colour mesh: no [triExtruders], and no [MeshPart.filament] picked.
      */
     fun filamentsPerPart(): List<List<Int>>? {
-        val ext = triExtruders ?: return null
-        if (ext.size * 3 != indices.size) return null
+        if (ownFilaments == null && parts.none { it.filament != null }) return null
+        val own = ownFilamentsPerPart()
+        return partsForRendering.mapIndexed { i, part -> part.filament?.let { listOf(it) } ?: own[i] }
+    }
+
+    /** The same as the files have it, without what was picked. Everything is in filament 0 when they say nothing. */
+    fun ownFilamentsPerPart(): List<List<Int>> {
+        val ext = ownFilaments
+        // Copies repeat the triangles of their source, so each range is read once.
+        val byRange = HashMap<Int, List<Int>>()
         return partsForRendering.map { part ->
-            val first = (part.indexOffset / 3).coerceIn(0, ext.size)
-            val last = ((part.indexOffset + part.indexCount) / 3).coerceIn(first, ext.size)
-            val used = java.util.TreeSet<Int>()
-            for (t in first until last) used.add((ext[t] - 1).coerceAtLeast(0))
-            used.toList()
+            if (ext == null) return@map listOf(0)
+            byRange.getOrPut(part.indexOffset) {
+                val first = (part.indexOffset / 3).coerceIn(0, ext.size)
+                val last = ((part.indexOffset + part.indexCount) / 3).coerceIn(first, ext.size)
+                val used = java.util.TreeSet<Int>()
+                for (t in first until last) used.add((ext[t] - 1).coerceAtLeast(0))
+                used.toList()
+            }
         }
     }
 
