@@ -18,6 +18,12 @@ import java.io.File
 import kotlin.math.abs
 import kotlin.random.Random
 
+/** What the sliced file flushes between two colours. */
+private fun flush(
+    from: Int,
+    to: Int,
+) = 60.5 + 20 * from + 7 * to
+
 class StockPartSkipTest {
     @get:Rule val dir = TemporaryFolder()
 
@@ -66,6 +72,75 @@ class StockPartSkipTest {
         }
 
     /**
+     * A print in several colours, laid out like the slicer does it: a colour change comes with the prime
+     * tower and before the end mark of the part that was printed last. Part [i] uses [tools]`[i]`, and a
+     * line in colour n is at Y 30+n, so [Printer] can tell whether the right colour is in the nozzle.
+     */
+    private fun colourful(
+        vararg tools: List<Int>,
+        layers: Int = 60,
+        temps: List<Int> = listOf(220, 220, 220, 220, 220),
+        extra: String = "",
+    ): File =
+        dir.newFile().apply {
+            writeText(
+                buildString {
+                    tools.indices.forEach { appendLine("EXCLUDE_OBJECT_DEFINE NAME=Part_id_${it}_copy_0 CENTER=${10 + 20 * it},35 POLYGON=[[${5 + 20 * it},30],[${15 + 20 * it},30],[${15 + 20 * it},40]]") }
+                    var loaded = tools[0][0]
+                    appendLine("M109 S${temps[loaded]}")
+                    appendLine("M6211 A1 L200 T$loaded Q220 R240 S${temps[loaded]}")
+                    appendLine("T$loaded")
+                    appendLine("G28")
+                    appendLine("M83")
+                    for (l in 1..layers) {
+                        appendLine("G1 E-.8 F1800")
+                        appendLine("SET_PRINT_STATS_INFO TOTAL_LAYER=$layers CURRENT_LAYER=$l")
+                        appendLine("M106 S127.5")
+                        appendLine("G1 X200 Y200 F30000")
+                        appendLine("G1 Z${"%.1f".format(java.util.Locale.ROOT, l * 0.2)}")
+                        var open: Int? = null
+
+                        fun end() = open?.let { appendLine("EXCLUDE_OBJECT_END NAME=Part_id_${it}_copy_0") }.also { open = null }
+                        val colours = tools.toList().flatten().distinct().sorted().let { all -> listOf(loaded).filter { it in all } + (all - loaded) }
+                        for (colour in colours) {
+                            if (colour != loaded) {
+                                appendLine("SET_CONDITION A=WIPE_TOWER")
+                                appendLine("; CP TOOLCHANGE START")
+                                appendLine("G1 E-1.2 F1800")
+                                appendLine(";==========CC2_CHANGE_FILAMENT_GCODE==========")
+                                appendLine("M6211 T$colour L${flush(loaded, colour)} M523 N523 Q210 R240 S${temps[colour]}")
+                                if (l % 7 == 0) appendLine("M106 S99")
+                                appendLine("T$colour")
+                                end()
+                                loaded = colour
+                                appendLine("G1 X200 Y200 F30000")
+                                appendLine("G1 X210 Y200 E.5")
+                                appendLine("SET_CONDITION_END A=WIPE_TOWER")
+                            }
+                            tools.forEachIndexed { i, its ->
+                                if (colour !in its) return@forEachIndexed
+                                end()
+                                open = i
+                                appendLine("EXCLUDE_OBJECT_START NAME=Part_id_${i}_copy_0")
+                                appendLine("G1 X${5 + 20 * i} Y${30 + colour} F30000")
+                                appendLine("G1 E.8 F1800")
+                                appendLine("G1 X${15 + 20 * i} Y${30 + colour} E.4 F6000")
+                            }
+                        }
+                        end()
+                    }
+                    append(extra)
+                    appendLine("M104 S0")
+                    appendLine("; printer_model = Elegoo Centauri Carbon 2")
+                    appendLine("; print_sequence = by layer")
+                    appendLine("; spiral_mode = 0")
+                    appendLine("; flush_multiplier = 0.5")
+                    appendLine("; flush_volumes_matrix = " + temps.indices.flatMap { a -> temps.indices.map { b -> if (a == b) 0.0 else flush(a, b) * 2 * Math.PI * 1.75 * 1.75 / 4 } }.joinToString(","))
+                },
+            )
+        }
+
+    /**
      * Runs a file by the rules of firmware 02.02.00.03, in made-up time: how it leaves out lines, what
      * its conditions compare, that a skipped part's moves are dropped, and a nozzle that heats and cools.
      */
@@ -74,6 +149,8 @@ class StockPartSkipTest {
         private val app: (Printer) -> Unit = {},
         private val heatPerSecond: Double = 4.0,
         private val coolPerSecond: Double = 1.2,
+        private val coloured: Boolean = false,
+        private val canvas: Boolean = true,
     ) {
         var now = 0.0
         var temp = 25.0
@@ -89,6 +166,12 @@ class StockPartSkipTest {
         var asked = 0
         var lowest = Double.MAX_VALUE
         var away = 0.0
+
+        var loaded = 0
+        var towers = 0
+
+        /** Filaments the printer changed to, with how many parts were skipped by then. */
+        val changes = mutableListOf<Pair<Int, Int>>()
 
         /** Part and layer of each printed line. */
         val printed = mutableListOf<Pair<String, Int>>()
@@ -127,10 +210,23 @@ class StockPartSkipTest {
                     "SET_CONDITION" ->
                         when (value("A")) {
                             "NOZZLE_TEMP" -> if (temp >= value("B")!!.toInt()) ignoring = true
+                            "WIPE_TOWER" -> if (!canvas) ignoring = true
                             "PRINT_CALIBRATE" -> if (number != value("B")!!.toInt()) ignoring = true
                             else -> problems += line
                         }
                     "BED_MESH_CALIBRATE_SET" -> number = value("EXECUTE_CALIBRATE_FROM_SLICER")!!.toInt()
+                    "M6211" -> {
+                        if (!canvas && value("A") == null) problems += "a filament change without a Canvas: $line"
+                        val to = value("T")!!.toInt()
+                        if (part != null && part in skipped) problems += "change inside a skipped part: $line"
+                        if (to != loaded && value("A") == null) {
+                            if (number("L")!! < flush(loaded, to)) problems += "too little flushed from $loaded: $line"
+                            changes += to to skipped.size
+                            pass(60.0)
+                        }
+                        loaded = to
+                        target = number("S")!!.toInt()
+                    }
                     "M104" -> target = number("S")!!.toInt()
                     "M109" -> {
                         target = number("S")!!.toInt()
@@ -151,16 +247,21 @@ class StockPartSkipTest {
                         saved!!.copyInto(pos)
                     }
                     "G1" -> {
-                        if (part != null && part in skipped) continue
                         val from = pos.copyOf()
+                        // The printer keeps count of the moves it leaves out.
                         "XYZ".forEachIndexed { i, c -> number(c.toString())?.let { pos[i] = it } }
+                        if (part != null && part in skipped) continue
                         // On the way to the bin and back the nozzle has to be well above the print.
                         if (saved != null && (number == 98 || number == 11)) {
                             if ((from[0] != pos[0] || from[1] != pos[1]) && minOf(from[2], pos[2]) < layer * 0.2 + 4) problems += "low travel: $line at ${pos[2]}"
                         }
                         val e = number("E") ?: 0.0
+                        if (e > 0 && pos[0] == 210.0) towers++
                         if (e > 0 && temp < 200) problems += "cold: $line at $temp"
-                        if (part != null && e > 0 && (from[0] != pos[0] || from[1] != pos[1])) printed += part!! to layer
+                        if (part != null && e > 0 && (from[0] != pos[0] || from[1] != pos[1])) {
+                            printed += part!! to layer
+                            if (coloured && (pos[1] - 30).toInt() != loaded) problems += "colour $loaded in layer $layer: $line"
+                        }
                         if (part != null) pass(1.5) else pass(0.2)
                     }
                 }
@@ -201,6 +302,22 @@ class StockPartSkipTest {
                 StockPartSkip.Talk.Step.SKIPPED, StockPartSkip.Talk.Step.MISSED -> result = step
                 StockPartSkip.Talk.Step.NOTHING -> if (!talk.talking && p.target != plan.hot && p.now - heatedAt > 8) heat(p)
             }
+        }
+    }
+
+    /** Asks for one part after the other. */
+    private fun appFor(
+        plan: StockPartSkip.Plan,
+        wants: List<Int>,
+        from: Double = 150.0,
+        late: () -> Double = { 0.5 },
+    ): (Printer) -> Unit {
+        val left = wants.toMutableList()
+        var app: App? = null
+        return { p ->
+            if (app?.result != null) app = null
+            if (app == null && left.isNotEmpty()) app = App(plan, left.removeAt(0), maxOf(from, p.now + 20), late = late)
+            app?.look(p)
         }
     }
 
@@ -317,8 +434,12 @@ class StockPartSkipTest {
                 sliced(sequence = "by object"),
                 sliced(temp = 310),
                 sliced(extra = "M104 S240\nSET_PRINT_STATS_INFO TOTAL_LAYER=13 CURRENT_LAYER=13\n"),
-                sliced(extra = "M6211 A1 L200 T1 Q220 R220 S220\nT1\nSET_PRINT_STATS_INFO TOTAL_LAYER=13 CURRENT_LAYER=13\n"),
+                sliced(extra = "M6211 A1 L200 T1 Q220 R220 S240\nT1\nSET_PRINT_STATS_INFO TOTAL_LAYER=13 CURRENT_LAYER=13\n"),
                 sliced(layers = 2),
+                colourful(listOf(0), listOf(1), temps = listOf(220, 240)),
+                colourful(listOf(0), listOf(1), extra = "T0\n"),
+                colourful(listOf(0), listOf(1), extra = "M6211 T0 L70 M523 N523 Q210 R240 S220\n"),
+                colourful(listOf(0), listOf(1), extra = "M6211 T0 L70 M523 N523 Q210 R240 S220\nG1 X5 Y5\nT0\n"),
             )
         for (file in files) {
             val before = file.readText()
@@ -327,6 +448,95 @@ class StockPartSkipTest {
             assertNull(StockPartSkip.read(file))
         }
         assertEquals(0, dir.root.listFiles()!!.count { it.name.endsWith(".skip.tmp") })
+    }
+
+    private val prints =
+        listOf(
+            listOf(listOf(0), listOf(1)),
+            listOf(listOf(0, 1), listOf(0, 1)),
+            listOf(listOf(0), listOf(1), listOf(2)),
+            listOf(listOf(0, 1), listOf(1), listOf(1, 2)),
+            listOf(listOf(0, 3), listOf(1), listOf(0, 2)),
+            listOf(listOf(0), listOf(1), listOf(2), listOf(3)),
+        )
+
+    private fun <T> List<T>.orders(): List<List<T>> = listOf(emptyList<T>()) + flatMap { first -> (this - first).orders().map { listOf(first) + it } }
+
+    @Test fun `prints in several colours as before when nobody asks`() {
+        for (tools in prints) {
+            val file = colourful(*tools.toTypedArray())
+            val before = Printer(file.readLines(), coloured = true).apply { run() }
+            assertNotNull("$tools", StockPartSkip.addTo(file))
+            val after = Printer(file.readLines(), coloured = true).apply { run() }
+            assertEquals(before.printed, after.printed)
+            assertEquals(before.changes, after.changes)
+            assertEquals(emptyList<String>(), after.problems)
+            assertEquals(0, after.asked)
+        }
+    }
+
+    @Test fun `leaves out the prime tower without a Canvas`() {
+        for (tools in prints) {
+            val file = colourful(*tools.toTypedArray())
+            val before = Printer(file.readLines(), canvas = false).apply { run() }
+            assertNotNull(StockPartSkip.addTo(file))
+            val after = Printer(file.readLines(), canvas = false).apply { run() }
+            assertEquals(emptyList<String>(), after.problems)
+            assertEquals(0, after.towers)
+            assertEquals(before.printed, after.printed)
+            assertTrue(Printer(file.readLines()).apply { run() }.towers > 50)
+        }
+    }
+
+    @Test fun `doesn't load a colour again that only skipped parts used`() {
+        for (tools in prints) {
+            val file = colourful(*tools.toTypedArray(), layers = 90)
+            val plan = StockPartSkip.addTo(file)!!
+            for (order in tools.indices.toList().orders().filter { it.size in 1 until tools.size }) {
+                val case = "$tools without $order"
+                val p = Printer(file.readLines(), appFor(plan, order), coloured = true).apply { run() }
+                assertEquals(case, order.map(::name), p.skipped)
+                assertEquals(case, emptyList<String>(), p.problems)
+                for (i in tools.indices - order.toSet()) {
+                    assertEquals(case, (1..90).flatMap { l -> tools[i].map { l } }, p.printed.filter { it.first == name(i) }.map { it.second })
+                }
+                for ((colour, gone) in p.changes) {
+                    val left = tools.indices - order.take(gone).toSet()
+                    // Two parts with the same colour of their own are more than the file keeps track of.
+                    val owner = tools.indices.singleOrNull { colour in tools[it] }
+                    if (owner != null) assertTrue("$case: loaded $colour", owner in left)
+                }
+                assertEquals(case, 0, p.number)
+            }
+        }
+    }
+
+    @Test fun `never skips another part in several colours, however late the commands are`() {
+        val random = Random(11)
+        val files = prints.map { tools -> tools to colourful(*tools.toTypedArray()).let { StockPartSkip.addTo(it)!! to it.readLines() } }
+        var skipped = 0
+        repeat(600) {
+            val (tools, made) = files[random.nextInt(files.size)]
+            val order = tools.indices.shuffled(random).take(random.nextInt(1, tools.size))
+            val slow = random.nextDouble(0.1, 30.0)
+            val p = Printer(made.second, appFor(made.first, order, random.nextDouble(20.0, 3000.0)) { random.nextDouble(0.0, slow) }, random.nextDouble(1.0, 8.0), random.nextDouble(0.3, 3.0), coloured = true).apply { run() }
+            assertTrue("$tools: wanted $order, skipped ${p.skipped}", p.skipped == order.map(::name).filter { it in p.skipped })
+            assertEquals(emptyList<String>(), p.problems)
+            skipped += p.skipped.size
+        }
+        println("skipped $skipped parts in 600 disturbed prints in several colours")
+        assertTrue(skipped > 200)
+    }
+
+    @Test fun `ends a part before the filament change and leaves the rest of the file as it was`() {
+        // Both parts use both colours, so every change stays.
+        val file = colourful(listOf(0, 1), listOf(0, 1), layers = 5)
+        val before = file.readLines()
+        StockPartSkip.addTo(file)
+        val after = file.readLines().joinToString("\n").replace(Regex("(?s);PART_SKIP_BEGIN.*?;PART_SKIP_END\n"), "").lines().drop(1)
+        assertEquals(before.filter { !it.startsWith("EXCLUDE_OBJECT_END") }, after.filter { !it.startsWith("EXCLUDE_OBJECT_END") })
+        assertEquals(before.count { it.startsWith("EXCLUDE_OBJECT_END") }, after.count { it.startsWith("EXCLUDE_OBJECT_END") })
+        after.forEachIndexed { i, line -> if (line == "SET_CONDITION A=WIPE_TOWER") assertTrue(after[i - 1].startsWith("EXCLUDE_OBJECT_END ")) }
     }
 
     @Test fun `finds the plan again in the file and in its saved form`() {
