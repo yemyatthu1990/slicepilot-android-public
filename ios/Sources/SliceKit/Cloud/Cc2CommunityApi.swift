@@ -15,7 +15,8 @@ public struct Cc2CommunityApi: Sendable {
         var current: String?
     }
 
-    enum SkipReply: Sendable { case accepted, refused, noAnswer }
+    /// `busy`: the printer runs one command at a time, and a filament change holds the next one up for a minute or two.
+    enum SkipReply: Sendable { case accepted, busy, refused, noAnswer }
 
     /// Serial numbers of the printers that were found to run this firmware. Kept after the connection
     /// ends, for the files that are sliced later.
@@ -54,8 +55,9 @@ public struct Cc2CommunityApi: Sendable {
 
     /// Asks the printer to skip an object. "Accepted" only means that the command is on its way.
     func skipObject(_ name: String) async -> SkipReply {
-        guard let (code, _) = await call("/api/control", post: "object:exclude:\(name)") else { return .noAnswer }
-        return (200...299).contains(code) ? .accepted : .refused
+        guard let (code, body) = await call("/api/control", post: "object:exclude:\(name)") else { return .noAnswer }
+        if (200...299).contains(code) { return .accepted }
+        return code == 409 && String(decoding: body, as: UTF8.self).contains("Another command is running") ? .busy : .refused
     }
 
     private func call(_ path: String, post: String? = nil) async -> (Int, Data)? {

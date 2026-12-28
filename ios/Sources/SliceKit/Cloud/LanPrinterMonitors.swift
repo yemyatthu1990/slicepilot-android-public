@@ -599,19 +599,36 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
     }
 
     /// Skips an object of the running print, and waits until the printer lists it as skipped.
+    /// The community firmware only does that after a filament change that is under way.
     public func skipObject(_ name: String) async -> PartSkipResult {
         guard Cc2CommunityApi.runs(onSerial: serial) else { return await skipThroughFile(skipPlan()?.plan, name) }
         let api = Cc2CommunityApi(ip: ip)
-        // Without an answer the command may still have arrived, so look at the list either way.
-        if await api.skipObject(name) == .refused { return .refused }
-        for _ in 0..<8 {
+        let job = lock.withLock { currentStatus.filename }
+        var reply = await api.skipObject(name)
+        var unanswered = 0
+        // Five minutes. A filament change holds a skip up for about one and a half.
+        for check in 1...200 {
+            if reply == .refused { return .refused }
             try? await Task.sleep(for: .milliseconds(1500))
-            if let now = await api.objects(), now.excluded.contains(name) {
+            // The next print may well be the same file: its parts are not this one's.
+            if Task.isCancelled || hasEnded(job) { return .notConfirmed }
+            let now = await api.objects()
+            if let now, now.excluded.contains(name) {
                 showObjects(now)
                 return .skipped
             }
+            unanswered = now == nil ? unanswered + 1 : 0
+            // Without an answer the command may still have arrived, so the list is looked at for a while.
+            if unanswered >= 8 || (reply == .noAnswer && check >= 8) { return .notConfirmed }
+            if reply == .busy, case let again = await api.skipObject(name), again != .noAnswer { reply = again }
         }
         return .notConfirmed
+    }
+
+    private func hasEnded(_ job: String) -> Bool {
+        let now = lock.withLock { currentStatus }
+        return now.state.isTerminal || now.state == .stopping || now.state == .idle
+            || (!job.isEmpty && !now.filename.isEmpty && now.filename != job)
     }
 
     /// See `StockPartSkip`.
