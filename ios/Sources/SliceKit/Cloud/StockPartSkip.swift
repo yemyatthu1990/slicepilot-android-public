@@ -14,7 +14,8 @@
 //   4. It shows `Plan.done`, heats up, purges, and goes back to where it was.
 //
 //  Without an answer nothing is skipped, and a late answer can only pick a part that the app then doesn't
-//  confirm. How the firmware (02.02.00.03) reads the commands is explained in the Kotlin file. Both apps
+//  confirm. Several filaments work as long as they print at the same temperature, and a filament that only
+//  the skipped part used isn't loaded again (`Colours`). How the firmware (02.02.00.03) reads the commands is explained in the Kotlin file. Both apps
 //  have to write the same blocks.
 //
 
@@ -54,11 +55,11 @@ public enum StockPartSkip {
     // MARK: The file
 
     /// Adds the questions to a sliced file. Returns nil and leaves the file alone when it can't be asked:
-    /// one part or too many, several filaments, changing temperatures, or parts printed one after the
-    /// other (the nozzle would drive through the finished ones on its way to the bin).
+    /// one part or too many, changing temperatures, or parts printed one after the other (the nozzle would
+    /// drive through the finished ones on its way to the bin).
     @discardableResult
     public static func addTo(_ file: URL) -> Plan? {
-        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe), let plan = inspect(data) else { return nil }
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe), var (plan, colours) = inspect(data) else { return nil }
         let tmp = file.deletingLastPathComponent().appendingPathComponent(file.lastPathComponent + ".skip.tmp")
         defer { try? FileManager.default.removeItem(at: tmp) }
         let every = 1 + (plan.parts.count - 1) / 4
@@ -69,14 +70,52 @@ public enum StockPartSkip {
             defer { try? out.close() }
             var buffer = Data("\(header)\(plan.temp) \(plan.layers)\n".utf8)
             var at = Walk()
+            var layers = 0
+            var change: Line?
+            var held: [Line] = []
+            func add(_ line: Line) {
+                buffer.append(contentsOf: line)
+                buffer.append(0x0A)
+            }
             try data.withUnsafeBytes { bytes in
                 try eachLine(bytes) { line in
+                    if at.endsPart(at: line), let part = at.part {
+                        buffer.append(contentsOf: "EXCLUDE_OBJECT_END NAME=".utf8)
+                        add(part)
+                    }
+                    let late = at.part == nil && starts(line, "EXCLUDE_OBJECT_END ")
                     at.read(line)
-                    buffer.append(contentsOf: line)
-                    buffer.append(0x0A)
-                    if let layer = layer(of: line), layer >= firstLayer, layer % every == 0, at.canAsk {
-                        buffer.append(contentsOf: question(plan, at).utf8)
-                        questions += 1
+                    if late { return true }
+                    if layers >= firstLayer, colours.gone.count > 1 {
+                        if starts(line, changeCommand) {
+                            change = line
+                            return true
+                        }
+                        if let m6211 = change {
+                            guard tool(of: line) != nil else {
+                                held.append(line)
+                                return true
+                            }
+                            buffer.append(contentsOf: colours.change(text(m6211), text(line), inTower: at.inTower).utf8)
+                            change = nil
+                            held.forEach(add)
+                            held.removeAll()
+                            return true
+                        }
+                        if layers == plan.layers, starts(line, "M104 S0") { buffer.append(contentsOf: remember(State.idle).utf8) }
+                    }
+                    add(line)
+                    if let layer = layer(of: line) {
+                        if layer == firstLayer, colours.gone.count > 1 { buffer.append(contentsOf: remember(State.idle).utf8) }
+                        layers = max(layers, layer)
+                        if layer >= firstLayer, layer % every == 0, at.canAsk {
+                            buffer.append(contentsOf: question(plan, at, &colours, 0).utf8)
+                            // The next part has to wait longer, or the file would grow with every filament.
+                            if !colours.askAgain.isEmpty {
+                                buffer.append(contentsOf: question(plan, at, &colours, colours.askAgain[questions % colours.askAgain.count]).utf8)
+                            }
+                            questions += 1
+                        }
                     }
                     if buffer.count > 1 << 20 {
                         try out.write(contentsOf: buffer)
@@ -111,17 +150,23 @@ public enum StockPartSkip {
         }
     }
 
-    private static func inspect(_ data: Data) -> Plan? {
+    private static func inspect(_ data: Data) -> (Plan, Colours)? {
         let config = data.suffix(256 * 1024)
         func says(_ setting: String) -> Bool { config.range(of: Data("\n; \(setting)".utf8)) != nil }
         guard says("printer_model = Elegoo Centauri Carbon 2"), says("print_sequence = by layer"), !says("spiral_mode = 1")
         else { return nil }
         var parts: [PrintObject] = []
+        var users: [Int: Set<String?>] = [:]
+        var changes: [Change] = []
         var at = Walk()
         var temp: Int?
         var layers = 0
+        var loaded = 0
+        var change: String?
         var fits = true
         data.withUnsafeBytes { bytes in
+            // What was counted last: most lines are in the same part and colour as the one before.
+            var counted: (tool: Int, part: Line?)?
             eachLine(bytes) { line in
                 at.read(line)
                 if starts(line, header) { fits = false }
@@ -130,17 +175,138 @@ public enum StockPartSkip {
                     layers = max(layers, layer)
                     if layer == firstLayer {
                         temp = at.temp
-                        at.toolChanged = false
+                        loaded = at.tool
                     }
                 }
-                if layers >= firstLayer, at.toolChanged || (at.temp != temp && at.temp != 0) { fits = false }
+                guard layers >= firstLayer else { return fits }
+                if at.temp != temp && at.temp != 0 { fits = false }
+                // The Canvas changes the filament in M6211, and the T after it only names the new one. The
+                // slicer can put a fan command between them.
+                if starts(line, changeCommand) {
+                    if change == nil { change = text(line) } else { fits = false }
+                } else if let tool = tool(of: line) {
+                    if let last = change, let named = last.split(separator: " ").first(where: { $0.hasPrefix("T") }), Int(named.dropFirst()) == tool {
+                        changes.append(Change(from: changes.last?.to ?? loaded, to: tool, flush: flush(of: last)))
+                    } else {
+                        fits = false
+                    }
+                    change = nil
+                } else if change != nil, !line.isEmpty, !["M106 ", "M107", "M73 ", ";"].contains(where: { starts(line, $0) }) {
+                    fits = false
+                }
+                if at.prints(line) {
+                    let known = counted.map { $0.tool == at.tool && ($0.part == nil ? at.part == nil : at.part.map($0.part!.elementsEqual) ?? false) } ?? false
+                    if !known {
+                        users[at.tool, default: []].insert(at.part.map(shown))
+                        counted = (at.tool, at.part)
+                    }
+                }
                 return fits
             }
         }
-        guard fits, let temp, (2...maxParts).contains(parts.count), Set(parts.map(\.name)).count == parts.count,
+        guard fits, change == nil, let temp, (2...maxParts).contains(parts.count), Set(parts.map(\.name)).count == parts.count,
               temp >= 170, temp + 15 <= maxHot
         else { return nil }
-        return Plan(parts: parts, temp: temp, layers: layers)
+        return (Plan(parts: parts, temp: temp, layers: layers),
+                Colours(names: parts.map(\.name), users: users, changes: changes, loaded: loaded, table: flushTable(config)))
+    }
+
+    // MARK: Filaments
+
+    /// A filament change in the file, and how much it flushes.
+    private struct Change {
+        let from: Int
+        let to: Int
+        let flush: Double
+    }
+
+    /// Which filament changes the print still needs after a part was skipped. The printer can only remember
+    /// one number, so its hundreds say which parts with a filament of their own are gone.
+    private struct Colours {
+        /// The parts that are the only ones to use a filament, by place in the plan.
+        private let owners: [Int: Set<Int>]
+        /// What can be gone: nothing first, then every mix of `owners` that leaves a part to print.
+        let gone: [Set<Int>]
+        /// The entries of `gone`, apart from the first, that leave something to skip: the last part never is.
+        let askAgain: [Int]
+        private let changes: [Change]
+        private let table: [[Double]]
+        /// For each entry of `gone` the filaments that can be in the nozzle now, more than one right after a skip.
+        private var inNozzle: [Set<Int>]
+        private var next = 0
+
+        init(names: [String], users: [Int: Set<String?>], changes: [Change], loaded: Int, table: [[Double]]) {
+            var owners: [Int: Set<Int>] = [:]
+            for (tool, by) in users where !changes.isEmpty && by.count == 1 {
+                if let name = by.first ?? nil, let part = names.firstIndex(of: name) { owners[part, default: []].insert(tool) }
+            }
+            let kept = owners.keys.sorted().prefix(maxOwners)
+            self.owners = owners.filter { kept.contains($0.key) }
+            gone = (0..<(1 << kept.count))
+                .map { bits in Set(kept.enumerated().filter { bits >> $0.offset & 1 == 1 }.map(\.element)) }
+                .filter { $0.count < names.count }
+            askAgain = gone.indices.dropFirst().filter { [gone] in names.count - gone[$0].count > 1 }
+            self.changes = changes
+            self.table = table
+            inNozzle = gone.indices.map { $0 == 0 ? [loaded] : [] }
+        }
+
+        /// The entry of `gone` once `part` is gone as well.
+        func without(_ state: Int, _ part: Int) -> Int {
+            owners[part] == nil ? state : gone.firstIndex(of: gone[state].union([part])) ?? state
+        }
+
+        /// The question for `state` comes here, and can take any of the parts away.
+        mutating func asked(_ state: Int) {
+            for part in owners.keys {
+                let then = without(state, part)
+                if then > state { inNozzle[then].formUnion(inNozzle[state]) }
+            }
+        }
+
+        /// The change `m6211` with its `tool` line, for each state the filament it needs and enough flushing.
+        mutating func change(_ m6211: String, _ tool: String, inTower: Bool) -> String {
+            let change = changes[next]
+            next += 1
+            var out = ""
+            for (state, parts) in gone.enumerated() where !parts.contains(where: { owners[$0]!.contains(change.to) }) {
+                let needed = inNozzle[state].filter { $0 != change.to }.map { $0 == change.from ? change.flush : flush($0, change.to) }.max() ?? change.flush
+                if !inNozzle[state].isEmpty { inNozzle[state] = [change.to] }
+                out += "SET_CONDITION A=PRINT_CALIBRATE B=\(state * states)\n"
+                out += needed == change.flush ? m6211 : m6211.split(separator: " ", omittingEmptySubsequences: false)
+                    .map { $0.hasPrefix("L") ? "L\(needed)" : String($0) }.joined(separator: " ")
+                out += "\n\(tool)\nSET_CONDITION_END\n"
+                if inTower { out += tower + "\n" }
+            }
+            return out
+        }
+
+        private func flush(_ from: Int, _ to: Int) -> Double {
+            table.indices.contains(from) && table.indices.contains(to) ? table[from][to] : changes.map(\.flush).max() ?? 0
+        }
+    }
+
+    private static let changeCommand = "M6211 "
+    private static let maxOwners = 4
+
+    /// What the slicer flushes from one filament to another, in mm like the L of M6211: rows are the old one.
+    private static func flushTable(_ config: Data) -> [[Double]] {
+        func setting(_ name: String) -> [Double] {
+            guard let tag = config.range(of: Data("\n; \(name) = ".utf8)) else { return [] }
+            return String(decoding: config[tag.upperBound...].prefix { $0 != 0x0A }, as: UTF8.self)
+                .split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        }
+        let volumes = setting("flush_volumes_matrix")
+        let size = Int(Double(volumes.count).squareRoot())
+        guard size >= 2, size * size == volumes.count else { return [] }
+        let perMm = Double.pi * 1.75 * 1.75 / 4
+        let times = setting("flush_multiplier").first ?? 1
+        let lengths = volumes.map { ($0 * times / perMm * 100).rounded(.up) / 100 }
+        return stride(from: 0, to: lengths.count, by: size).map { Array(lengths[$0..<($0 + size)]) }
+    }
+
+    private static func flush(of m6211: String) -> Double {
+        m6211.split(separator: " ").first { $0.hasPrefix("L") }.flatMap { Double($0.dropFirst()) } ?? 0
     }
 
     // MARK: Lines, as bytes: a file has millions of them
@@ -170,14 +336,23 @@ public enum StockPartSkip {
         return Int(line[tag.upperBound...].trimmingCharacters(in: .whitespaces))
     }
 
+    private static func tool(of line: Line) -> Int? {
+        guard line.first == UInt8(ascii: "T") else { return nil }
+        return Int(text(line.dropFirst().prefix { $0 != UInt8(ascii: ";") }).trimmingCharacters(in: .whitespaces))
+    }
+
     /// The printer turns a-z in the names into capitals and leaves other letters alone, so the app does too.
+    private static func shown(_ name: some Sequence<UInt8>) -> String {
+        String(decoding: name.map { (0x61...0x7A).contains($0) ? $0 - 32 : $0 }, as: UTF8.self)
+    }
+
     private static func part(of line: Line) -> PrintObject? {
         var name: String?
         var center: PrintObject.Point2D?
         var polygon: [PrintObject.Point2D] = []
         for word in text(line).split(separator: " ") {
             if word.hasPrefix("NAME=") {
-                name = String(decoding: word.utf8.dropFirst(5).map { (0x61...0x7A).contains($0) ? $0 - 32 : $0 }, as: UTF8.self)
+                name = shown(word.utf8.dropFirst(5))
             } else if word.hasPrefix("CENTER=") {
                 center = point(word.dropFirst(7))
             } else if word.hasPrefix("POLYGON=") {
@@ -199,12 +374,26 @@ public enum StockPartSkip {
         var z = Double.nan
         var temp = 0
         var fan = "0"
-        var toolChanged = false
-        private var inPart = false
-        var canAsk: Bool { !inPart && !x.isNaN && !y.isNaN && !z.isNaN }
+        var tool = 0
+        /// The part that is being printed, as the file spells it.
+        var part: Line?
+        private(set) var inTower = false
+        var canAsk: Bool { part == nil && !x.isNaN && !y.isNaN && !z.isNaN }
+
+        /// Whether `line` begins the prime tower or a filament change, which a skipped part must not take along.
+        func endsPart(at line: Line) -> Bool {
+            part != nil && (starts(line, tower) || starts(line, ";==========CC2_CHANGE_FILAMENT") || starts(line, changeCommand))
+        }
+
+        /// Whether `line` lays down filament that belongs to the print itself.
+        func prints(_ line: Line) -> Bool {
+            !inTower && starts(line, "G1 ") && (axis(line, UInt8(ascii: "E")) ?? 0) > 0
+                && (axis(line, UInt8(ascii: "X")) != nil || axis(line, UInt8(ascii: "Y")) != nil)
+        }
 
         mutating func read(_ line: Line) {
             guard let first = line.first else { return }
+            if endsPart(at: line) { part = nil }
             switch first {
             case UInt8(ascii: "G"):
                 let i = line.startIndex
@@ -220,13 +409,19 @@ public enum StockPartSkip {
                     if !command.contains(" P") { fan = String(command.dropFirst(6).prefix { $0.isASCII && $0.isNumber || $0 == "." }) }
                 } else if starts(line, "M107") {
                     fan = "0"
-                } else if starts(line, "M6211") {
-                    toolChanged = true
+                } else if starts(line, changeCommand), let v = axis(line, UInt8(ascii: "S")) {
+                    temp = Int(v)
                 }
             case UInt8(ascii: "T"):
-                if let second = line.dropFirst().first, (0x30...0x39).contains(second) { toolChanged = true }
+                if let named = StockPartSkip.tool(of: line) { tool = named }
+            case UInt8(ascii: "S"):
+                if starts(line, tower) { inTower = true } else if starts(line, "SET_CONDITION_END") { inTower = false }
             case UInt8(ascii: "E"):
-                if starts(line, "EXCLUDE_OBJECT_START ") { inPart = true } else if starts(line, "EXCLUDE_OBJECT_END ") { inPart = false }
+                if starts(line, "EXCLUDE_OBJECT_START ") {
+                    part = line.dropFirst("EXCLUDE_OBJECT_START NAME=".utf8.count)
+                } else if starts(line, "EXCLUDE_OBJECT_END ") {
+                    part = nil
+                }
             default: break
             }
         }
@@ -266,7 +461,10 @@ public enum StockPartSkip {
 
     // MARK: The question
 
-    /// What the file keeps in the printer's number.
+    private static let tower = "SET_CONDITION A=WIPE_TOWER"
+
+    /// What the file keeps in the printer's number: one of these, plus `states` for each step in `Colours.gone`.
+    private static let states = 100
     private enum State {
         static let idle = 0
         static let heard = 11
@@ -277,17 +475,24 @@ public enum StockPartSkip {
         static let finish = 98
     }
 
-    private static func question(_ plan: Plan, _ at: Walk) -> String {
+    private static func remember(_ number: Int) -> String {
+        "BED_MESH_CALIBRATE_SET EXECUTE_CALIBRATE_FROM_SLICER=\(number)\n"
+    }
+
+    /// The question for a print that has lost the parts of `gone` in `colours`.
+    private static func question(_ plan: Plan, _ at: Walk, _ colours: inout Colours, _ gone: Int) -> String {
+        let base = gone * states
+        colours.asked(gone)
         var out = ""
         func line(_ text: String) {
             out += text
             out += "\n"
         }
-        func remember(_ state: Int) { line("BED_MESH_CALIBRATE_SET EXECUTE_CALIBRATE_FROM_SLICER=\(state)") }
+        func remember(_ state: Int) { out += StockPartSkip.remember(base + state) }
         func ifColder(_ than: Int) { line("SET_CONDITION A=NOZZLE_TEMP B=\(than)") }
         // Conditions don't nest: one end closes them all.
         func inState(_ state: Int, _ body: () -> Void) {
-            line("SET_CONDITION A=PRINT_CALIBRATE B=\(state)")
+            line("SET_CONDITION A=PRINT_CALIBRATE B=\(base + state)")
             body()
             line("SET_CONDITION_END")
         }
@@ -303,6 +508,7 @@ public enum StockPartSkip {
         let above = min(at.z + 5, 257)
 
         line(begin)
+        if colours.gone.count > 1 { line("SET_CONDITION A=PRINT_CALIBRATE B=\(base)") }
         remember(State.heard)
         ifColder(plan.threshold)
         remember(State.idle)
@@ -363,26 +569,32 @@ public enum StockPartSkip {
                 line("EXCLUDE_OBJECT NAME=\(part.name)")
                 line("M104 S\(plan.done)")
                 waitSeconds(8)
-                remember(State.finish)
+                remember(State.finish + (colours.without(gone, i) - gone) * states)
             }
         }
-        inState(State.finish) {
-            line("M106 S0")
-            line("M109 S\(plan.temp)")
-            line("G1 E10 F300")
-            line("G1 E-1 F1800")
-            line("M400")
-            for _ in 0..<2 {
-                line("G1 X80 F7200")
-                line("G1 X64 F7200")
+        // Where the skip leaves the print, which can be without one of the filaments.
+        var ends = [gone]
+        for i in plan.parts.indices where !ends.contains(colours.without(gone, i)) { ends.append(colours.without(gone, i)) }
+        for then in ends {
+            let state = (then - gone) * states
+            inState(State.finish + state) {
+                line("M106 S0")
+                line("M109 S\(plan.temp)")
+                line("G1 E10 F300")
+                line("G1 E-1 F1800")
+                line("M400")
+                for _ in 0..<2 {
+                    line("G1 X80 F7200")
+                    line("G1 X64 F7200")
+                }
+                line("G1 Y245 F6000")
+                line("G1 X\(num(at.x)) Y\(num(at.y)) F12000")
+                line("G1 Z\(num(at.z)) F600")
+                line("M106 S\(at.fan)")
+                line("G1 E1 F1800")
+                line("RESTORE_GCODE_STATE NAME=PART_SKIP MOVE=1 MOVE_SPEED=50")
+                remember(State.idle + state)
             }
-            line("G1 Y245 F6000")
-            line("G1 X\(num(at.x)) Y\(num(at.y)) F12000")
-            line("G1 Z\(num(at.z)) F600")
-            line("M106 S\(at.fan)")
-            line("G1 E1 F1800")
-            line("RESTORE_GCODE_STATE NAME=PART_SKIP MOVE=1 MOVE_SPEED=50")
-            remember(State.idle)
         }
         line(end)
         return out
