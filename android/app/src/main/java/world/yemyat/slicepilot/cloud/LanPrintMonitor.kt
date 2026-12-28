@@ -543,43 +543,55 @@ class LanPrintMonitor(
             return StartPrintRpcResult.SendFailed(AppStrings.get(R.string.lan_err_mqtt_not_registered))
         }
 
-        val reqId = allocateRpcId()
-        val deferred = CompletableDeferred<JSONObject?>()
-        pendingRequests[reqId] = deferred
-
-        val params =
-            JSONObject()
-                .put("storage_media", "local")
-                .put("filename", fileName)
-                .put("config", CloudPrintManager.buildCc2StartPrintConfig(slots, bedLeveling))
-        val message =
-            JSONObject()
-                .put("id", reqId)
-                .put("method", METHOD_START_PRINT)
-                .put("params", params)
-                .toString()
-
-        try {
-            c
-                .publishWith()
-                .topic("elegoo/$sn/$cid/api_request")
-                .payload(message.toByteArray(Charsets.UTF_8))
-                .send()
-                .get(10, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            pendingRequests.remove(reqId)
-            if (e is CancellationException) throw e
-            return StartPrintRpcResult.SendFailed(e.message ?: AppStrings.get(R.string.lan_err_mqtt_publish_failed))
-        }
-
+        val topic = "elegoo/$sn/$cid/api_request"
         val reply =
             try {
-                withTimeoutOrNull(20_000L) { deferred.await() }
-            } finally {
-                pendingRequests.remove(reqId)
+                val startSlots =
+                    LanPrintManager.slotsForStart(slots) {
+                        request(c, topic, METHOD_GET_CANVAS, JSONObject(), LanPrintManager.CANVAS_REPLY_MS)
+                    }
+                val params =
+                    JSONObject()
+                        .put("storage_media", "local")
+                        .put("filename", fileName)
+                        .put("config", CloudPrintManager.buildCc2StartPrintConfig(startSlots, bedLeveling))
+                request(c, topic, METHOD_START_PRINT, params, 20_000L)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                return StartPrintRpcResult.SendFailed(e.message ?: AppStrings.get(R.string.lan_err_mqtt_publish_failed))
             } ?: return StartPrintRpcResult.Timeout
 
         return parseStartPrintReply(reply)
+    }
+
+    /** Sends one request and waits for the reply with its id; null when none came in time. */
+    private suspend fun request(
+        c: Mqtt3AsyncClient,
+        topic: String,
+        method: Int,
+        params: JSONObject,
+        timeoutMs: Long,
+    ): JSONObject? {
+        val reqId = allocateRpcId()
+        val reply = CompletableDeferred<JSONObject?>()
+        pendingRequests[reqId] = reply
+        val message =
+            JSONObject()
+                .put("id", reqId)
+                .put("method", method)
+                .put("params", params)
+                .toString()
+        try {
+            c
+                .publishWith()
+                .topic(topic)
+                .payload(message.toByteArray(Charsets.UTF_8))
+                .send()
+                .get(10, TimeUnit.SECONDS)
+            return withTimeoutOrNull(timeoutMs) { reply.await() }
+        } finally {
+            pendingRequests.remove(reqId)
+        }
     }
 
     private fun allocateRpcId(): Int =

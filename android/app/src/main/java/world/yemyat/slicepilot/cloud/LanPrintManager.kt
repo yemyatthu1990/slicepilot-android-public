@@ -1058,34 +1058,43 @@ class LanPrintManager {
                 }
             }
 
-            val requestIdNum = (1000..9999).random()
+            var rpcId = (1000..9000).random()
+
+            // Sends one request and waits for the reply with its id; null when none came in time.
+            fun request(method: Int, params: JSONObject, timeoutMs: Long): JSONObject? {
+                val id = rpcId++
+                val message = JSONObject()
+                    .put("id", id)
+                    .put("method", method)
+                    .put("params", params)
+                    .toString()
+                c.publishWith().topic("elegoo/$serial/$clientId/api_request")
+                    .payload(message.toByteArray(Charsets.UTF_8))
+                    .send().get(10, TimeUnit.SECONDS)
+
+                val deadline = System.currentTimeMillis() + timeoutMs
+                while (System.currentTimeMillis() < deadline) {
+                    val msg = responses.poll()
+                    if (msg == null) {
+                        Thread.sleep(150)
+                        continue
+                    }
+                    val json = try { JSONObject(msg) } catch (_: Exception) { continue }
+                    if (json.optInt("id", -1) == id) return json
+                }
+                return null
+            }
+
+            val startSlots = slotsForStart(slots) { request(2005, JSONObject(), CANVAS_REPLY_MS) }
             val params = JSONObject()
                 .put("storage_media", "local")
                 .put("filename", fileName)
-                .put("config", CloudPrintManager.buildCc2StartPrintConfig(slots, bedLeveling))
-            val message = JSONObject()
-                .put("id", requestIdNum)
-                .put("method", 1020)
-                .put("params", params)
-                .toString()
-            c.publishWith().topic("elegoo/$serial/$clientId/api_request")
-                .payload(message.toByteArray(Charsets.UTF_8))
-                .send().get(10, TimeUnit.SECONDS)
-
-            val deadline = System.currentTimeMillis() + 20_000
-            while (System.currentTimeMillis() < deadline) {
-                val msg = responses.poll()
-                if (msg == null) {
-                    Thread.sleep(150)
-                    continue
-                }
-                val json = try { JSONObject(msg) } catch (_: Exception) { continue }
-                if (json.optInt("id", -1) != requestIdNum) continue
-                val code = json.optJSONObject("result")?.optInt("error_code", -1) ?: -1
-                return if (code == 0) CloudResult.Ok(Unit)
-                else CloudResult.Err(AppStrings.get(R.string.lan_err_rejected_start, code))
-            }
-            return CloudResult.Err(AppStrings.get(R.string.lan_err_no_response))
+                .put("config", CloudPrintManager.buildCc2StartPrintConfig(startSlots, bedLeveling))
+            val reply = request(1020, params, 20_000)
+                ?: return CloudResult.Err(AppStrings.get(R.string.lan_err_no_response))
+            val code = reply.optJSONObject("result")?.optInt("error_code", -1) ?: -1
+            return if (code == 0) CloudResult.Ok(Unit)
+            else CloudResult.Err(AppStrings.get(R.string.lan_err_rejected_start, code))
         } catch (e: Exception) {
             Log.e(TAG, "LAN start print failed", e)
             if (isMqttAuthFailure(e)) return CloudResult.Err(ACCESS_CODE_REJECTED_MESSAGE)
@@ -1145,6 +1154,25 @@ class LanPrintManager {
                 lower.contains("max lan connections") ||
                 // friendlyLanError() output is localized; recognize it in every language.
                 raw == AppStrings.get(R.string.lan_err_max_connections)
+        }
+
+        /** How long a start waits for a CC2 to say whether its Canvas is connected. */
+        internal const val CANVAS_REPLY_MS = 3_000L
+
+        /**
+         * The slots to start a CC2 print with. Without a Canvas the printer can't load a slot and pauses
+         * before the first layer (code 1210), so it is asked first, as Elegoo's own slicer does. Only a
+         * clear "not connected" drops the slots; without an answer they stay.
+         */
+        internal inline fun slotsForStart(
+            slots: List<PrintSlot>,
+            askCanvas: () -> JSONObject?,
+        ): List<PrintSlot> = if (slots.isNotEmpty() && saysNoCanvas(askCanvas())) emptyList() else slots
+
+        /** True when a method 2005 reply lists the Canvas and none is connected. */
+        internal fun saysNoCanvas(reply: JSONObject?): Boolean {
+            val list = reply?.optJSONObject("result")?.optJSONObject("canvas_info")?.optJSONArray("canvas_list") ?: return false
+            return list.length() > 0 && (0 until list.length()).all { list.optJSONObject(it)?.optInt("connected", -1) == 0 }
         }
 
         internal fun parseLanFilamentMessage(payload: String): FilamentInfo? {
