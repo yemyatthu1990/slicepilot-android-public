@@ -118,10 +118,7 @@ object StockPartSkip {
                 var change: String? = null
                 val held = mutableListOf<String>()
                 eachLine(file) { line ->
-                    if (at.endsPartAt(line)) out.write("EXCLUDE_OBJECT_END NAME=${at.part}\n")
-                    val late = at.part == null && line.startsWith("EXCLUDE_OBJECT_END ")
-                    at.read(line)
-                    if (late) return@eachLine
+                    if (!at.follow(line, out)) return@eachLine
                     if (layers >= FIRST_LAYER && colours.gone.size > 1) {
                         if (line.startsWith(CHANGE)) {
                             change = line
@@ -156,6 +153,35 @@ object StockPartSkip {
             if (questions == 0 || !tmp.renameTo(file)) null else plan
         } catch (_: Exception) {
             null
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    /**
+     * Ends each part ahead of the filament changes in a sliced [file], for a Centauri Carbon 2 that skips
+     * parts by itself (community firmware): the slicer leaves most changes inside a part, and a skipped
+     * part would take them along. Returns whether the file had such a change.
+     */
+    fun endPartsBeforeChanges(file: File): Boolean {
+        val tmp = File(file.parentFile, file.name + ".ends.tmp")
+        return try {
+            val config = tail(file)
+            if (!config.contains("\n; printer_model = Elegoo Centauri Carbon 2") || !config.contains("\n; exclude_object = 1")) return false
+            var found = false
+            val look = Walk()
+            eachLine(file) { line ->
+                if (look.endsPartAt(line)) found = true
+                look.read(line)
+            }
+            if (!found) return false
+            tmp.outputStream().writer(Charsets.ISO_8859_1).buffered(1 shl 16).use { out ->
+                val at = Walk()
+                eachLine(file) { line -> if (at.follow(line, out)) out.append(line).append('\n') }
+            }
+            tmp.renameTo(file)
+        } catch (_: Exception) {
+            false
         } finally {
             tmp.delete()
         }
@@ -385,6 +411,17 @@ object StockPartSkip {
 
         /** Whether [line] begins the prime tower or a filament change, which a skipped part must not take along. */
         fun endsPartAt(line: String) = part != null && (line.startsWith(TOWER) || line.startsWith(";==========CC2_CHANGE_FILAMENT") || line.startsWith(CHANGE))
+
+        /** Reads [line], and ends the part in [out] when it must end here. False for the part's own end, which then comes too late. */
+        fun follow(
+            line: String,
+            out: Appendable,
+        ): Boolean {
+            if (endsPartAt(line)) out.append("EXCLUDE_OBJECT_END NAME=$part\n")
+            val late = part == null && line.startsWith("EXCLUDE_OBJECT_END ")
+            read(line)
+            return !late
+        }
 
         /** Whether [line] lays down filament that belongs to the print itself. */
         fun prints(line: String) = !inTower && line.startsWith("G1 ") && (axis(line, 'E') ?: 0.0) > 0 && (axis(line, 'X') != null || axis(line, 'Y') != null)

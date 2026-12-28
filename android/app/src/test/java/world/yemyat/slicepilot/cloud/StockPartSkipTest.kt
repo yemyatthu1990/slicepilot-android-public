@@ -539,6 +539,42 @@ class StockPartSkipTest {
         after.forEachIndexed { i, line -> if (line == "SET_CONDITION A=WIPE_TOWER") assertTrue(after[i - 1].startsWith("EXCLUDE_OBJECT_END ")) }
     }
 
+    @Test fun `no part keeps a filament change for printers that skip by themselves`() {
+        // Different temperatures too: this printer doesn't have to be asked.
+        val file = colourful(listOf(0, 1), listOf(2), listOf(1), layers = 9, temps = listOf(220, 250, 220), extra = "; exclude_object = 1\n")
+        val before = file.readLines()
+        assertTrue(StockPartSkip.endPartsBeforeChanges(file))
+        val after = file.readLines()
+
+        fun inParts(lines: List<String>): List<String> {
+            var part: String? = null
+            return lines.mapNotNull { line ->
+                if (line.startsWith("EXCLUDE_OBJECT_START")) part = line.substringAfter("NAME=")
+                if (line.startsWith("EXCLUDE_OBJECT_END")) assertEquals(part, line.substringAfter("NAME=")).also { part = null }
+                part?.let { "$it $line" }
+            }
+        }
+        assertTrue(inParts(before).any { "M6211" in it })
+        assertEquals(emptyList<String>(), inParts(after).filter { "M6211" in it || "WIPE_TOWER" in it || "X210" in it })
+        // The parts themselves and everything else stay.
+        assertEquals(inParts(before).filter { " E.4 " in it }, inParts(after).filter { " E.4 " in it })
+        assertEquals(before.filter { !it.startsWith("EXCLUDE_OBJECT_END") }, after.filter { !it.startsWith("EXCLUDE_OBJECT_END") })
+        assertFalse(StockPartSkip.endPartsBeforeChanges(file))
+        assertEquals(after, file.readLines())
+    }
+
+    @Test fun `leaves the part ends alone in every other file`() {
+        listOf(
+            colourful(listOf(0), listOf(0), layers = 5, extra = "; exclude_object = 1\n"),
+            colourful(listOf(0), listOf(1), layers = 5, extra = "; exclude_object = 0\n"),
+            colourful(listOf(0), listOf(1), layers = 5, extra = "; exclude_object = 1\n").apply { writeText(readText().replace("Centauri Carbon 2", "Centauri")) },
+        ).forEach { file ->
+            val before = file.readText()
+            assertFalse(StockPartSkip.endPartsBeforeChanges(file))
+            assertEquals(before, file.readText())
+        }
+    }
+
     @Test fun `finds the plan again in the file and in its saved form`() {
         val file = sliced(parts = 3)
         val plan = StockPartSkip.addTo(file)!!

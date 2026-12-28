@@ -526,9 +526,10 @@ class SliceForegroundService : Service() {
                     return@launch
                 }
 
-                if (partSkip) {
-                    val plan = world.yemyat.slicepilot.cloud.StockPartSkip.addTo(File(outPath))
-                    android.util.Log.i("SliceCore", "part skip: ${plan?.let { "${it.parts.size} parts at ${it.temp} C" } ?: "not for this file"}")
+                val plan = if (partSkip) world.yemyat.slicepilot.cloud.StockPartSkip.addTo(File(outPath)) else null
+                if (partSkip) android.util.Log.i("SliceCore", "part skip: ${plan?.let { "${it.parts.size} parts at ${it.temp} C" } ?: "not for this file"}")
+                if (plan == null && world.yemyat.slicepilot.cloud.StockPartSkip.endPartsBeforeChanges(File(outPath))) {
+                    android.util.Log.i("SliceCore", "parts end before the filament changes")
                 }
                 // Reopening a slice brings back one model, which would be half of a shared plate.
                 handleSuccess(jobId, outPath, startedAt, printer, filament, process, modelPath.takeIf { addedModels.isEmpty() })
