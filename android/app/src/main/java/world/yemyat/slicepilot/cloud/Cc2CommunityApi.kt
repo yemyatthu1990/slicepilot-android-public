@@ -24,7 +24,8 @@ class Cc2CommunityApi(
         val current: String?,
     )
 
-    enum class SkipReply { ACCEPTED, REFUSED, NO_ANSWER }
+    /** [BUSY]: the printer runs one command at a time, and a filament change holds the next one up for a minute or two. */
+    enum class SkipReply { ACCEPTED, BUSY, REFUSED, NO_ANSWER }
 
     /** Whether the printer can skip objects with this firmware; null when nothing answered. */
     fun canSkipObjects(ip: String): Boolean? =
@@ -47,9 +48,13 @@ class Cc2CommunityApi(
             ip,
             "/api/control",
             { header("X-CC2-Request", "1").post("object:exclude:$name".toByteArray(Charsets.UTF_8).toRequestBody()) },
-        ) { code, _ ->
+        ) { code, body ->
             Log.i(TAG, "skip object answered HTTP $code")
-            if (code in 200..299) SkipReply.ACCEPTED else SkipReply.REFUSED
+            when {
+                code in 200..299 -> SkipReply.ACCEPTED
+                code == 409 && BUSY_REPLY in body -> SkipReply.BUSY
+                else -> SkipReply.REFUSED
+            }
         } ?: SkipReply.NO_ANSWER
 
     private fun <T> call(
@@ -73,6 +78,7 @@ class Cc2CommunityApi(
     companion object {
         private const val TAG = "Cc2Community"
         const val DEFAULT_PORT = 8081
+        private const val BUSY_REPLY = "Another command is running"
         private const val MAX_REPLY_BYTES = 1024L * 1024L
 
         private val http: OkHttpClient by lazy {

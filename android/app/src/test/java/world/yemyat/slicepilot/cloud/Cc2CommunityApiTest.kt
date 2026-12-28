@@ -1,5 +1,7 @@
 package world.yemyat.slicepilot.cloud
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -25,6 +27,21 @@ class Cc2CommunityApiTest {
         @Volatile var objectsCode = 200
         @Volatile var controlCode = 202
         @Volatile var obeys = true
+
+        /** A filament change is under way: a command that was taken waits for its end, and the next ones are turned away. */
+        @Volatile var changing = false
+        @Volatile private var waiting: String? = null
+
+        fun endChange() {
+            changing = false
+            waiting?.let { excluded = "[\"$it\"]" }
+        }
+
+        fun beginChange(command: String?) {
+            waiting = command
+            changing = true
+        }
+
         val requests = CopyOnWriteArrayList<String>()
         private val server = ServerSocket(0, 20, InetAddress.getByName("127.0.0.1"))
         val port get() = server.localPort
@@ -57,6 +74,13 @@ class Cc2CommunityApiTest {
                 head.startsWith("GET /api/exclude-objects ") ->
                     objectsCode to
                         """{"id":203,"result":{"status":{"exclude_object":{"objects":$objects,"excluded_objects":$excluded,"current_object":""}}}}"""
+                head.startsWith("POST /api/control ") && changing ->
+                    if (waiting == null) {
+                        waiting = body.removePrefix("object:exclude:")
+                        202 to "{\"accepted\":true}"
+                    } else {
+                        409 to "{\"accepted\":false,\"error\":\"Another command is running\"}"
+                    }
                 head.startsWith("POST /api/control ") -> {
                     if (controlCode == 202 && obeys) excluded = "[\"${body.removePrefix("object:exclude:")}\"]"
                     controlCode to "{}"
@@ -180,6 +204,54 @@ class Cc2CommunityApiTest {
         }
 
     @Test
+    fun waitsForTheEndOfAFilamentChange() =
+        runBlocking {
+            connect()
+            report("printing")
+            await { it.objects.size == 2 }
+            printer.beginChange(null)
+            val skip = async { monitor.skipObject("LID_ID_1_COPY_0") }
+            // Longer than it waits for a printer that doesn't answer.
+            delay(1_500)
+            assertFalse(skip.isCompleted)
+            printer.endChange()
+            assertEquals(LanPrintMonitor.SkipResult.SKIPPED, withTimeout(3_000) { skip.await() })
+            assertEquals(1, printer.requests.count { it.startsWith("POST ") })
+        }
+
+    @Test
+    fun asksAgainWhenThePrinterWasBusyWithAnotherCommand() =
+        runBlocking {
+            connect()
+            report("printing")
+            await { it.objects.size == 2 }
+            printer.beginChange("BOX.STL_ID_0_COPY_0")
+            val skip = async { monitor.skipObject("LID_ID_1_COPY_0") }
+            delay(1_500)
+            assertFalse(skip.isCompleted)
+            printer.endChange()
+            assertEquals(LanPrintMonitor.SkipResult.SKIPPED, withTimeout(3_000) { skip.await() })
+        }
+
+    @Test
+    fun stopsWaitingWhenThePrintEnds() =
+        runBlocking {
+            for (end in listOf("complete" to "a.gcode", "printing" to "b.gcode")) {
+                connect()
+                report("printing")
+                await { it.objects.size == 2 }
+                printer.beginChange("BOX.STL_ID_0_COPY_0")
+                val skip = async { monitor.skipObject("LID_ID_1_COPY_0") }
+                delay(500)
+                report(end.first, end.second)
+                assertEquals("$end", LanPrintMonitor.SkipResult.NOT_CONFIRMED, withTimeout(3_000) { skip.await() })
+                val asked = printer.requests.count { it.startsWith("POST ") }
+                delay(500)
+                assertEquals("$end", asked, printer.requests.count { it.startsWith("POST ") })
+            }
+        }
+
+    @Test
     fun aRefusedPartIsNotShownAsSkipped() =
         runBlocking {
             connect()
@@ -189,6 +261,7 @@ class Cc2CommunityApiTest {
             assertEquals(LanPrintMonitor.SkipResult.REFUSED, monitor.skipObject("LID_ID_1_COPY_0"))
             printer.controlCode = 202
             printer.obeys = false
+            monitor.skipCheckEveryMs = 5
             assertEquals(LanPrintMonitor.SkipResult.NOT_CONFIRMED, monitor.skipObject("LID_ID_1_COPY_0"))
             assertTrue(monitor.status.value!!.excludedObjects.isEmpty())
         }
@@ -227,7 +300,7 @@ class Cc2CommunityApiTest {
     fun remembersTheFirmwareForFilesSlicedLater() =
         runBlocking {
             connect()
-            withTimeout(5_000) { while (!monitor.runsCommunityFirmware("SN1")) kotlinx.coroutines.delay(20) }
+            withTimeout(5_000) { while (!monitor.runsCommunityFirmware("SN1")) delay(20) }
             monitor.shutdown()
             assertTrue(monitor.runsCommunityFirmware("SN1"))
             assertFalse(monitor.runsCommunityFirmware("SN2"))

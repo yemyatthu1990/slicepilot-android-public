@@ -1106,24 +1106,45 @@ class LanPrintMonitor(
 
     enum class SkipResult { SKIPPED, REFUSED, NOT_CONFIRMED }
 
-    /** Skips an object of the running print, and waits until the printer lists it as skipped. */
+    /**
+     * Skips an object of the running print, and waits until the printer lists it as skipped.
+     * The community firmware only does that after a filament change that is under way.
+     */
     suspend fun skipObject(name: String): SkipResult =
         withContext(Dispatchers.IO) {
             val ip = lastIp
             if (!supportsExcludeObject || ip.isBlank()) return@withContext SkipResult.REFUSED
             if (!runsCommunityFirmware(serial)) return@withContext skipThroughFile(skipPlan(), name)
-            // Without an answer the command may still have arrived, so look at the list either way.
-            if (community.skipObject(ip, name) == Cc2CommunityApi.SkipReply.REFUSED) return@withContext SkipResult.REFUSED
-            repeat(SKIP_CHECKS) {
+            val job = _status.value?.filename.orEmpty()
+            var reply = community.skipObject(ip, name)
+            var unanswered = 0
+            repeat(SKIP_CHECKS) { check ->
+                if (reply == Cc2CommunityApi.SkipReply.REFUSED) return@withContext SkipResult.REFUSED
                 delay(skipCheckEveryMs)
+                // The next print may well be the same file: its parts are not this one's.
+                if (hasEnded(job)) return@withContext SkipResult.NOT_CONFIRMED
                 val now = community.objects(ip)
                 if (now != null && name in now.excluded) {
                     if (lastIp == ip) showObjects(now)
                     return@withContext SkipResult.SKIPPED
                 }
+                unanswered = if (now == null) unanswered + 1 else 0
+                // Without an answer the command may still have arrived, so the list is looked at for a while.
+                val lost = reply == Cc2CommunityApi.SkipReply.NO_ANSWER && check + 1 >= SKIP_CHECKS_UNANSWERED
+                if (lost || unanswered >= SKIP_CHECKS_UNANSWERED) return@withContext SkipResult.NOT_CONFIRMED
+                if (reply == Cc2CommunityApi.SkipReply.BUSY) {
+                    val again = community.skipObject(ip, name)
+                    if (again != Cc2CommunityApi.SkipReply.NO_ANSWER) reply = again
+                }
             }
             SkipResult.NOT_CONFIRMED
         }
+
+    private fun hasEnded(job: String): Boolean =
+        _status.value?.let {
+            it.state.isTerminal || it.state == PrintJobState.STOPPING || it.state == PrintJobState.IDLE ||
+                (job.isNotBlank() && it.filename.isNotBlank() && it.filename != job)
+        } == true
 
     /** See [StockPartSkip]. */
     internal suspend fun skipThroughFile(
@@ -1211,7 +1232,10 @@ class LanPrintMonitor(
 
     companion object {
         const val TAG = "PrintMonitor"
-        private const val SKIP_CHECKS = 8
+
+        /** Five minutes. A filament change holds a skip up for about one and a half. */
+        private const val SKIP_CHECKS = 200
+        private const val SKIP_CHECKS_UNANSWERED = 8
         private val NO_OBJECTS = Cc2CommunityApi.Objects(emptyList(), emptySet(), null)
         const val METHOD_GET_STATUS = 1002
         const val METHOD_START_PRINT = 1020
