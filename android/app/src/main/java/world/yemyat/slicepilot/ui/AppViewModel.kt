@@ -1622,15 +1622,33 @@ class AppViewModel(
 
     /** True when a part is skipped through the print file, which takes minutes. */
     val skipsSlowly: Boolean
-        get() = selectedPrinter?.isLocal == true && activeLanMonitor === lanPrintMonitor && lanPrintMonitor.skipsThroughFile
+        get() =
+            !_demoMode.value &&
+                (
+                    selectedPrinter?.isElegooCloud == true ||
+                        selectedPrinter?.isLocal == true && activeLanMonitor === lanPrintMonitor && lanPrintMonitor.skipsThroughFile
+                )
 
-    private fun skipCc2Part(name: String) {
+    private fun skipCc2Part(
+        name: String,
+        skip: suspend () -> world.yemyat.slicepilot.cloud.LanPrintMonitor.SkipResult,
+    ) {
         if (!_skippingPart.compareAndSet(null, name)) return
         _skipPartProblem.value = null
+        val startedAt = android.os.SystemClock.elapsedRealtime()
         viewModelScope.launch {
             try {
+                val result = skip()
+                EventNotifier.trackEvent(
+                    "part_skip_finished",
+                    mapOf(
+                        "transport" to if (selectedPrinter?.isLocal == true) "lan" else "cloud",
+                        "result" to result.name.lowercase(),
+                        "seconds" to (android.os.SystemClock.elapsedRealtime() - startedAt) / 1000,
+                    ),
+                )
                 _skipPartProblem.value =
-                    when (lanPrintMonitor.skipObject(name)) {
+                    when (result) {
                         world.yemyat.slicepilot.cloud.LanPrintMonitor.SkipResult.SKIPPED -> null
                         world.yemyat.slicepilot.cloud.LanPrintMonitor.SkipResult.REFUSED ->
                             name to AppStrings.get(R.string.skip_part_refused, name)
@@ -1651,7 +1669,15 @@ class AppViewModel(
                 cur?.copy(excludedObjects = cur.excludedObjects + name)
             }
         } else if (selectedPrinter?.isLocal == true && activeLanMonitor.supportsExcludeObject) {
-            if (activeLanMonitor === lanPrintMonitor) skipCc2Part(name) else activeLanMonitor.excludeObject(name)
+            if (activeLanMonitor === lanPrintMonitor) skipCc2Part(name) { lanPrintMonitor.skipObject(name) } else activeLanMonitor.excludeObject(name)
+        } else if (selectedPrinter?.isElegooCloud == true) {
+            val cp = selectedPrinter?.let { sp -> sp.cloudPrinter ?: _printers.value.firstOrNull { it.id == sp.id } } ?: return
+            val status = _printStatus.value ?: return
+            skipCc2Part(name) {
+                cloudPrint.skipPart(cp, status, name).also {
+                    _printStatus.update { now -> if (now?.filename == status.filename) world.yemyat.slicepilot.cloud.StockPartSkip.withParts(now) else now }
+                }
+            }
         }
     }
 
@@ -2197,6 +2223,8 @@ class AppViewModel(
             pendingSpeedMode = null
             pendingSpeedPercent = null
         }
+        // Over Wi-Fi the monitor adds the parts itself.
+        if (selectedPrinter?.isElegooCloud == true) return world.yemyat.slicepilot.cloud.StockPartSkip.withParts(speedResult.status)
         return speedResult.status
     }
 
@@ -6567,6 +6595,12 @@ class AppViewModel(
         e.apply()
     }
 
+    private fun slicesForCc2(profile: String): Boolean {
+        val sp = selectedPrinter ?: return false
+        if (sp.isElegooCloud) return profile.startsWith("Elegoo Centauri Carbon 2 ")
+        return sp.lanPrinter?.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.CC2_MQTT
+    }
+
     private fun safeGcodeName(title: String?): String {
         val base = title?.trim().orEmpty()
         val cleaned =
@@ -6772,7 +6806,7 @@ class AppViewModel(
                     )
                 }
                 // The Centauri Carbon 2 can only skip what the file names.
-                if (selectedPrinter?.lanPrinter?.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.CC2_MQTT) {
+                if (slicesForCc2(printer)) {
                     appendLine("exclude_object=1")
                 }
             }
@@ -6813,10 +6847,8 @@ class AppViewModel(
                 fileFilaments = if (plateFiles.size > 1 && multiColourActive) PlateFilaments(plateFiles).places else emptyList(),
                 allowModelShift = allowModelShift(),
                 partSkip =
-                    selectedPrinter?.lanPrinter?.let {
-                        it.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.CC2_MQTT &&
-                            !lanPrintMonitor.runsCommunityFirmware(it.serial)
-                    } == true,
+                    slicesForCc2(printer) &&
+                        selectedPrinter?.let { lanPrintMonitor.runsCommunityFirmware(it.lanPrinter?.serial ?: it.id) } == false,
                 textModifiers =
                     PackedTextModifiers.from(_textStamps.value) { fontId ->
                         NativeLib.fontPathFor(fontId)

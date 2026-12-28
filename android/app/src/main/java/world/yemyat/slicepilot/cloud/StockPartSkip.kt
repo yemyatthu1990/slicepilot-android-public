@@ -462,6 +462,22 @@ object StockPartSkip {
 
     fun planOf(fileName: String): Plan? = stored(fileName)?.let { runCatching { Plan.fromJson(it) }.getOrNull() }
 
+    /** The plan of the print that [status] is about. */
+    fun planFor(status: PrintStatus): Plan? = planOf(status.filename)?.takeIf { status.totalLayer == 0 || status.totalLayer == it.layers }
+
+    /** The [status] of a cloud print, with the parts: the printer itself doesn't report them. */
+    fun withParts(status: PrintStatus): PrintStatus {
+        val plan = if (status.state.isInProgress) planFor(status) else null
+        // The same file can be printed again, with all its parts.
+        val begins = status.currentLayer <= 1
+        if (plan != null && status.currentLayer == 1 && skippedIn(status.filename).isNotEmpty()) setSkipped(status.filename, emptySet())
+        return status.copy(
+            objects = plan?.parts.orEmpty(),
+            excludedObjects = if (plan == null || begins) emptySet() else skippedIn(status.filename),
+            currentObject = null,
+        )
+    }
+
     fun skippedIn(fileName: String): Set<String> =
         stored(fileName)?.optJSONArray("skipped")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
 

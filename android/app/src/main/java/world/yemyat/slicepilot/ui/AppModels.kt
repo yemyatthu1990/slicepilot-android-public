@@ -332,6 +332,8 @@ data class ConnectedPrinter(
             !isLocal &&
                 (cloudProvider == world.yemyat.slicepilot.cloud.CloudProvider.BAMBU ||
                     cloudPrinter?.provider == world.yemyat.slicepilot.cloud.CloudProvider.BAMBU)
+
+    val isElegooCloud: Boolean get() = !isLocal && !isBambuCloud
 }
 
 fun CloudPrinter.toConnectedPrinter(): ConnectedPrinter =

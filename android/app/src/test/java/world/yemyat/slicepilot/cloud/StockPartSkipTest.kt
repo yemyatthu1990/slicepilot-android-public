@@ -358,6 +358,40 @@ class StockPartSkipTest {
         assertFalse(before.layers.isEmpty())
     }
 
+    /** What the app sends while the printer reports the nozzle targets [seen], one per look; null = no answer. */
+    private fun sentWhile(vararg seen: Int?): Pair<LanPrintMonitor.SkipResult, List<Int>> =
+        runBlocking {
+            val plan = StockPartSkip.Plan(listOf("A", "B").map { PrintObject(it, null, emptyList()) }, 220, 12)
+            var now: PrintStatus? = PrintStatus(state = PrintJobState.PRINTING, filename = "a.gcode", currentLayer = 4, totalLayer = 12, nozzleTarget = 220f)
+            val answers = seen.iterator()
+            val sent = mutableListOf<Int>()
+            val skipper =
+                PartSkipper(
+                    status = { now },
+                    refresh = {
+                        now =
+                            if (answers.hasNext()) {
+                                answers.next()?.let { PrintStatus(state = PrintJobState.PRINTING, filename = "a.gcode", currentLayer = 4, nozzleTarget = it.toFloat()) }
+                            } else {
+                                PrintStatus(state = PrintJobState.COMPLETED, filename = "a.gcode")
+                            }
+                    },
+                    setNozzle = { sent += it },
+                    checkEveryMs = 1,
+                )
+            skipper.skip(plan, "B") to sent
+        }
+
+    @Test
+    fun `answers each question once, also when some looks get no answer`() {
+        val done = LanPrintMonitor.SkipResult.SKIPPED to listOf(235, 235, 235)
+        // hot, cooling, "A?", "B?", cooling, "B, sure?", skipped
+        assertEquals(done, sentWhile(220, 235, 212, 214, 215, 235, 195, 200, 235, 190))
+        assertEquals(done, sentWhile(null, 220, null, 235, 212, null, 215, null, 235, 195, 200, 200, null, 190))
+        // The answer got lost: not again until the next question.
+        assertEquals(LanPrintMonitor.SkipResult.NOT_CONFIRMED to listOf(235, 235), sentWhile(220, 235, 215, 215, 215, 190))
+    }
+
     /** Whether the app still waits to skip a part after the printer has reported each of [then]. */
     private fun stillWaiting(vararg then: Triple<String, String, Int>): Boolean =
         runBlocking {

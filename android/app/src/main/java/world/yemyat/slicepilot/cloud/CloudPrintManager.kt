@@ -41,9 +41,10 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
         val latch = CountDownLatch(1)
         @Volatile var ok = false
         @Volatile var error = ""
+        @Volatile var result: JSONObject? = null
     }
 
-    private data class Res(val ok: Boolean, val message: String)
+    private data class Res(val ok: Boolean, val message: String, val result: JSONObject? = null)
 
     private val rtmMutex = Mutex()
     @Volatile private var client: RtmClient? = null
@@ -54,6 +55,9 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
     @Volatile private var cachedCredAtMs: Long = 0L
     private val pending = ConcurrentHashMap<Int, PendingRequest>()
     private val requestCounter = AtomicInteger(1000)
+
+    /** The last [askOnce] got no answer, so the next one logs in again. */
+    @Volatile private var connectionLost = false
 
     @Volatile private var download: PrinterDownload? = null
     private val downloadMutex = Mutex()
@@ -93,6 +97,7 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                 result.has("code") -> result.optInt("code", 0)
                 else -> 0
             }
+        p.result = result
         p.ok = code == 0
         if (!p.ok) {
             p.error = result?.optString("error_msg", "").orEmpty()
@@ -188,6 +193,7 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                 }
 
                 ensureActive()
+                StockPartSkip.sent(originalName, StockPartSkip.read(gcode))
                 onStatus(AppStrings.get(R.string.cl_status_starting_print))
                 val startParams =
                     JSONObject()
@@ -245,6 +251,57 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                 cachedCred = null
                 CloudResult.Err(e.message ?: "control failed")
             }
+        }
+
+    /** Skips a part of the running print through its file, see [StockPartSkip]. [shown] is its last known status. */
+    suspend fun skipPart(
+        printer: CloudPrinter,
+        shown: PrintStatus,
+        name: String,
+    ): LanPrintMonitor.SkipResult =
+        withContext(Dispatchers.IO) {
+            // Asked from the printer itself: what the cloud reports can be too old to answer a question in time.
+            var now: PrintStatus? = shown
+            var known = shown
+            PartSkipper(
+                status = { now },
+                refresh = {
+                    now = askOnce(printer, LanPrintMonitor.METHOD_GET_STATUS, JSONObject())?.let { LanPrintMonitor.mergePrintStatus(known, it) }
+                    now?.let { known = it }
+                },
+                setNozzle = { askOnce(printer, 1028, JSONObject().put("extruder", it)) },
+            ).skip(StockPartSkip.planFor(shown), name)
+        }
+
+    /** Sends a command once, without the second try of [control]. Null when the printer refused it or didn't answer. */
+    private suspend fun askOnce(
+        printer: CloudPrinter,
+        method: Int,
+        params: JSONObject,
+    ): JSONObject? =
+        try {
+            val lost = connectionLost
+            when (val cred = getCredential(forceRefresh = lost)) {
+                is CloudResult.Err -> null
+                is CloudResult.Ok -> {
+                    ensureLoggedIn(cred.value, forceReconnect = lost)
+                    connectionLost = false
+                    val channel = cred.value.userId + printer.id
+                    client?.let { subscribeChannel(it, channel) }
+                    val sentAt = System.nanoTime()
+                    val res = send(channel, method, params, ASK_TIMEOUT_MS)
+                    val target = res.result?.optJSONObject("extruder")?.opt("target")
+                    Log.i(TAG, "part skip: $method $params ok=${res.ok} ${res.message} target=$target after ${(System.nanoTime() - sentAt) / 1_000_000} ms")
+                    connectionLost = !res.ok && isRtmTransportError(res.message)
+                    res.result?.takeIf { res.ok }
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "part skip: $method failed: ${e.message}")
+            connectionLost = true
+            null
         }
 
     /**
@@ -380,7 +437,7 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
             false
         }
         pending.remove(id)
-        return if (!got) Res(false, "printer response timed out") else Res(pendingRequest.ok, pendingRequest.error)
+        return if (!got) Res(false, "printer response timed out") else Res(pendingRequest.ok, pendingRequest.error, pendingRequest.result)
     }
 
     /**
@@ -582,6 +639,7 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
         private val AGORA_APP_ID = BuildConfig.AGORA_APP_ID
         private const val TAG = "CloudPrint"
         private const val CRED_TTL_MS = 5 * 60_000L
+        private const val ASK_TIMEOUT_MS = 6_000L
 
         internal enum class RtmSessionAction {
             /** Already logged in as this user with this exact token — skip renewToken/recreate. */
