@@ -335,6 +335,33 @@ public enum LanStatusMerger {
         )
     }
 
+    /// How long a start waits for a CC2 to say whether its Canvas is connected.
+    static let canvasReplySeconds = 3.0
+
+    /// The slots to start a CC2 print with. Without a Canvas the printer can't load a slot and pauses
+    /// before the first layer (code 1210), so it is asked first, as Elegoo's own slicer does. Only a
+    /// clear "not connected" drops the slots; without an answer they stay.
+    static func slotsForStart(
+        _ slots: [PrintSlot],
+        askCanvas: () async throws -> [String: Any]?
+    ) async rethrows -> [PrintSlot] {
+        if slots.isEmpty { return slots }
+        return saysNoCanvas(try await askCanvas()) ? [] : slots
+    }
+
+    /// True when a method 2005 reply lists the Canvas and none is connected.
+    static func saysNoCanvas(_ reply: [String: Any]?) -> Bool {
+        let info = (reply?["result"] as? [String: Any])?["canvas_info"] as? [String: Any]
+        guard let list = info?["canvas_list"] as? [[String: Any]], !list.isEmpty else { return false }
+        return list.allSatisfy { ModelBrowserHTTP.intValue($0["connected"]) == 0 }
+    }
+
+    /// The error in a CC2's reply to a start; 0 when it started.
+    static func startErrorCode(_ reply: [String: Any]) -> Int {
+        guard let result = reply["result"] as? [String: Any] else { return -1 }
+        return ModelBrowserHTTP.intValue(result["error_code"]) ?? ModelBrowserHTTP.intValue(result["code"]) ?? 0
+    }
+
     /// Parses CC2 LAN MQTT filament/canvas messages (method 2005 / 1002; `LanPrintManager.kt:1012`).
     public static func parseLanFilamentMessage(json root: [String: Any]) -> FilamentInfo? {
         var result = (root["result"] as? [String: Any]) ?? (root["data"] as? [String: Any]) ?? root
@@ -1734,52 +1761,52 @@ public enum LanPrinterClient {
             try? await Task.sleep(for: .milliseconds(150))
         }
 
-        let reqNum = Int.random(in: 1000...9999)
-        let slotArr: [[String: Any]] = slots.map { ["t": $0.t, "canvas_id": $0.canvasId, "tray_id": $0.trayId] }
-        let startObj: [String: Any] = [
-            "id": reqNum,
-            "method": 1020,
-            "params": [
-                "storage_media": "local",
-                "filename": fileName,
-                "config": [
-                    "delay_video": false,
-                    "printer_check": bedLeveling,
-                    "print_layout": "A",
-                    "bedlevel_force": bedLeveling,
-                    "slot_map": slotArr,
-                ],
-            ],
-        ]
-        let startData = try JSONSerialization.data(withJSONObject: startObj)
-        try await mqtt.publish(topic: "elegoo/\(serial)/\(clientId)/api_request", payload: startData)
+        var nextId = Int.random(in: 1000...9000)
 
-        let deadline = Date().addingTimeInterval(20)
-        while Date() < deadline {
-            if let msg = responses.popFirst() {
-                guard let d = msg.data(using: .utf8),
-                      let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                      ModelBrowserHTTP.intValue(obj["id"]) == reqNum
-                else { continue }
-                let resultObj = obj["result"] as? [String: Any]
-                let code: Int
-                if let resultObj {
-                    if let ec = ModelBrowserHTTP.intValue(resultObj["error_code"]) {
-                        code = ec
-                    } else if let c = ModelBrowserHTTP.intValue(resultObj["code"]) {
-                        code = c
-                    } else {
-                        code = 0
-                    }
-                } else {
-                    code = -1
+        // Sends one request and waits for the reply with its id; nil when none came in time.
+        func request(_ method: Int, params: [String: Any], seconds: Double) async throws -> [String: Any]? {
+            try Task.checkCancellation()
+            let id = nextId
+            nextId += 1
+            let data = try JSONSerialization.data(withJSONObject: ["id": id, "method": method, "params": params])
+            try await mqtt.publish(topic: "elegoo/\(serial)/\(clientId)/api_request", payload: data)
+            let deadline = Date().addingTimeInterval(seconds)
+            while Date() < deadline {
+                guard let msg = responses.popFirst() else {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    continue
                 }
-                if code == 0 { return }
-                throw LanPrinterError.message(String(localized: "Printer rejected start (error \(code))."))
+                if let obj = try? JSONSerialization.jsonObject(with: Data(msg.utf8)) as? [String: Any],
+                   ModelBrowserHTTP.intValue(obj["id"]) == id
+                {
+                    return obj
+                }
             }
-            try? await Task.sleep(for: .milliseconds(150))
+            return nil
         }
-        throw LanPrinterError.message(String(localized: "Printer did not respond to start command."))
+
+        let startSlots = try await LanStatusMerger.slotsForStart(slots) {
+            try await request(2005, params: [:], seconds: LanStatusMerger.canvasReplySeconds)
+        }
+        let slotArr: [[String: Any]] = startSlots.map { ["t": $0.t, "canvas_id": $0.canvasId, "tray_id": $0.trayId] }
+        let reply = try await request(1020, params: [
+            "storage_media": "local",
+            "filename": fileName,
+            "config": [
+                "delay_video": false,
+                "printer_check": bedLeveling,
+                "print_layout": "A",
+                "bedlevel_force": bedLeveling,
+                "slot_map": slotArr,
+            ],
+        ], seconds: 20)
+        guard let reply else {
+            throw LanPrinterError.message(String(localized: "Printer did not respond to start command."))
+        }
+        let code = LanStatusMerger.startErrorCode(reply)
+        if code != 0 {
+            throw LanPrinterError.message(String(localized: "Printer rejected start (error \(code))."))
+        }
     }
 
     // MARK: - Elegoo CC1 SDCP Upload (`POST /uploadFile/upload`) + Start Print (`Cmd 128`)

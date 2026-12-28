@@ -186,6 +186,36 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
         slots: [PrintSlot],
         bedLeveling: Bool
     ) async throws {
+        let startSlots = try await LanStatusMerger.slotsForStart(slots) {
+            try await request(2005, params: [:], seconds: LanStatusMerger.canvasReplySeconds)
+        }
+        let slotArr: [[String: Any]] = startSlots.map { ["t": $0.t, "canvas_id": $0.canvasId, "tray_id": $0.trayId] }
+        let reply = try await request(1020, params: [
+            "storage_media": "local",
+            "filename": fileName,
+            "config": [
+                "delay_video": false,
+                "printer_check": bedLeveling,
+                "print_layout": "A",
+                "bedlevel_force": bedLeveling,
+                "slot_map": slotArr,
+            ],
+        ], seconds: 20)
+        guard let reply else {
+            throw LanPrinterError.message(isConnected
+                ? String(localized: "Printer did not respond to start command.")
+                : String(localized: "Printer disconnected while starting print."))
+        }
+        let code = LanStatusMerger.startErrorCode(reply)
+        if code != 0 {
+            throw LanPrinterError.message(String(localized: "Printer rejected start (error \(code))."))
+        }
+    }
+
+    /// Sends one request and waits for the reply with its id; nil when none came in time or the
+    /// connection is gone. A print that was cancelled by now is not started any more.
+    private func request(_ method: Int, params: [String: Any], seconds: Double) async throws -> [String: Any]? {
+        try Task.checkCancellation()
         let (mqtt, cid, sn, reqNum) = lock.withLock { () -> (MqttWireClient?, String, String, Int) in
             let next = nextRpcId
             nextRpcId = next >= 9999 ? 3000 : next + 1
@@ -199,54 +229,18 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
         lock.withLock { pendingRpcReplies[reqNum] = replyBox }
         defer { _ = lock.withLock { pendingRpcReplies.removeValue(forKey: reqNum) } }
 
-        let slotArr: [[String: Any]] = slots.map { ["t": $0.t, "canvas_id": $0.canvasId, "tray_id": $0.trayId] }
-        let startObj: [String: Any] = [
-            "id": reqNum,
-            "method": 1020,
-            "params": [
-                "storage_media": "local",
-                "filename": fileName,
-                "config": [
-                    "delay_video": false,
-                    "printer_check": bedLeveling,
-                    "print_layout": "A",
-                    "bedlevel_force": bedLeveling,
-                    "slot_map": slotArr,
-                ],
-            ],
-        ]
-        let startData = try JSONSerialization.data(withJSONObject: startObj)
+        let data = try JSONSerialization.data(withJSONObject: ["id": reqNum, "method": method, "params": params])
         do {
-            try await mqtt.publish(topic: "elegoo/\(sn)/\(cid)/api_request", payload: startData)
+            try await mqtt.publish(topic: "elegoo/\(sn)/\(cid)/api_request", payload: data)
         } catch {
             throw StartPrintSendError(reason: error.localizedDescription)
         }
 
-        let deadline = Date().addingTimeInterval(20)
-        while Date() < deadline {
-            if let obj = replyBox.get() {
-                let resultObj = obj["result"] as? [String: Any]
-                let code: Int
-                if let resultObj {
-                    if let ec = ModelBrowserHTTP.intValue(resultObj["error_code"]) {
-                        code = ec
-                    } else if let c = ModelBrowserHTTP.intValue(resultObj["code"]) {
-                        code = c
-                    } else {
-                        code = 0
-                    }
-                } else {
-                    code = -1
-                }
-                if code == 0 { return }
-                throw LanPrinterError.message(String(localized: "Printer rejected start (error \(code))."))
-            }
-            if !isConnected {
-                throw LanPrinterError.message(String(localized: "Printer disconnected while starting print."))
-            }
+        let deadline = Date().addingTimeInterval(seconds)
+        while replyBox.get() == nil, isConnected, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(100))
         }
-        throw LanPrinterError.message(String(localized: "Printer did not respond to start command."))
+        return replyBox.get()
     }
 
     private func connectAndRegister() async -> Bool {
