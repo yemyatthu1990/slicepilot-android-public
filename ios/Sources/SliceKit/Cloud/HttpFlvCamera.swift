@@ -16,7 +16,7 @@ import VideoToolbox
 public enum HttpFlvCamera {
     /// Streams JPEG frames decoded from an HTTP-FLV H.264 stream, at most `maxFps` per second.
     public static func jpegFrames(from urlString: String, maxFps: Double = 8) -> AsyncThrowingStream<Data, Error> {
-        AsyncThrowingStream { continuation in
+        AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let task = Task.detached(priority: .userInitiated) {
                 guard let url = URL(string: urlString) else {
                     continuation.finish(throwing: CameraStreamError.invalidURL(urlString))

@@ -199,8 +199,7 @@ public enum MqttPacketCodec {
         let totalLen = idx + remainingLen
         guard bytes.count >= totalLen else { return nil }
 
-        let body = Array(bytes[idx..<totalLen])
-        buffer.removeFirst(totalLen)
+        let body = Array(buffer.takeFirst(totalLen)[idx...])
 
         switch packetType {
         case 2: // CONNACK

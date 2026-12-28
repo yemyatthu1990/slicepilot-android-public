@@ -130,6 +130,8 @@ public enum CameraStreamClient {
     }
 
     /// Streams decoded JPEG byte frames from an MJPEG HTTP endpoint or `bambu6000://` TLS stream.
+    /// Only the newest picture waits for the screen, here and in the readers below: a phone that can't draw
+    /// them all would otherwise queue the rest in memory and show an older and older picture.
     public static func frames(
         from urlString: String,
         apiKey: String = "",
@@ -151,7 +153,7 @@ public enum CameraStreamClient {
     /// Raw TCP HTTP/1.0 MJPEG reader using `NWConnection`, avoiding Apple `URLSession`'s
     /// `multipart/x-mixed-replace` response-splitting issue on Klipper/uStreamer/OctoPrint/Creality.
     private static func rawHttpMjpegFrames(from urlString: String, apiKey: String) -> AsyncThrowingStream<Data, Error> {
-        AsyncThrowingStream { continuation in
+        AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let task = Task.detached(priority: .userInitiated) {
                 guard let url = URL(string: urlString),
                       let host = url.host, !host.isEmpty
@@ -292,7 +294,7 @@ public enum CameraStreamClient {
 
     /// Bambu Lab P1 / A1 LAN TLS `:6000` framed JPEG camera stream (`bambu6000://<host>[:6000]`).
     private static func bambu6000Frames(from urlString: String, accessCode: String) -> AsyncThrowingStream<Data, Error> {
-        AsyncThrowingStream { continuation in
+        AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let task = Task.detached(priority: .userInitiated) {
                 guard let url = URL(string: urlString),
                       let host = url.host, !host.isEmpty
@@ -351,7 +353,7 @@ public enum CameraStreamClient {
         apiKey: String,
         digestCredentials: (user: String, pass: String)?
     ) -> AsyncThrowingStream<Data, Error> {
-        AsyncThrowingStream { continuation in
+        AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let task = Task.detached(priority: .userInitiated) {
                 guard let url = URL(string: urlString) else {
                     continuation.finish(throwing: CameraStreamError.invalidURL(urlString))
@@ -458,7 +460,7 @@ public enum CameraStreamClient {
         digestCredentials: (user: String, pass: String)? = nil,
         onStaleFrame: (@Sendable () -> Void)? = nil
     ) -> AsyncThrowingStream<Data, Error> {
-        AsyncThrowingStream { continuation in
+        AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let task = Task.detached(priority: .userInitiated) {
                 let config = URLSessionConfiguration.ephemeral
                 config.timeoutIntervalForRequest = 8
@@ -564,6 +566,17 @@ public enum CameraStreamClient {
                 task.cancel()
             }
         }
+    }
+}
+
+extension Data {
+    /// Takes `count` bytes off the front. `removeFirst` alone keeps every byte already read in memory,
+    /// and a camera left open filled it up.
+    mutating func takeFirst(_ count: Int) -> Data {
+        let taken = Data(prefix(count))
+        removeFirst(count)
+        if startIndex > self.count { self = Data(self) }
+        return taken
     }
 }
 
@@ -703,10 +716,7 @@ public final class LanBlockingSocket: @unchecked Sendable {
                 throw CameraStreamError.connectionFailed(String(localized: "Read timed out"))
             }
         }
-        let n = min(maxBytes, buf.count)
-        let d = Data(buf.prefix(n))
-        buf.removeFirst(n)
-        return d
+        return buf.takeFirst(min(maxBytes, buf.count))
     }
 
     public func readExact(_ count: Int, timeoutSeconds: TimeInterval = 15) throws -> Data {
@@ -719,9 +729,7 @@ public final class LanBlockingSocket: @unchecked Sendable {
                 throw CameraStreamError.connectionFailed(String(localized: "Read timed out"))
             }
         }
-        let d = Data(buf.prefix(count))
-        buf.removeFirst(count)
-        return d
+        return buf.takeFirst(count)
     }
 
     public func write(_ data: Data) throws {
