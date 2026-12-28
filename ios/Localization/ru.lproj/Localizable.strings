@@ -701,6 +701,7 @@
 "Pairing…" = "Привязка…";
 "Parameters" = "Параметры";
 "Part %lld" = "Деталь %1$lld";
+"Part colour" = "Цвет детали";
 "Parts" = "Детали";
 "Password" = "Пароль";
 "Path" = "Путь";
@@ -837,6 +838,7 @@
 "Resend (%llds)" = "Повторить (%lld с)";
 "Reset" = "Сброс";
 "Reset all" = "Сбросить всё";
+"Reset colour" = "Сбросить цвет";
 "Resume" = "Продолжить";
 "Resuming…" = "Возобновление…";
 "Retry camera" = "Повторить камеру";

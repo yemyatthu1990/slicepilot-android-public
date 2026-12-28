@@ -651,6 +651,18 @@ struct PrintSetupView: View {
                         onPose: { fullscreen = true },
                         onManage: { showPartsSheet = true }
                     )
+                    let choices = vm.partColourChoices()
+                    if !choices.isEmpty, !vm.modelLoading {
+                        let part = min(max(vm.selectedPart, 0), partNames.count - 1)
+                        PartColourRow(
+                            choices: choices,
+                            selected: vm.partSpool(part, multiForHints),
+                            // The way back for a part that comes in several colours, or in another one.
+                            canReset: !multiForHints.isEmpty && meshData?.parts[part].filament != nil,
+                            onSelect: { vm.setPartColour(part, spool: $0) },
+                            onReset: { vm.setPartColour(part, spool: nil) }
+                        )
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1439,6 +1451,68 @@ private struct InlinePartsStrip: View {
                 colors.surfaceVariant.opacity(0.48),
                 in: RoundedRectangle(cornerRadius: Radius.sm, style: .circular)
             )
+        }
+    }
+}
+
+// MARK: - The colour of a part (`PrintSetupScreen.kt PartColourRow`)
+
+/// The spools the selected part can print with. The one it does print with has a gold ring.
+private struct PartColourRow: View {
+    let choices: [SpoolChoice]
+    let selected: FilamentSlot?
+    let canReset: Bool
+    let onSelect: (SpoolChoice) -> Void
+    let onReset: () -> Void
+
+    @Environment(\.appColorScheme) private var colors
+
+    var body: some View {
+        let multiCanvas = Set(choices.map(\.slot.canvasId)).count > 1
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                BrandSectionLabel(text: String(localized: "Part colour"))
+                Spacer()
+                if canReset {
+                    Button(action: onReset) {
+                        Text("Reset colour")
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                            .foregroundStyle(colors.primary)
+                            .padding(.horizontal, 8)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(choices, id: \.slot) { choice in
+                        let isSelected = choice.slot == selected
+                        let shape = RoundedRectangle(cornerRadius: 10, style: .circular)
+                        Button { onSelect(choice) } label: {
+                            HStack(spacing: 6) {
+                                ColourDots(hexes: [choice.colorHex])
+                                Text(verbatim: "\(MultiColourMapping.formatSlotTag(choice.slot, multiCanvas: multiCanvas)) · \(choice.type)")
+                                    .font(.system(size: 12, weight: isSelected ? .bold : .medium))
+                                    .foregroundStyle(colors.onSurface)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 40)
+                            .background(isSelected ? colors.secondaryContainer : colors.surfaceVariant.opacity(0.55), in: shape)
+                            .overlay(
+                                shape.strokeBorder(
+                                    isSelected ? Color.LanternGold : Color.LanternGold.opacity(0.16),
+                                    lineWidth: isSelected ? 1.5 : 1
+                                )
+                            )
+                            .contentShape(shape)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+            }
         }
     }
 }

@@ -701,6 +701,7 @@
 "Pairing…" = "Abbinamento…";
 "Parameters" = "Parametri";
 "Part %lld" = "Parte %1$lld";
+"Part colour" = "Colore della parte";
 "Parts" = "Parti";
 "Password" = "Password";
 "Path" = "Percorso";
@@ -837,6 +838,7 @@
 "Resend (%llds)" = "Invia di nuovo (%lld s)";
 "Reset" = "Reimposta";
 "Reset all" = "Reimposta tutto";
+"Reset colour" = "Ripristina colore";
 "Resume" = "Riprendi";
 "Resuming…" = "Ripresa in corso…";
 "Retry camera" = "Riprova fotocamera";

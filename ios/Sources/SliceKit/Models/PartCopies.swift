@@ -32,12 +32,13 @@ public enum PartCopies {
         return parts.indices.filter { source(of: $0, in: parts) == wanted }
     }
 
-    /// `mesh` with one more copy of part `index`, as the last part.
+    /// `mesh` with one more copy of part `index`, in its colour, as the last part.
     public static func adding(copyOf index: Int, to mesh: MeshData) -> MeshData {
         var parts = mesh.partsForRendering
         let source = source(of: index, in: parts)
         var copy = parts[source]
         copy.copyOf = source
+        copy.filament = parts[index].filament
         parts.append(copy)
         return mesh.withParts(numbered(parts))
     }

@@ -141,6 +141,8 @@ struct PartPose {
     bool print = true;
     // The file's piece this one repeats ("print two of these"), or -1 for a piece of the file.
     int copy_of = -1;
+    // The filament of the print the user picked for this piece, counted from 1, or 0 for the file's own colours.
+    int filament = 0;
 };
 
 constexpr int kPartPoseRowSize = 9;  // [rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, print]
@@ -491,6 +493,18 @@ void add_copies(Model &model, const std::vector<PartPose> &poses) {
         copy->name = source->name + " (" + std::to_string(++on_plate[poses[i].copy_of]) + ")";
     }
     SLICE_LOGI("Added %zu copies to %zu pieces", poses.size() - own, own);
+}
+
+// Print the pieces the user picked a colour for in that filament. Text joins a piece later and keeps its own.
+void use_picked_filaments(Model &model, const std::vector<PartPose> &poses, int filaments) {
+    if (poses.size() != model.objects.size()) return;
+    int picked = 0;
+    for (size_t i = 0; i < poses.size(); ++i) {
+        if (poses[i].filament < 1 || poses[i].filament > filaments) continue;
+        slicepilot_use_filament(*model.objects[i], poses[i].filament);
+        ++picked;
+    }
+    if (picked > 0) SLICE_LOGI("%d of %zu pieces print in a picked filament", picked, poses.size());
 }
 
 void apply_part_poses(Model &model, const Vec3d &bedCenter, const std::vector<PartPose> &poses,
@@ -1341,6 +1355,7 @@ void run_slice_worker(std::vector<SlicePilotPlateFile> files, DynamicPrintConfig
             throw std::runtime_error("The models on this plate can't be placed. Remove the added ones and slice again.");
         }
         add_copies(model, part_poses);
+        if (multi_colour) use_picked_filaments(model, part_poses, static_cast<int>(bundle_filaments));
         const size_t n_objects_before_poses = model.objects.size();
         apply_model_transform(model, bedCenter, text_modifiers);
         if (slicepilot_beyond_printer(model, config))
@@ -2056,8 +2071,8 @@ void setPartPoses(const float *poses, int rowCount) {
 }
 
 void setPartPosesWithScale(const float *poses, int rowCount) {
-    // [rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, scaleX, scaleY, scaleZ, print, copyOf]
-    constexpr int kScaledRowSize = 13;
+    // [rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, scaleX, scaleY, scaleZ, print, copyOf, filament]
+    constexpr int kScaledRowSize = 14;
     std::vector<PartPose> parsed;
     if (poses != nullptr && rowCount > 0 && static_cast<size_t>(rowCount) <= kMaxPartPoses) {
         parsed.reserve(static_cast<size_t>(rowCount));
@@ -2077,6 +2092,7 @@ void setPartPosesWithScale(const float *poses, int rowCount) {
             p.scaleZ = clamp_scale_factor(row[10]);
             p.print = row[11] != 0.f;
             p.copy_of = static_cast<int>(row[12]);
+            p.filament = static_cast<int>(row[13]);
             parsed.push_back(p);
         }
     }

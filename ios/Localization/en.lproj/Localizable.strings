@@ -701,6 +701,7 @@
 "Pairing…" = "Pairing…";
 "Parameters" = "Parameters";
 "Part %lld" = "Part %lld";
+"Part colour" = "Part colour";
 "Parts" = "Parts";
 "Password" = "Password";
 "Path" = "Path";
@@ -837,6 +838,7 @@
 "Resend (%llds)" = "Resend (%llds)";
 "Reset" = "Reset";
 "Reset all" = "Reset all";
+"Reset colour" = "Reset colour";
 "Resume" = "Resume";
 "Resuming…" = "Resuming…";
 "Retry camera" = "Retry camera";

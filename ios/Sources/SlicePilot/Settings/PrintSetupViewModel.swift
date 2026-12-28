@@ -744,13 +744,17 @@ final class PrintSetupViewModel: ObservableObject {
     /// produces for the current file, printer and overrides.
     func activeMultiColourAssignments() -> [ResolvedFilamentAssignment] {
         guard let info = modelFilamentInfo, isMultiColourActive() else { return [] }
+        return assignments(info, overrides: amsSlotOverrides)
+    }
+
+    private func assignments(_ info: ModelFilamentInfo, overrides: [Int: FilamentSlot]) -> [ResolvedFilamentAssignment] {
         let compatible = filamentProfiles
         let fallback = config.filament ?? compatible.first ?? ""
         return MultiColourMapping.resolveAssignments(
             modelFilaments: info.filaments,
             reportedTrays: reportedPrinterTrays(),
             compatiblePresets: compatible,
-            overrides: amsSlotOverrides,
+            overrides: overrides,
             fallbackPreset: fallback,
             trayProfileOverride: { [printer = config.printer ?? "", picks = spoolProfileOverrides] tray in
                 picks[Self.spoolProfileKey(printer: printer, trayId: tray.trayId, canvasId: tray.canvasId,
@@ -773,6 +777,115 @@ final class PrintSetupViewModel: ObservableObject {
     /// `autoMatchAmsSlots()` - drop every override and let the mapping match colours again.
     func autoMatchAmsSlots() {
         amsSlotOverrides = [:]
+    }
+
+    // MARK: - A colour for a single part
+
+    /// `partColourChoices()` - the spools ``setPartColour(_:spool:)`` can pick from; empty when the printer
+    /// prints everything from one.
+    func partColourChoices() -> [SpoolChoice] {
+        guard amsCapablePrinter(), printerVM.demoMode || supportMaterialAvailable() else { return [] }
+        let trays = reportedPrinterTrays()
+        let slots = MultiColourMapping.availableSlots(reported: trays)
+        guard slots.count > 1 else { return [] }
+        let assigned = activeMultiColourAssignments().filter(\.used)
+        let material = setupMaterialFilament()
+        return slots.enumerated().map { i, slot in
+            let tray = trays.first { $0.canvasId == slot.canvasId && $0.trayId == slot.trayId }
+            // A printer that doesn't tell what is loaded: what prints from the spool says its colour.
+            let known = assigned.isEmpty
+                ? (slot == material.slot ? material.filament.colorHex : nil)
+                : assigned.first { $0.slot == slot }?.spoolColorHex
+            let type = tray.map { $0.type.isEmpty ? $0.name : $0.type } ?? ""
+            let palette = MultiColourMapping.fallbackPalette
+            return SpoolChoice(
+                slot: slot,
+                type: type.isEmpty ? material.filament.type : type,
+                colorHex: MultiColourMapping.normalizeHex(tray?.colorHex) ?? known ?? palette[i % palette.count]
+            )
+        }
+    }
+
+    /// The spool a plate without colours prints from.
+    private func setupMaterialFilament() -> PartColours.Material {
+        let options = printSetupMaterials
+        let material = options.first { $0.key == setupMaterial?.key } ?? options.first
+        return PartColours.Material(
+            filament: ModelFilament(
+                index: 0,
+                type: material?.spoolType ?? material?.label ?? "PLA",
+                colorHex: MultiColourMapping.normalizeHex(material?.colorHex) ?? "#26A69A",
+                preset: material?.profile ?? ""
+            ),
+            slot: FilamentSlot(
+                canvasId: material?.canvasId ?? config.filamentCanvasId ?? 0,
+                trayId: material?.trayId ?? config.filamentTrayId ?? 0
+            )
+        )
+    }
+
+    /// The spool the selected part prints from, or nil when that is several.
+    func partSpool(_ index: Int, _ assignments: [ResolvedFilamentAssignment]) -> FilamentSlot? {
+        guard isMultiColourActive() else { return setupMaterialFilament().slot }
+        let filaments = mesh?.filamentsPerPart()
+        let own = filaments.map { $0.indices.contains(index) ? $0[index] : [] } ?? [0]
+        guard own.count == 1, assignments.indices.contains(own[0]) else { return nil }
+        return assignments[own[0]].slot
+    }
+
+    /// The filaments raised text prints in, where it has one of its own.
+    private var textFilaments: Set<Int> {
+        Set(textStamps.filter { !$0.isEngrave && $0.extruder > 0 }.map { $0.extruder - 1 })
+    }
+
+    /// Shows `next`, the plate with a copy less, and forgets the colours only that one had.
+    private func showWithColours(_ next: MeshData) {
+        guard let info = modelFilamentInfo, mesh?.parts.contains(where: { $0.filament != nil }) == true else {
+            mesh = next
+            return
+        }
+        let last = next.parts.count == 1 ? next.parts[0].filament.flatMap { amsSlotOverrides[$0] } : nil
+        show(PartColours.settled(
+            PlateColours(mesh: next, info: info, slots: amsSlotOverrides),
+            files: PlateFilaments(plateFiles).info, text: textFilaments
+        ))
+        // The one model left keeps its spool: that is the material now.
+        if let last, let spool = printSetupMaterials.first(where: { $0.canvasId == last.canvasId && $0.trayId == last.trayId }) {
+            setSetupMaterial(spool)
+        }
+    }
+
+    private func show(_ plate: PlateColours) {
+        amsSlotOverrides = plate.slots
+        modelFilamentInfo = plate.info
+        mesh = plate.mesh
+    }
+
+    /// `setPartColour` - print part `index` from `spool`, or in the colours its file has when that is nil.
+    func setPartColour(_ index: Int, spool: SpoolChoice?) {
+        guard let mesh, mesh.parts.count > 1, mesh.parts.indices.contains(index), !modelLoading else { return }
+        let files = PlateFilaments(plateFiles).info
+        let now = PlateColours(mesh: mesh, info: modelFilamentInfo, slots: amsSlotOverrides)
+        let next: PlateColours
+        if let spool {
+            guard let picked = PartColours.pick(
+                now, index: index, spool: spool, files: files, material: setupMaterialFilament(), text: textFilaments,
+                slotsOf: { plate in plate.info.map { assignments($0, overrides: plate.slots).map(\.slot) } ?? [] }
+            ) else { return }
+            next = picked
+            multiColourEnabled = true
+        } else {
+            next = PartColours.reset(now, index: index, files: files, text: textFilaments)
+        }
+        show(next)
+        FirebaseTelemetry.logEvent(
+            "part_colour_picked",
+            parameters: [
+                "own": String(spool == nil),
+                "parts": String(mesh.parts.count),
+                "filaments": String(next.info?.usedFilaments.count ?? 1),
+            ]
+        )
     }
 
     /// `setModelFilamentInfo(_:)` / `updateModelFilamentInfo(json)` - the file's declared filaments.
@@ -1282,7 +1395,7 @@ final class PrintSetupViewModel: ObservableObject {
                 pose.offsetX = 0
                 pose.offsetY = 0
             }
-            self.mesh = next
+            showWithColours(next)
             clearPartPoses()
             modelTransform = pose
             moveTextStamps(to: -1)
@@ -1291,7 +1404,7 @@ final class PrintSetupViewModel: ObservableObject {
         // The one before it in line, so "-" after "-" walks back through the copies.
         let selected = selectedPart == index ? family[(family.firstIndex(of: index) ?? 1) - 1] : selectedPart
         partsSkipped = Set(partsSkipped.compactMap { PartCopies.index($0, afterRemoving: index) })
-        self.mesh = next
+        showWithColours(next)
         let printed = printedParts(next)
         if !partsUserPlaced, PartCopies.areLoose(next.parts, printed: printed),
            let block = PartCopies.blockPoses(next.parts, left, included: printed, plateW: plateW, plateH: plateH) {
@@ -1538,7 +1651,12 @@ final class PrintSetupViewModel: ObservableObject {
     private func placeAddedModel(_ file: PlateFile, before: MeshData, filaments: PlateFilaments, change: PlateMesh.Change) {
         let plateW = plateVolume.width
         let plateH = plateVolume.depth
-        let parts = change.mesh.parts
+        let (colours, filamentNow) = PartColours.afterChange(
+            was: PlateColours(mesh: before, info: modelFilamentInfo, slots: amsSlotOverrides), mesh: change.mesh,
+            before: PlateFilaments(plateFiles), after: filaments,
+            material: setupMaterialFilament(), text: textFilaments
+        ) { $0 }
+        let parts = colours.mesh.parts
         let own = parts.indices.filter { parts[$0].file == plateFiles.count }
         // Of a file with several build plates the first one, as when it is opened on its own.
         let firstPlate = file.plates.count > 1 ? file.plates.first { !$0.partIndices.isEmpty } : nil
@@ -1565,7 +1683,7 @@ final class PrintSetupViewModel: ObservableObject {
         let layout = placed ?? laidOut
 
         plateFiles.append(file)
-        mesh = change.mesh
+        show(colours)
         meshGeneration += 1
         partPoses = layout
         partsSkipped = skipped.union(placed == nil ? Set(own) : Set(own).subtracting(added))
@@ -1577,8 +1695,8 @@ final class PrintSetupViewModel: ObservableObject {
             let kept = Set(plate.partIndices.compactMap(change.now))
             return plate.holding(i == shownPlate ? kept.union(added) : kept)
         }
-        modelFilamentInfo = filaments.info
         if wasOnePiece { moveTextStamps(to: 0) } else { renumberTextStamps(change.now) }
+        renumberTextFilaments(filamentNow)
         if placed == nil {
             plateReport.noRoom.append(file.title)
         }
@@ -1589,7 +1707,7 @@ final class PrintSetupViewModel: ObservableObject {
                 "models": String(plateFiles.count),
                 "parts": String(parts.count),
                 "fits": String(placed != nil),
-                "multi_colour": String(filaments.info?.isMultiColour == true),
+                "multi_colour": String(colours.info?.isMultiColour == true),
             ]
         )
     }
@@ -1620,8 +1738,13 @@ final class PrintSetupViewModel: ObservableObject {
 
     /// File `index` has left the plate: `change` is the plate without it.
     private func closeUpPlate(without index: Int, filaments: PlateFilaments, change: PlateMesh.Change) {
-        let parts = change.mesh.partsForRendering
         for stamp in textStamps where change.now(stamp.partIndex) == nil { removeTextStamp(stamp.id) }
+        let (colours, filamentNow) = PartColours.afterChange(
+            was: PlateColours(mesh: change.mesh, info: modelFilamentInfo, slots: amsSlotOverrides), mesh: change.mesh,
+            before: PlateFilaments(plateFiles), after: filaments,
+            material: setupMaterialFilament(), text: textFilaments
+        ) { PartCopies.index($0, afterRemoving: index) }
+        let parts = colours.mesh.partsForRendering
         let poses = partPoses.flatMap { was -> [ModelTransform]? in
             guard was.count == change.moved.count else { return nil }
             var next = [ModelTransform](repeating: ModelTransform(), count: parts.count)
@@ -1629,7 +1752,6 @@ final class PrintSetupViewModel: ObservableObject {
             return next
         }
         let selected = change.now(selectedPart)
-        let filamentNow = PlateFilaments(plateFiles).moved(to: filaments) { PartCopies.index($0, afterRemoving: index) }
 
         plateFiles.remove(at: index)
         home.modelPath = plateFiles[0].path
@@ -1642,7 +1764,7 @@ final class PrintSetupViewModel: ObservableObject {
         }
         let printed = Set(parts.indices).subtracting(skipped)
 
-        mesh = change.mesh
+        show(colours)
         meshGeneration += 1
         if parts.count < 2 {
             var pose = poses?.first ?? ModelTransform()
@@ -1678,17 +1800,7 @@ final class PrintSetupViewModel: ObservableObject {
             renumberTextStamps(change.now)
         }
 
-        modelFilamentInfo = filaments.info
-        amsSlotOverrides = Dictionary(
-            amsSlotOverrides.sorted { $0.key < $1.key }.compactMap { filament, slot in filamentNow[filament].map { ($0, slot) } },
-            uniquingKeysWith: { $1 }
-        )
-        textStamps = textStamps.map { stamp in
-            guard stamp.extruder > 0 else { return stamp }
-            var next = stamp
-            next.extruder = filamentNow[stamp.extruder - 1].map { $0 + 1 } ?? 0
-            return next
-        }
+        renumberTextFilaments(filamentNow)
         FirebaseTelemetry.logEvent(
             "model_removed_from_plate",
             parameters: ["models": String(plateFiles.count), "parts": String(parts.count)]
@@ -1967,6 +2079,16 @@ final class PrintSetupViewModel: ObservableObject {
         }
     }
 
+    /// Keep raised text in its filament after they were numbered anew: `now` has the number each has.
+    private func renumberTextFilaments(_ now: [Int: Int]) {
+        textStamps = textStamps.map { stamp in
+            guard stamp.extruder > 0 else { return stamp }
+            var next = stamp
+            next.extruder = now[stamp.extruder - 1].map { $0 + 1 } ?? 0
+            return next
+        }
+    }
+
     /// Give piece `to` the text piece `from` carries. Each stamp can then be edited on its own.
     private func copyTextStamps(from: Int, to: Int) {
         for stamp in textStamps where stamp.partIndex == from {
@@ -2189,9 +2311,11 @@ final class PrintSetupViewModel: ObservableObject {
     /// The files the slicer loads behind `modelPath`, in plate order.
     var addedModels: [String] { plateFiles.dropFirst().map(\.path) }
 
-    /// Where each file's own filaments are among those of the print, for several files in several colours.
+    /// Where each file's own filaments are among those of the print, for several files in several colours or
+    /// parts with a colour picked for them.
     var fileFilaments: [[Int]] {
-        plateFiles.count > 1 && activeMultiColourAssignments().count > 1 ? PlateFilaments(plateFiles).places : []
+        let renumbers = plateFiles.count > 1 || mesh?.parts.contains { $0.filament != nil } == true
+        return renumbers && activeMultiColourAssignments().count > 1 ? PlateFilaments(plateFiles).places : []
     }
 
     func buildSliceOverridesIni(printerName: String) -> String {

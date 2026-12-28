@@ -91,7 +91,7 @@ public enum PlateMesh {
 
     /// The plate with `files` on it, after one joined or left. `before` are the parts it had, and `fileNow`
     /// tells which of `files` each file from before is now, or nil when it left. Copies stay as long as
-    /// what they are a copy of does.
+    /// what they are a copy of does. Parts keep the filament picked for them, by the number it had before.
     public static func rebuild(_ before: [MeshPart], files: [Source], fileNow: (Int) -> Int?) -> Change {
         let mesh = combine(files)
         let own = mesh.partsForRendering
@@ -110,8 +110,13 @@ public enum PlateMesh {
                 moved[i] = firstNow + i - firstBefore
             }
         }
+        var parts = own + copies
+        for (i, part) in before.enumerated() {
+            if let now = moved[i], let filament = part.filament { parts[now].filament = filament }
+        }
+        let asRead = copies.isEmpty && parts.allSatisfy { $0.filament == nil }
         return Change(
-            mesh: copies.isEmpty ? mesh : mesh.withParts(PartCopies.numbered(own + copies)),
+            mesh: asRead ? mesh : mesh.withParts(PartCopies.numbered(parts)),
             moved: moved
         )
     }

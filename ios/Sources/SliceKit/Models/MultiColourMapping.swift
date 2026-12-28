@@ -132,7 +132,7 @@ public enum MultiColourMapping {
     private static let canvasSeparator: Character = ":"
 
     /// Colours used when a 3MF names a filament without a usable colour, in the file's own order.
-    private static let fallbackPalette = [
+    public static let fallbackPalette = [
         "#E53935", "#1E88E5", "#43A047", "#FDD835",
         "#8E24AA", "#FB8C00", "#00ACC1", "#F5F5F5",
     ]

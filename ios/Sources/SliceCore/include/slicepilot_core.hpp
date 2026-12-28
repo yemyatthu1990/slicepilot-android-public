@@ -158,9 +158,10 @@ void setModelTransformWithScale(float rotX,
                                 float scaleZ);
 
 void setPartPoses(const float *poses, int rowCount);
-/// Thirteen floats per piece, those of the files first and then the copies made on the plate:
-/// [rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, scaleX, scaleY, scaleZ, print, copyOf],
-/// where copyOf is the row of the piece a copy repeats, or -1.
+/// Fourteen floats per piece, those of the files first and then the copies made on the plate:
+/// [rotX, rotY, rotZ, mirrorX, mirrorY, mirrorZ, offsetX, offsetY, scaleX, scaleY, scaleZ, print, copyOf, filament],
+/// where copyOf is the row of the piece a copy repeats, or -1, and filament the one of the print picked for the
+/// piece, counted from 1, or 0 for the colours of its file.
 void setPartPosesWithScale(const float *poses, int rowCount);
 /// Whether the next slice may slide the whole model aside for the prime tower
 /// (`nativeSetAllowModelShift`): true only for a layout nobody placed by hand.

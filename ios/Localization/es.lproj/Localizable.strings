@@ -701,6 +701,7 @@
 "Pairing…" = "Vinculando…";
 "Parameters" = "Parámetros";
 "Part %lld" = "Pieza %1$lld";
+"Part colour" = "Color de la pieza";
 "Parts" = "Piezas";
 "Password" = "Contraseña";
 "Path" = "Trayectoria";
@@ -837,6 +838,7 @@
 "Resend (%llds)" = "Reenviar (%lld s)";
 "Reset" = "Restablecer";
 "Reset all" = "Restablecer todo";
+"Reset colour" = "Restablecer color";
 "Resume" = "Reanudar";
 "Resuming…" = "Reanudando…";
 "Retry camera" = "Reintentar cámara";

@@ -803,6 +803,7 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
     private var gridBuffer: MTLBuffer?
     private var gridVertCount: Int = 0
     private var cachedMeshId: Int = 0
+    private var cachedHasColours = false
     private var cachedPartCount: Int = 0
     private var cachedSkipped: Set<Int> = []
     /// The user set the zoom themselves, so a change of what is on the plate leaves the camera alone.
@@ -983,11 +984,16 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
             rebuildPlateBuffers()
             cachedVolume = volume
         }
-        let meshHash = mesh.positions.count ^ (mesh.indices.count << 4) ^ (mesh.triExtruders?.count ?? 0) ^ Int(truncatingIfNeeded: mesh.maxZ.bitPattern) ^ Int(truncatingIfNeeded: mesh.minX.bitPattern)
+        let meshHash = mesh.positions.count ^ (mesh.indices.count << 4) ^ Int(truncatingIfNeeded: mesh.maxZ.bitPattern) ^ Int(truncatingIfNeeded: mesh.minX.bitPattern)
         if meshHash != cachedMeshId {
             rebuildMeshBuffers(mesh: mesh)
             cachedMeshId = meshHash
+            cachedHasColours = mesh.triExtruders != nil
             frameCurrentMesh()
+        } else if cachedHasColours != (mesh.triExtruders != nil) {
+            // A colour picked for a part of a plain model: the same triangles, seen as before.
+            rebuildMeshBuffers(mesh: mesh)
+            cachedHasColours = mesh.triExtruders != nil
         } else if !userZoomed, mesh.parts.count != cachedPartCount || skipped != cachedSkipped {
             // A copy more or less, a part left off or brought back: the same model from the same
             // side, with everything that prints in view.
@@ -1199,6 +1205,7 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
             enc.setRenderPipelineState(meshPipe)
             enc.setVertexBuffer(vPos, offset: 0, index: 0)
             enc.setVertexBuffer(vNorm, offset: 0, index: 1)
+            let anyPicked = parts.contains { $0.filament != nil }
             var outlined: (part: MeshPart, matrix: simd_float4x4, revealZ: Float)? = nil
 
             for (idx, part) in parts.enumerated() {
@@ -1213,7 +1220,7 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
                 )
                 let isHighlighted = targetRevealFraction == nil && parts.count > 1 && idx == selectedPart
                 let toolIdx = part.copyOf ?? idx
-                if !isSkipped,
+                if !isSkipped, part.filament == nil,
                    let tBuf = toolIdxBuffer,
                    !extruderPalette.isEmpty,
                    toolIdx < partToolDraws.count,
@@ -1273,6 +1280,10 @@ private final class MetalModelCoordinator: NSObject, MTKViewDelegate {
                         col = SIMD4<Float>(0.55, 0.55, 0.58, 0.32)
                     } else if isHighlighted && !outlineSelected {
                         col = SIMD4<Float>(0.91, 0.72, 0.29, 1.0) // LanternGold highlight
+                    } else if anyPicked, !extruderPalette.isEmpty {
+                        // One filament for the whole piece: the one picked for it, or the only one there is.
+                        let rgb = extruderPalette[min(part.filament ?? 0, extruderPalette.count - 1)]
+                        col = SIMD4<Float>(rgb.x, rgb.y, rgb.z, 1.0)
                     } else {
                         col = SIMD4<Float>(modelColor.x, modelColor.y, modelColor.z, 1.0)
                     }
@@ -2029,6 +2040,9 @@ private struct SoftwareModelViewport: View {
                     let fill = max(simd_dot(n, fillDir), 0)
                     let hemi = 0.38 + 0.20 * (0.5 * n.z + 0.5)
                     let triColor: SIMD3<Float> = {
+                        if let picked = part.filament, !extPalette.isEmpty {
+                            return extPalette[min(picked, extPalette.count - 1)]
+                        }
                         if !extPalette.isEmpty, let triExt {
                             let triIdx = baseIdx / 3
                             if triIdx < triExt.count {

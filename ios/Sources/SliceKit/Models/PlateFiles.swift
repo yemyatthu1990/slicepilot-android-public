@@ -36,12 +36,13 @@ public struct PlateFile: Identifiable, Sendable {
 /// for its colour, or else the first filament in use.
 public struct PlateFilaments: Sendable {
     /// The slicer has no more than this many (`EnforcerBlockerType::ExtruderMax`).
-    private static let maxFilaments = 32
+    static let maxFilaments = 32
 
     /// The filaments of the print, or nil when no file says anything about them.
     public let info: ModelFilamentInfo?
 
-    /// For each file, where in ``info`` each of its own filaments is, counted from 0.
+    /// For each file, where in ``info`` each of its own filaments is, counted from 0. Files without colours
+    /// print in the first one, whatever number they give it.
     public let places: [[Int]]
 
     private let coloured: Bool
@@ -52,7 +53,7 @@ public struct PlateFilaments: Sendable {
         coloured = lead != nil
         guard files.count > 1, let lead, let leading = infos[lead] else {
             info = infos.lazy.compactMap { $0 }.first
-            places = infos.map { Array(0..<($0?.filaments.count ?? 0)) }
+            places = infos.map { own in (0..<max(own?.filaments.count ?? 0, 1)).map { lead == nil ? 0 : $0 } }
             return
         }
         var list = leading.filaments
@@ -117,7 +118,7 @@ public struct PlateFilaments: Sendable {
                 place = list.count
                 list.append(self.filament(filament, index: place, used: filament.used))
             } else {
-                place = list.indices.min { distance(list[$0], filament) < distance(list[$1], filament) } ?? 0
+                place = nearest(to: filament, in: list)
             }
             places[filament.index] = place
             taken.insert(place)
@@ -135,15 +136,19 @@ public struct PlateFilaments: Sendable {
         return own.map { (places.indices.contains($0 - 1) ? places[$0 - 1] : places[0]) + 1 }
     }
 
-    private static func filament(_ from: ModelFilament, index: Int, used: Bool) -> ModelFilament {
+    static func filament(_ from: ModelFilament, index: Int, used: Bool) -> ModelFilament {
         ModelFilament(index: index, type: from.type, colorHex: from.colorHex, preset: from.preset, used: used)
     }
 
-    private static func matches(_ a: ModelFilament, _ b: ModelFilament) -> Bool {
+    static func matches(_ a: ModelFilament, _ b: ModelFilament) -> Bool {
         let typeA = a.type.trimmingCharacters(in: .whitespaces)
         let typeB = b.type.trimmingCharacters(in: .whitespaces)
         return typeA.caseInsensitiveCompare(typeB) == .orderedSame
             && a.colorHex.caseInsensitiveCompare(b.colorHex) == .orderedSame
+    }
+
+    static func nearest(to filament: ModelFilament, in list: [ModelFilament]) -> Int {
+        list.indices.min { distance(list[$0], filament) < distance(list[$1], filament) } ?? 0
     }
 
     private static func distance(_ a: ModelFilament, _ b: ModelFilament) -> Int {

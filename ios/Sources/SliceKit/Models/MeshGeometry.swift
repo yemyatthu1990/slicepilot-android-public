@@ -101,16 +101,41 @@ public struct MeshData: Hashable, Sendable {
         return next
     }
 
+    /// This mesh with nothing said about colours: everything is in the print's first filament.
+    public func inOneFilament() -> MeshData {
+        MeshData(
+            positions: positions, normals: normals, indices: indices,
+            minX: minX, minY: minY, minZ: minZ, maxX: maxX, maxY: maxY, maxZ: maxZ,
+            parts: parts
+        )
+    }
+
+    /// Which filament each triangle prints in, or nil when the files say nothing about it.
+    private var ownFilaments: [Int]? {
+        triExtruders.flatMap { $0.count * 3 == indices.count ? $0 : nil }
+    }
+
     /// The 0-based filament indices (tool T<n>) each entry of ``partsForRendering`` prints with,
     /// ascending, so the UI can say what colour a piece or a plate gets. `nil` for a single-colour
-    /// mesh. `MeshData.kt filamentsPerPart`.
+    /// mesh: no ``triExtruders``, and no ``MeshPart/filament`` picked. `MeshData.kt filamentsPerPart`.
     public func filamentsPerPart() -> [[Int]]? {
-        guard let ext = triExtruders, ext.count * 3 == indices.count else { return nil }
+        if ownFilaments == nil, parts.allSatisfy({ $0.filament == nil }) { return nil }
+        return zip(partsForRendering, ownFilamentsPerPart()).map { part, own in part.filament.map { [$0] } ?? own }
+    }
+
+    /// The same as the files have it, without what was picked. Everything is in filament 0 when they say
+    /// nothing. `MeshData.kt ownFilamentsPerPart`.
+    public func ownFilamentsPerPart() -> [[Int]] {
+        guard let ext = ownFilaments else { return partsForRendering.map { _ in [0] } }
+        // Copies repeat the triangles of their source, so each range is read once.
+        var byRange: [Int: [Int]] = [:]
         return partsForRendering.map { part in
+            if let known = byRange[part.indexOffset] { return known }
             let first = min(max(part.indexOffset / 3, 0), ext.count)
             let last = min(max((part.indexOffset + part.indexCount) / 3, first), ext.count)
             var used = Set<Int>()
             for t in first..<last { used.insert(max(ext[t] - 1, 0)) }
+            byRange[part.indexOffset] = used.sorted()
             return used.sorted()
         }
     }
@@ -134,8 +159,8 @@ public struct MeshData: Hashable, Sendable {
 /// the UI can address parts by name.
 public struct MeshPart: Hashable, Sendable {
     /// Floats per part in a pose row: 11 ``ModelTransform`` values including scale, the print flag,
-    /// and which part this one is a copy of.
-    public static let poseRowFloats = 13
+    /// which part this one is a copy of, and the filament picked for it.
+    public static let poseRowFloats = 14
 
     /// Floats per part in the native parser's row table: the four range values followed by the authored
     /// bounding box, so one array carries the whole table while the names travel in a parallel string
@@ -162,6 +187,9 @@ public struct MeshPart: Hashable, Sendable {
     public internal(set) var copyOf: Int?
     /// Which of the files on the plate the part comes from, counted from 0 (see ``PlateMesh``).
     public internal(set) var file: Int
+    /// The filament of the print, counted from 0, the user picked for the part (see ``PartColours``).
+    /// `nil` for the file's own colours.
+    public internal(set) var filament: Int?
 
     public init(
         name: String,
@@ -176,7 +204,8 @@ public struct MeshPart: Hashable, Sendable {
         maxY: Float,
         maxZ: Float,
         copyOf: Int? = nil,
-        file: Int = 0
+        file: Int = 0,
+        filament: Int? = nil
     ) {
         self.name = name
         self.vertexOffset = vertexOffset
@@ -191,6 +220,7 @@ public struct MeshPart: Hashable, Sendable {
         self.maxZ = maxZ
         self.copyOf = copyOf
         self.file = file
+        self.filament = filament
     }
 
     public var halfX: Float { max(0, (maxX - minX) / 2) }
@@ -220,10 +250,11 @@ public struct MeshPart: Hashable, Sendable {
         return max(0, abs(pose.offsetX) + ext[0] - plateW / 2) + max(0, abs(pose.offsetY) + ext[1] - plateH / 2)
     }
 
-    /// This part's row for the native `setPartPoses` call: the pose, whether it is printed, and the
-    /// file part it is a copy of (-1 for a part the file holds). `MeshPart.kt poseRow`.
+    /// This part's row for the native `setPartPoses` call: the pose, whether it is printed, the file
+    /// part it is a copy of (-1 for a part the file holds), and the filament picked for it, counted from
+    /// 1 (0 for the file's own colours). `MeshPart.kt poseRow`.
     public func poseRow(_ pose: ModelTransform, print: Bool) -> [Float] {
-        pose.toArray() + [print ? 1 : 0, Float(copyOf ?? -1)]
+        pose.toArray() + [print ? 1 : 0, Float(copyOf ?? -1), Float((filament ?? -1) + 1)]
     }
 
     /// Decodes a native row table (and its names) into parts; a partial row at the tail is dropped
