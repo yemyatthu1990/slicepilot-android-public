@@ -573,8 +573,7 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
     /// How to skip parts of the running print on stock firmware, when its file was prepared for it.
     private func skipPlan() -> (plan: StockPartSkip.Plan, skipped: Set<String>)? {
         let now = lock.withLock { currentStatus }
-        guard let sent = StockPartSkip.sentPlan(now.filename), now.totalLayer == 0 || now.totalLayer == sent.plan.layers else { return nil }
-        return sent
+        return StockPartSkip.sentPlan(for: now)
     }
 
     public var skipsThroughFile: Bool {
@@ -599,10 +598,8 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
         if let updated { onStatus?(updated) }
     }
 
-    public enum SkipResult: Sendable { case skipped, refused, notConfirmed }
-
     /// Skips an object of the running print, and waits until the printer lists it as skipped.
-    public func skipObject(_ name: String) async -> SkipResult {
+    public func skipObject(_ name: String) async -> PartSkipResult {
         guard Cc2CommunityApi.runs(onSerial: serial) else { return await skipThroughFile(skipPlan()?.plan, name) }
         let api = Cc2CommunityApi(ip: ip)
         // Without an answer the command may still have arrived, so look at the list either way.
@@ -617,71 +614,19 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
         return .notConfirmed
     }
 
-    /// See `StockPartSkip`. Takes until the next question in the file, plus one to four minutes.
-    private func skipThroughFile(_ plan: StockPartSkip.Plan?, _ name: String) async -> SkipResult {
-        let start = lock.withLock { currentStatus }
-        guard let plan, let want = plan.parts.firstIndex(where: { $0.name == name }), start.state == .printing,
-              start.totalLayer == 0 || start.currentLayer < start.totalLayer
-        else { return .refused }
-        let job = start.filename
-        var layer = 0
-        var over = false
-        var talk = StockPartSkip.Talk(plan: plan, want: want)
-        var missed = 0
-        var heatedAt: Date?
-
-        func running() -> Bool {
-            let now = lock.withLock { currentStatus }
-            return isConnected && now.live && now.filename == job && now.state.isInProgress && now.state != .connecting
-        }
-        // The next print may well be the same file: its parts are not this one's.
-        func ended() -> Bool {
-            let now = lock.withLock { currentStatus }
-            return now.state.isTerminal || now.state == .stopping || now.state == .idle
-                || (!now.filename.isEmpty && now.filename != job) || (now.currentLayer > 0 && now.currentLayer < layer)
-        }
-        func heat() {
-            heatedAt = Date()
-            setTemperature(extruder: plan.hot, bed: nil)
-        }
-        defer {
-            // Not after the print: that would heat a printer that nobody is using.
-            if heatedAt != nil, !over, !talk.talking, running() { setTemperature(extruder: plan.temp, bed: nil) }
-        }
-
-        // A connection that comes back within the wait carries on; a print that ends doesn't.
-        var gone = 0
-        while gone < 40, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(1500))
-            over = over || ended()
-            if over { return .notConfirmed }
-            guard running() else {
-                gone += 1
-                continue
-            }
-            gone = 0
-            requestStatus()
-            let now = lock.withLock { currentStatus }
-            layer = max(layer, now.currentLayer)
-            guard now.state == .printing, now.currentLayer >= StockPartSkip.heatFromLayer else { continue }
-            let target = Int(now.nozzleTarget)
-            switch talk.on(target) {
-            case .heat: heat()
-            case .skipped:
-                StockPartSkip.setSkipped(job, (StockPartSkip.sentPlan(job)?.skipped ?? []).union([name]))
-                showPlan()
-                return .skipped
-            case .missed:
-                missed += 1
-                if missed == 3 { return .notConfirmed }
-                talk = StockPartSkip.Talk(plan: plan, want: want)
-                heat()
-            case .nothing:
-                // Not sent yet, the command got lost, or the file has set its own temperature since.
-                if !talk.talking, target != plan.hot, heatedAt.map({ Date().timeIntervalSince($0) > 8 }) ?? true { heat() }
-            }
-        }
-        return .notConfirmed
+    /// See `StockPartSkip`.
+    private func skipThroughFile(_ plan: StockPartSkip.Plan?, _ name: String) async -> PartSkipResult {
+        let skipper = PartSkipper(
+            status: { [self] in
+                let now = lock.withLock { currentStatus }
+                return isConnected && now.live ? now : nil
+            },
+            refresh: { [self] in requestStatus() },
+            setNozzle: { [self] in setTemperature(extruder: $0, bed: nil) }
+        )
+        let result = await skipper.skip(name, plan: plan, start: lock.withLock { currentStatus })
+        if result == .skipped { showPlan() }
+        return result
     }
 
     public func shutdown() {

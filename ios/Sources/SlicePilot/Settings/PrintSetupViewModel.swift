@@ -2333,7 +2333,7 @@ final class PrintSetupViewModel: ObservableObject {
             if !cosmosIni.isEmpty { lines.append(cosmosIni) }
         }
         // The Centauri Carbon 2 can only skip what the file names.
-        if printerVM.selectedPrinter?.localProtocol == .cc2Mqtt {
+        if slicesForCc2(printerName) {
             lines.append("exclude_object=1")
         }
 
@@ -2341,9 +2341,13 @@ final class PrintSetupViewModel: ObservableObject {
     }
 
     /// Whether to prepare the file for `StockPartSkip`.
-    var preparesPartSkip: Bool {
+    func preparesPartSkip(printerName: String) -> Bool {
+        slicesForCc2(printerName) && !Cc2CommunityApi.runs(onSerial: printerVM.selectedPrinter?.serial)
+    }
+
+    private func slicesForCc2(_ printerName: String) -> Bool {
         guard let sel = printerVM.selectedPrinter else { return false }
-        return sel.localProtocol == .cc2Mqtt && !Cc2CommunityApi.runs(onSerial: sel.serial)
+        return sel.localProtocol == .cc2Mqtt || (sel.isElegooCloud && printerName.hasPrefix("Elegoo Centauri Carbon 2 "))
     }
 
     /// Per-extruder hex colours for 3D preview (`[T0, T1, ...]`). Uses each mapped AMS/Canvas spool

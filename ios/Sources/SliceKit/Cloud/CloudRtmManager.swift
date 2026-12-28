@@ -102,7 +102,10 @@ public final class CloudRtmManager: @unchecked Sendable {
     private var cachedCred: AgoraCredential?
     private var cachedCredAt: Date = .distantPast
     private var requestCounter: Int = 1000
-    private var pendingReplies: [Int: ResumeOnce<Result<Void, CloudRtmError>>] = [:]
+    /// The answers hold the `result` of the printer, as JSON.
+    private var pendingReplies: [Int: ResumeOnce<Result<Data, CloudRtmError>>] = [:]
+    /// The last `askOnce` got no answer, so the next one logs in again.
+    private var connectionLost = false
 
     private let delegateProxy = RtmDelegateProxy()
     private static let credTTL: TimeInterval = 5 * 60
@@ -222,6 +225,65 @@ public final class CloudRtmManager: @unchecked Sendable {
         return .failure(.message("control failed"))
     }
 
+    /// Skips a part of the running print through its file, see `StockPartSkip`. `shown` is its last known status.
+    public func skipPart(_ name: String, serial: String, shown: PrintStatus) async -> PartSkipResult {
+        // Asked from the printer itself: what the cloud reports can be too old to answer a question in time.
+        let known = SkipStatus(shown)
+        let skipper = PartSkipper(
+            status: { known.now },
+            refresh: { [self] in known.update(await askOnce(serial: serial, method: 1002, params: [:])) },
+            setNozzle: { [self] in _ = await askOnce(serial: serial, method: 1028, params: ["extruder": $0]) }
+        )
+        return await skipper.skip(name, plan: StockPartSkip.sentPlan(for: shown)?.plan, start: shown)
+    }
+
+    /// The status while a part is skipped; `now` is nil when the printer didn't answer.
+    private final class SkipStatus: @unchecked Sendable {
+        private let lock = NSLock()
+        private var last: PrintStatus
+        private var answered = true
+
+        init(_ status: PrintStatus) { last = status }
+
+        var now: PrintStatus? { lock.withLock { answered ? last : nil } }
+
+        func update(_ answer: Data?) {
+            let json = answer.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+            lock.withLock {
+                answered = json != nil
+                if let json { last = LanStatusMerger.mergeCC2Status(base: last, json: json) }
+            }
+        }
+    }
+
+    /// Sends a command once, without the second try of `control`. Nil when the printer refused it or didn't answer.
+    private func askOnce(serial: String, method: Int, params: [String: Int]) async -> Data? {
+        let lost = stateLock.withLock { connectionLost }
+        do {
+            let cred = try await getCredential(forceRefresh: lost)
+            try await ensureLoggedIn(cred: cred, forceReconnect: lost)
+            guard let kit = currentClient() else { throw CloudRtmError.message("RTM not connected") }
+            let channel = cred.userId + serial
+            await subscribeChannel(kit: kit, channel: channel)
+            let sentAt = Date()
+            let answer = await sendAndAwaitReply(kit: kit, channel: channel, method: method, params: params, timeoutSec: 6)
+            let ms = Int(Date().timeIntervalSince(sentAt) * 1000)
+            switch answer {
+            case .success(let result):
+                print("CloudRtm: part skip \(method) \(params) answered after \(ms) ms")
+                stateLock.withLock { connectionLost = false }
+                return result
+            case .failure(let error):
+                print("CloudRtm: part skip \(method) \(params) failed after \(ms) ms: \(error.localizedDescription)")
+                stateLock.withLock { connectionLost = Self.isTransportError(error.localizedDescription) }
+            }
+        } catch {
+            print("CloudRtm: part skip \(method) failed: \(error.localizedDescription)")
+            stateLock.withLock { connectionLost = true }
+        }
+        return nil
+    }
+
     public func release() {
         clearCachedCredential()
         AgoraLifecycle.post { [weak self] in
@@ -253,6 +315,7 @@ public final class CloudRtmManager: @unchecked Sendable {
         md5Hex: String,
         bedLeveling: Bool,
         slots: [PrintSlot],
+        partSkip: StockPartSkip.Plan? = nil,
         onStatus: (@Sendable (String) -> Void)? = nil
     ) async throws {
         onStatus?(String(localized: "Preparing printer download…"))
@@ -304,6 +367,7 @@ public final class CloudRtmManager: @unchecked Sendable {
         }
 
         try Task.checkCancellation()
+        StockPartSkip.sent(filename, plan: partSkip)
         onStatus?(String(localized: "Starting print…"))
         let slotArr: [[String: Any]] = slots.map { slot in
             [
@@ -376,7 +440,7 @@ public final class CloudRtmManager: @unchecked Sendable {
             code = -1
         }
         if code == 0 {
-            waiter.resume(.success(()))
+            waiter.resume(.success(result.flatMap { try? JSONSerialization.data(withJSONObject: $0) } ?? Data()))
         } else {
             let friendly: String? = {
                 switch code {
@@ -545,7 +609,7 @@ public final class CloudRtmManager: @unchecked Sendable {
         method: Int,
         params: Any,
         timeoutSec: Double
-    ) async -> Result<Void, CloudRtmError> {
+    ) async -> Result<Data, CloudRtmError> {
         let reqId = nextRequestId()
         let envelope: [String: Any] = [
             "id": reqId,
@@ -559,7 +623,7 @@ public final class CloudRtmManager: @unchecked Sendable {
         }
 
         return await withCheckedContinuation { cont in
-            let box = ResumeOnce<Result<Void, CloudRtmError>>(cont)
+            let box = ResumeOnce<Result<Data, CloudRtmError>>(cont)
             stateLock.withLock { pendingReplies[reqId] = box }
 
             DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSec) { [weak self] in

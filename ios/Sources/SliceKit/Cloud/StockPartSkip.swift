@@ -485,6 +485,24 @@ public enum StockPartSkip {
         return (Plan(parts: parts, temp: sent.temp, layers: sent.layers), Set(sent.skipped))
     }
 
+    /// The same for the print that `status` is about.
+    static func sentPlan(for status: PrintStatus) -> (plan: Plan, skipped: Set<String>)? {
+        guard let sent = sentPlan(status.filename), status.totalLayer == 0 || status.totalLayer == sent.plan.layers else { return nil }
+        return sent
+    }
+
+    /// The `status` of a cloud print, with the parts: the printer itself doesn't report them.
+    static func withParts(_ status: PrintStatus) -> PrintStatus {
+        let sent = status.state.isInProgress ? sentPlan(for: status) : nil
+        // The same file can be printed again, with all its parts.
+        if sent != nil, status.currentLayer == 1 { setSkipped(status.filename, []) }
+        var next = status
+        next.objects = sent?.plan.parts ?? []
+        next.excludedObjects = status.currentLayer <= 1 ? [] : sent?.skipped ?? []
+        next.currentObject = nil
+        return next
+    }
+
     static func setSkipped(_ fileName: String, _ names: Set<String>) {
         lock.withLock {
             var all = load()

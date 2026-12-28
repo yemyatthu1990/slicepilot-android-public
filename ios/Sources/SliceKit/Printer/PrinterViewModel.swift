@@ -1083,6 +1083,7 @@ public final class PrinterViewModel: ObservableObject {
                 md5Hex: oss.md5Hex,
                 bedLeveling: bedLeveling,
                 slots: slots,
+                partSkip: StockPartSkip.read(gcodeURL),
                 onStatus: onStatus
             )
             justStartedPrintUntil = Date().addingTimeInterval(30)
@@ -1488,10 +1489,10 @@ public final class PrinterViewModel: ObservableObject {
 
     /// True when a part is skipped through the print file, which takes minutes.
     public var skipsSlowly: Bool {
-        !demoMode && (activeLanMonitor as? CC2LanMonitor)?.skipsThroughFile == true
+        !demoMode && (selectedPrinter?.isElegooCloud == true || (activeLanMonitor as? CC2LanMonitor)?.skipsThroughFile == true)
     }
 
-    private func skipCc2Part(_ name: String, monitor: CC2LanMonitor) {
+    private func skipCc2Part(_ name: String, transport: String, skip: @escaping @Sendable () async -> PartSkipResult) {
         guard skippingPart == nil else { return }
         skippingPart = name
         skipPartProblem = nil
@@ -1499,9 +1500,15 @@ public final class PrinterViewModel: ObservableObject {
             // A suspended app can't answer the printer.
             ScreenAwake.begin()
             defer { ScreenAwake.end() }
-            let result = await monitor.skipObject(name)
+            let startedAt = Date()
+            let result = await skip()
+            FirebaseTelemetry.logEvent(
+                "part_skip_finished",
+                parameters: ["transport": transport, "result": "\(result)", "seconds": "\(Int(Date().timeIntervalSince(startedAt)))"]
+            )
             guard let self else { return }
             self.skippingPart = nil
+            if transport == "cloud", let now = self.printStatus { self.printStatus = StockPartSkip.withParts(now) }
             switch result {
             case .skipped: break
             case .refused:
@@ -1517,7 +1524,14 @@ public final class PrinterViewModel: ObservableObject {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let printer = selectedPrinter else { return }
         if !demoMode, printer.isLocal, let monitor = activeLanMonitor as? CC2LanMonitor {
-            skipCc2Part(trimmed, monitor: monitor)
+            skipCc2Part(trimmed, transport: "lan") { await monitor.skipObject(trimmed) }
+            return
+        }
+        if !demoMode, printer.isElegooCloud {
+            guard let status = printStatus else { return }
+            let rtm = cloudRtm
+            let serial = printer.serial?.isEmpty == false ? printer.serial! : printer.id
+            skipCc2Part(trimmed, transport: "cloud") { await rtm.skipPart(trimmed, serial: serial, shown: status) }
             return
         }
         if var status = printStatus {
@@ -2463,7 +2477,9 @@ public final class PrinterViewModel: ObservableObject {
             ? applyGraceAndLightHold(prev: printStatus, incoming: incoming)
             : applyLightHold(prev: printStatus, incoming: incoming)
         let held = applySpeedHold(prev: printStatus, incoming: afterLightAndGrace)
-        return remainingTimeEstimator.smooth(held)
+        let smoothed = remainingTimeEstimator.smooth(held)
+        // Over Wi-Fi the monitor adds the parts itself.
+        return selectedPrinter?.isElegooCloud == true && !demoMode ? StockPartSkip.withParts(smoothed) : smoothed
     }
 
     private func applyGraceAndLightHold(prev: PrintStatus?, incoming: PrintStatus) -> PrintStatus {
