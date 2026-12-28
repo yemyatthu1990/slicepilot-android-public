@@ -26,6 +26,7 @@ enum WebAuthSessionError: LocalizedError {
 final class WebAuthSession: NSObject, ASWebAuthenticationPresentationContextProviding {
     private static var activeHolder: WebAuthSession?
     private var session: ASWebAuthenticationSession?
+    private var waiting: CheckedContinuation<URL, Error>?
 
     static func authenticate(url: URL, callbackURLScheme: String) async throws -> URL {
         let holder = WebAuthSession()
@@ -39,29 +40,38 @@ final class WebAuthSession: NSObject, ASWebAuthenticationPresentationContextProv
 
     private func run(url: URL, callbackURLScheme: String) async throws -> URL {
         try await withCheckedThrowingContinuation { cont in
+            waiting = cont
             let auth = ASWebAuthenticationSession(
                 url: url,
                 callbackURLScheme: callbackURLScheme
             ) { callbackURL, error in
-                if let callbackURL {
-                    cont.resume(returning: callbackURL)
+                let answer: Result<URL, Error> = if let callbackURL {
+                    .success(callbackURL)
                 } else if let nsErr = error as NSError?,
                           nsErr.domain == ASWebAuthenticationSessionErrorDomain,
                           nsErr.code == ASWebAuthenticationSessionError.canceledLogin.rawValue
                 {
-                    cont.resume(throwing: WebAuthSessionError.cancelled)
+                    .failure(WebAuthSessionError.cancelled)
                 } else {
-                    cont.resume(throwing: WebAuthSessionError.failed(error?.localizedDescription ?? String(localized: "Sign-in was cancelled.")))
+                    .failure(WebAuthSessionError.failed(error?.localizedDescription ?? String(localized: "Sign-in was cancelled.")))
                 }
+                // A moment later: iOS also calls this while `start()` fails, and the message below is the clearer one.
+                Task { @MainActor in self.finish(answer) }
             }
             auth.presentationContextProvider = self
             // Share Safari cookies so the user's Google account is already available.
             auth.prefersEphemeralWebBrowserSession = false
             self.session = auth
             if !auth.start() {
-                cont.resume(throwing: WebAuthSessionError.failed(String(localized: "Unable to open sign-in browser.")))
+                finish(.failure(WebAuthSessionError.failed(String(localized: "Unable to open sign-in browser."))))
             }
         }
+    }
+
+    /// iOS can answer twice for one sign-in, and passing on the second answer would end the app.
+    private func finish(_ answer: Result<URL, Error>) {
+        waiting?.resume(with: answer)
+        waiting = nil
     }
 
     func presentationAnchor(for _: ASWebAuthenticationSession) -> ASPresentationAnchor {
