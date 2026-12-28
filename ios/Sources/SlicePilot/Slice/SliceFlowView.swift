@@ -239,7 +239,7 @@ final class SliceFlowViewModel: ObservableObject {
                     if let png = GcodePreviewImage.renderToolpaths(toolpath, maxPx: 220) {
                         GcodePreviewImage.injectThumbnail(fileURL: outURL, png: png, width: 220, height: 220)
                     }
-                    if partSkip { StockPartSkip.addTo(outURL) }
+                    if !partSkip || StockPartSkip.addTo(outURL) == nil { StockPartSkip.endPartsBeforeChanges(outURL) }
                     return (stats, toolpath)
                 }.value
                 // Stopped while the file was read: this result isn't wanted, and the next slice may be on screen.

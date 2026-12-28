@@ -79,13 +79,7 @@ public enum StockPartSkip {
             }
             try data.withUnsafeBytes { bytes in
                 try eachLine(bytes) { line in
-                    if at.endsPart(at: line), let part = at.part {
-                        buffer.append(contentsOf: "EXCLUDE_OBJECT_END NAME=".utf8)
-                        add(part)
-                    }
-                    let late = at.part == nil && starts(line, "EXCLUDE_OBJECT_END ")
-                    at.read(line)
-                    if late { return true }
+                    guard at.follow(line, &buffer) else { return true }
                     if layers >= firstLayer, colours.gone.count > 1 {
                         if starts(line, changeCommand) {
                             change = line
@@ -129,6 +123,54 @@ public enum StockPartSkip {
             return nil
         }
         return questions > 0 && rename(tmp.path, file.path) == 0 ? plan : nil
+    }
+
+    /// Ends each part ahead of the filament changes in a sliced file, for a Centauri Carbon 2 that skips
+    /// parts by itself (community firmware): the slicer leaves most changes inside a part, and a skipped
+    /// part would take them along. Returns whether the file had such a change.
+    @discardableResult
+    public static func endPartsBeforeChanges(_ file: URL) -> Bool {
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return false }
+        let config = data.suffix(256 * 1024)
+        func says(_ setting: String) -> Bool { config.range(of: Data("\n; \(setting)".utf8)) != nil }
+        guard says("printer_model = Elegoo Centauri Carbon 2"), says("exclude_object = 1") else { return false }
+        let found = data.withUnsafeBytes { bytes in
+            var found = false
+            var at = Walk()
+            eachLine(bytes) { line in
+                found = at.endsPart(at: line)
+                at.read(line)
+                return !found
+            }
+            return found
+        }
+        guard found else { return false }
+        let tmp = file.deletingLastPathComponent().appendingPathComponent(file.lastPathComponent + ".ends.tmp")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        do {
+            try Data().write(to: tmp)
+            let out = try FileHandle(forWritingTo: tmp)
+            defer { try? out.close() }
+            var buffer = Data()
+            var at = Walk()
+            try data.withUnsafeBytes { bytes in
+                try eachLine(bytes) { line in
+                    if at.follow(line, &buffer) {
+                        buffer.append(contentsOf: line)
+                        buffer.append(0x0A)
+                    }
+                    if buffer.count > 1 << 20 {
+                        try out.write(contentsOf: buffer)
+                        buffer.removeAll(keepingCapacity: true)
+                    }
+                    return true
+                }
+            }
+            try out.write(contentsOf: buffer)
+        } catch {
+            return false
+        }
+        return rename(tmp.path, file.path) == 0
     }
 
     /// The plan of a file that `addTo` has prepared.
@@ -383,6 +425,19 @@ public enum StockPartSkip {
         /// Whether `line` begins the prime tower or a filament change, which a skipped part must not take along.
         func endsPart(at line: Line) -> Bool {
             part != nil && (starts(line, tower) || starts(line, ";==========CC2_CHANGE_FILAMENT") || starts(line, changeCommand))
+        }
+
+        /// Reads `line`, and ends the part in `out` when it must end here. False for the part's own end, which
+        /// then comes too late.
+        mutating func follow(_ line: Line, _ out: inout Data) -> Bool {
+            if endsPart(at: line), let part {
+                out.append(contentsOf: "EXCLUDE_OBJECT_END NAME=".utf8)
+                out.append(contentsOf: part)
+                out.append(0x0A)
+            }
+            let late = part == nil && starts(line, "EXCLUDE_OBJECT_END ")
+            read(line)
+            return !late
         }
 
         /// Whether `line` lays down filament that belongs to the print itself.
