@@ -38,11 +38,13 @@ CONTROLLO CLOUD E WI-FI MULTI-STAMPANTE
 SlicePilot è un'app indipendente e non è affiliata a Elegoo, Bambu Lab, Prusa Research, MakerBot, Snapmaker, Creality o OpenCentauri.
 
 ## What's New
-• Nuove fonti di modelli: Cults3D e PrintPal
-• SlicePilot ora è in italiano, tedesco, francese, spagnolo e russo
-• Modalità LAN corretta per Anycubic Kobra 3 / S1 / X: rilevamento, fotocamera, temperature e stampa
-• Avanzamento dello slicing in tempo reale, senza fermarsi al 5%
-• La prime tower trova spazio da sola e non si sovrappone più ai modelli
+• Salta una parte non riuscita sulla Centauri Carbon 2 e lascia finire il resto, via Wi-Fi o Elegoo Cloud (funzione di prova)
+• Più modelli su un piatto, copie di un modello o di una parte e un colore per ogni parte
+• Foto dei modelli a schermo intero con zoom, o tutte in una griglia
+• La qualità Standard ora segue il preset del produttore della stampante, quindi le stampe possono cambiare
+• I modelli grandi richiedono molta meno memoria e lo slicing è più veloce
+• Rinforza la torre di spurgo: una torre più solida per supporti in un altro materiale
+• Correzioni: crash durante lo slicing, bobine e temperature, stampa cloud, fotocamera e tempo rimanente
 
 ## App Review Information (Notes for Apple Reviewer)
 > Testing without a physical 3D printer: open a model from Home or Files, select a printer profile, tap Slice, inspect the Metal 3D G-code preview, and save G-code.

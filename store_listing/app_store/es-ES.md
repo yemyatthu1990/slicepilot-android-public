@@ -38,11 +38,13 @@ CONTROL CLOUD Y WI-FI MULTIMARCA
 SlicePilot es una aplicación independiente sin afiliación con Elegoo, Bambu Lab, Prusa Research, MakerBot, Snapmaker, Creality ni OpenCentauri.
 
 ## What's New
-• Nuevas fuentes de modelos: Cults3D y PrintPal
-• SlicePilot ya está en español, alemán, francés, italiano y ruso
-• Modo LAN corregido en Anycubic Kobra 3 / S1 / X: detección, cámara, temperaturas e impresión
-• Progreso del laminado en directo, sin quedarse en el 5 %
-• La torre de purga busca su propio sitio y ya no se solapa con los modelos
+• Omite una pieza fallida en la Centauri Carbon 2 y deja que el resto termine, por Wi-Fi o Elegoo Cloud (función de prueba)
+• Varios modelos en una placa, copias de un modelo o una pieza y un color para cada pieza
+• Fotos de los modelos a pantalla completa con zoom, o todas en cuadrícula
+• La calidad Estándar sigue ahora el ajuste del fabricante de la impresora, así que el resultado puede cambiar
+• Los modelos grandes necesitan mucha menos memoria y se laminan más rápido
+• Reforzar la torre de purga: una torre más firme para soportes en otro material
+• Correcciones: cierres al laminar, bobinas y temperaturas, impresión en la nube, cámara y tiempo restante
 
 ## App Review Information (Notes for Apple Reviewer)
 > Testing without a physical 3D printer: open a model from Home or Files, select a printer profile, tap Slice, inspect the Metal 3D G-code preview, and save G-code.

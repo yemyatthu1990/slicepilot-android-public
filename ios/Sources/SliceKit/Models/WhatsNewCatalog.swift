@@ -32,6 +32,90 @@ public enum WhatsNewCatalog {
     /// Newest first.
     public static let entries: [WhatsNewEntry] = [
         WhatsNewEntry(
+            version: "1.23.0",
+            title: String(localized: "Skip a Part on the Centauri Carbon 2"),
+            description: String(localized: "One part came loose? Skip it and let the rest finish, over Wi-Fi or Elegoo Cloud, in multicolour prints too. It needs a print of 2 to 10 parts sliced with this version, and it is still a test feature."),
+            symbol: "xmark.square",
+            badge: String(localized: "NEW")
+        ),
+        WhatsNewEntry(
+            version: "1.23.0",
+            title: String(localized: "Several Models on One Plate"),
+            description: String(localized: "Add another model to the plate, pick several files at once, or make copies of a model or part. You can move, turn and remove each one."),
+            symbol: "square.grid.2x2",
+            badge: String(localized: "NEW")
+        ),
+        WhatsNewEntry(
+            version: "1.23.0",
+            title: String(localized: "A Colour for Each Part"),
+            description: String(localized: "Tap a part, a copy or an added model in Print setup and pick which of your printer's spools it prints from."),
+            symbol: "paintpalette",
+            badge: String(localized: "NEW")
+        ),
+        WhatsNewEntry(
+            version: "1.23.0",
+            title: String(localized: "Model Photos in Full Screen"),
+            description: String(localized: "Tap a photo of a model or a comment to see it full screen and zoom in, or open all photos as a grid."),
+            symbol: "photo.on.rectangle.angled",
+            badge: String(localized: "NEW")
+        ),
+        WhatsNewEntry(
+            version: "1.23.0",
+            title: String(localized: "Reinforce Prime Tower"),
+            description: String(localized: "Printing supports in another material? A new switch in the support settings keeps the tower's outer wall in one material, so it is less likely to split."),
+            symbol: "building.2",
+            badge: String(localized: "NEW")
+        ),
+        WhatsNewEntry(
+            version: "1.23.0",
+            title: String(localized: "Standard Quality Has Changed"),
+            description: String(localized: "Standard now uses the layer height your printer's maker recommends. On some printers, prints will look different and take more or less time than before. Only layer heights your nozzle can print are offered."),
+            symbol: "ruler",
+            badge: String(localized: "IMPROVED")
+        ),
+        WhatsNewEntry(
+            version: "1.23.0",
+            title: String(localized: "Big Models Slice Better"),
+            description: String(localized: "Large, detailed models need far less memory and slice faster, so the app no longer closes on many of them. The screen stays on while slicing."),
+            symbol: "gauge.with.dots.needle.67percent",
+            badge: String(localized: "IMPROVED")
+        ),
+        WhatsNewEntry(
+            version: "1.23.0",
+            title: String(localized: "The Right Spools and Temperatures"),
+            description: String(localized: "Each material prints with its own temperature, flow and speed limit. Sliced files print from the spools they were made for, and Klipper printers load the spools you picked."),
+            symbol: "slider.horizontal.3",
+            badge: String(localized: "FIXED")
+        ),
+        WhatsNewEntry(
+            version: "1.23.0",
+            title: String(localized: "Fewer Failed Slices"),
+            description: String(localized: "Fixed crashes with tree supports and damaged files, and models with narrow walls that were refused. PrusaSlicer projects keep their cut-outs and support blockers, and a project no longer replaces your own settings."),
+            symbol: "wrench.and.screwdriver",
+            badge: String(localized: "FIXED")
+        ),
+        WhatsNewEntry(
+            version: "1.23.0",
+            title: String(localized: "Steadier Cloud Printing"),
+            description: String(localized: "Cloud printers show as online again once they are back, and slow printer downloads no longer stop a print. A print that is still being sent is no longer shown as failed."),
+            symbol: "icloud.and.arrow.up",
+            badge: String(localized: "FIXED")
+        ),
+        WhatsNewEntry(
+            version: "1.23.0",
+            title: String(localized: "Centauri Carbon 2 Fixes"),
+            description: String(localized: "The time left no longer jumps, the number of layers shows when you join a running print, and Wi-Fi prints without a Canvas no longer pause before the first layer."),
+            symbol: "printer",
+            badge: String(localized: "FIXED")
+        ),
+        WhatsNewEntry(
+            version: "1.23.0",
+            title: String(localized: "G-code Preview & More"),
+            description: String(localized: "The preview shows the right layers, speeds and long print times. Models packed in a ZIP open, a Wi-Fi camera left open no longer fills the memory, and signing in through the browser no longer closes the app."),
+            symbol: "square.stack.3d.up",
+            badge: String(localized: "FIXED")
+        ),
+        WhatsNewEntry(
             version: "1.22.1.42",
             title: String(localized: "Cults3D & PrintPal Models"),
             description: String(localized: "Browse and download models from Cults3D and PrintPal right in the app. PrintPal needs no account, Cults3D asks for a free one when you download."),

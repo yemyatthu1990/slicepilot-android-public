@@ -20,8 +20,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCut
@@ -29,7 +31,9 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Straighten
@@ -396,4 +400,11 @@ private fun WhatsNewIcon.toVector(): ImageVector =
         WhatsNewIcon.PARAMETRIC_CUSTOMIZER -> Icons.Filled.AutoAwesome
         WhatsNewIcon.MODEL_SOURCES -> Icons.Filled.TravelExplore
         WhatsNewIcon.LANGUAGES -> Icons.Filled.Language
+        WhatsNewIcon.SKIP_PART -> Icons.Filled.LayersClear
+        WhatsNewIcon.PHOTOS -> Icons.Filled.PhotoLibrary
+        WhatsNewIcon.PRIME_TOWER -> Icons.Filled.Apartment
+        WhatsNewIcon.PRINT_QUALITY -> Icons.Filled.Straighten
+        WhatsNewIcon.FIXES -> Icons.Filled.Build
+        WhatsNewIcon.CLOUD_PRINTING -> Icons.Filled.CloudUpload
+        WhatsNewIcon.CENTAURI -> Icons.Filled.Print
     }

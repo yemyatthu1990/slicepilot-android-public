@@ -94,6 +94,15 @@ DESKTOP-CLASS ON-DEVICE SLICING ENGINE
 
 SlicePilot is an independent app. SlicePilot is not affiliated with, endorsed by, or sponsored by MakerWorld, Bambu Lab, Printables, Prusa Research, Thingiverse, Nexprint, OpenCentauri, or Elegoo. All trademarks belong to their respective owners.
 
+## What's new (1.23.0)
+• Skip a failed part on the Centauri Carbon 2, Wi-Fi or cloud (test feature)
+• Several models on one plate, copies, and a colour for each part
+• Full-screen model photos, saved Wi-Fi printers
+• Standard quality now follows your printer maker's preset, so prints can differ from before
+• Big models need far less memory, faster app start
+• Prints keep sending with the phone locked
+• Fixes for slicing crashes, spools, temperatures, cloud printing and time left
+
 ## What's new (1.22.1)
 • New model sources: Cults3D and PrintPal
 • SlicePilot now speaks German, French, Spanish, Italian and Russian
