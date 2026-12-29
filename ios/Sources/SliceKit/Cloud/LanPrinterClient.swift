@@ -97,10 +97,9 @@ public enum LanStatusMerger {
             if let cur = ModelBrowserHTTP.intValue(ps["current_layer"]) { s.currentLayer = max(0, cur) }
             if let tot = ModelBrowserHTTP.intValue(ps["total_layer"]) { s.totalLayer = max(0, tot) }
             if let elapsed = floatVal(ps["print_duration"]) { s.elapsedSec = max(0, Int(elapsed)) }
+            // `total_duration` is no estimate: it is the time since the start, heating and pauses included.
             if let rem = ModelBrowserHTTP.intValue(ps["remaining_time_sec"]) {
                 s.remainingSec = max(0, rem)
-            } else if let totalDur = ModelBrowserHTTP.intValue(ps["total_duration"]), ps["print_duration"] != nil {
-                s.remainingSec = max(0, totalDur - s.elapsedSec)
             } else if ps["print_duration"] != nil, let prevRem = s.remainingSec {
                 let deltaElapsed = s.elapsedSec - prevElapsed
                 if deltaElapsed > 0 {
