@@ -1289,7 +1289,8 @@ class AppViewModel(
                 if (filamentFlow != null) {
                     launch {
                         filamentFlow.collect { f ->
-                            if (f != null && (f.present || f.trays.isNotEmpty())) {
+                            // From Klipper an empty report means that no spool is known any more.
+                            if (f != null && (f.present || f.trays.isNotEmpty() || monitor === lanPrintMonitorMoonraker)) {
                                 applyFilament(resolvedSerial, ip, f)
                             }
                         }
@@ -4140,6 +4141,36 @@ class AppViewModel(
     private val _filaments = MutableStateFlow<Map<String, world.yemyat.slicepilot.cloud.FilamentInfo>>(emptyMap())
     val filaments: StateFlow<Map<String, world.yemyat.slicepilot.cloud.FilamentInfo>> = _filaments.asStateFlow()
 
+    /** What the printers themselves say is loaded, without the spools entered by hand; by serial and address. */
+    private val reportedFilaments = HashMap<String, world.yemyat.slicepilot.cloud.FilamentInfo>()
+
+    /** Kept by serial and by address, like the report: not every printer has told its serial yet. */
+    private fun manualSpoolsKeys(
+        serial: String?,
+        ip: String?,
+    ): List<String> = listOfNotNull(serial, ip).filter { it.isNotBlank() }.map { "manual_spools_$it" }
+
+    private fun manualSpools(
+        serial: String?,
+        ip: String?,
+    ): List<ManualSpool> =
+        ManualSpools.fromJson(manualSpoolsKeys(serial, ip).firstNotNullOfOrNull { prefs.getString(it, null) })
+
+    private fun saveManualSpools(
+        serial: String?,
+        ip: String?,
+        spools: List<ManualSpool>,
+    ) {
+        val e = prefs.edit()
+        for (key in manualSpoolsKeys(serial, ip)) e.putString(key, ManualSpools.toJson(spools))
+        e.apply()
+    }
+
+    private fun reportedFilament(
+        serial: String?,
+        ip: String?,
+    ): world.yemyat.slicepilot.cloud.FilamentInfo? = reportedFilaments[serial.orEmpty()] ?: reportedFilaments[ip.orEmpty()]
+
     fun filamentFor(deviceCode: String): world.yemyat.slicepilot.cloud.FilamentInfo? {
         _filaments.value[deviceCode]?.let { return it }
         val p = selectedPrinter
@@ -4151,11 +4182,15 @@ class AppViewModel(
         return null
     }
 
+    /** Takes over what a printer reports; spools entered by hand stay until it reports another one there. */
     fun applyFilament(
         serial: String?,
         ip: String?,
-        info: world.yemyat.slicepilot.cloud.FilamentInfo,
+        reported: world.yemyat.slicepilot.cloud.FilamentInfo,
     ) {
+        if (!serial.isNullOrBlank()) reportedFilaments[serial] = reported
+        if (!ip.isNullOrBlank()) reportedFilaments[ip] = reported
+        val info = ManualSpools.merge(reported, manualSpools(serial, ip))
         val map = mutableMapOf<String, world.yemyat.slicepilot.cloud.FilamentInfo>()
         if (!serial.isNullOrBlank()) map[serial] = info
         if (!ip.isNullOrBlank()) map[ip] = info
@@ -4166,19 +4201,19 @@ class AppViewModel(
         _filaments.value = _filaments.value + map
 
         val e = prefs.edit()
-        val jsonStr = filamentToJson(info)
+        val jsonStr = filamentToJson(reported)
         if (!serial.isNullOrBlank()) e.putString("filament_$serial", jsonStr)
         if (!ip.isNullOrBlank()) e.putString("filament_$ip", jsonStr)
         e.apply()
         // Skip the empty "no cached data" placeholder written on connect, so the
         // event only ever reflects what the printer (or cloud) actually reported.
-        if (info.present || info.trays.isNotEmpty()) {
+        if (reported.present || reported.trays.isNotEmpty()) {
             EventNotifier.trackEvent(
                 "filament_synced",
                 mapOf(
-                    "present" to info.present,
-                    "name" to info.name,
-                    "tray_count" to info.trays.size,
+                    "present" to reported.present,
+                    "name" to reported.name,
+                    "tray_count" to reported.trays.size,
                 ),
             )
         }
@@ -4205,9 +4240,7 @@ class AppViewModel(
                         live?.takeIf { it.present || it.trays.isNotEmpty() }
                             ?: world.yemyat.slicepilot.cloud.LanPrintMonitorMoonraker
                                 .fetchAfcFilament(p.ip, p.port, storedAccessCode(p))
-                    if (info != null && (info.present || info.trays.isNotEmpty())) {
-                        applyFilament(p.serial, p.ip, info)
-                    }
+                    if (info != null) applyFilament(p.serial, p.ip, info)
                 }
             } else {
                 val live =
@@ -4275,17 +4308,11 @@ class AppViewModel(
     ) {
         val p = _selectedLanPrinter.value ?: return
         val normColor = colorHex?.let { if (it.startsWith("#")) it else "#$it" }
-        val info =
-            world.yemyat.slicepilot.cloud.FilamentInfo(
-                present = true,
-                name = material,
-                colorHex = normColor,
-                trays =
-                    listOf(
-                        world.yemyat.slicepilot.cloud
-                            .LoadedTray(trayId, material, material, normColor),
-                    ),
-            )
+        val reported =
+            reportedFilament(p.serial, p.ip) ?: world.yemyat.slicepilot.cloud
+                .FilamentInfo(present = false)
+        val spools = ManualSpools.put(manualSpools(p.serial, p.ip), reported, trayId, material, normColor)
+        saveManualSpools(p.serial, p.ip, spools)
         EventNotifier.trackEvent(
             "filament_selected",
             mapOf(
@@ -4295,8 +4322,40 @@ class AppViewModel(
                 "tray" to trayId,
             ),
         )
-        applyFilament(p.serial, p.ip, info)
-        setPrintSlot(canvasId = 0, trayId = trayId)
+        applyFilament(p.serial, p.ip, reported)
+        val canvasId = lanSpools().firstOrNull { it.trayId == trayId }?.canvasId ?: 0
+        setPrintSlot(canvasId = canvasId, trayId = trayId)
+    }
+
+    /** The slots of the connected local printer a spool can be entered for, with the spool shown there now. */
+    fun lanSpoolSlots(): List<Pair<Int, world.yemyat.slicepilot.cloud.LoadedTray?>> {
+        val p = _selectedLanPrinter.value ?: return emptyList()
+        val shown = lanSpools()
+        return ManualSpools
+            .slots(
+                reported = reportedFilament(p.serial, p.ip)?.trays.orEmpty(),
+                shown = shown,
+                reportsKnownOnly = p.model.contains("Snapmaker U1", ignoreCase = true),
+            ).map { slot -> slot to shown.firstOrNull { it.trayId == slot } }
+    }
+
+    /** The last report kept for a printer. A spool that older versions kept there by hand moves to the entries. */
+    private fun cachedFilament(
+        serial: String,
+        ip: String,
+    ): world.yemyat.slicepilot.cloud.FilamentInfo {
+        val none =
+            world.yemyat.slicepilot.cloud
+                .FilamentInfo(present = false)
+        val cached =
+            listOf(serial, ip)
+                .filter { it.isNotBlank() }
+                .firstNotNullOfOrNull { prefs.getString("filament_$it", null) }
+                ?.let { parseFilamentJson(it) } ?: return none
+        if (manualSpoolsKeys(serial, ip).any { prefs.contains(it) }) return cached
+        val byHand = ManualSpools.fromOldCache(cached)
+        saveManualSpools(serial, ip, listOfNotNull(byHand))
+        return if (byHand == null) cached else none
     }
 
     /** Spools the connected local printer reported (sorted); empty when it never reported. */
@@ -4443,6 +4502,7 @@ class AppViewModel(
             .remove(accessCodeKey(printer))
             .remove("filament_${printer.serial}")
             .remove("filament_${printer.ip}")
+            .apply { manualSpoolsKeys(printer.serial, printer.ip).forEach { remove(it) } }
             .apply()
         recomputeAvailablePrinters()
         EventNotifier.trackEvent("lan_printer_forgotten", mapOf("protocol" to printer.protocol.name))
@@ -5823,14 +5883,7 @@ class AppViewModel(
                 syncPrinterProfileToConfig()
 
                 // Restore cached filament or default
-                val cached =
-                    serial.takeIf { it.isNotBlank() }?.let { prefs.getString("filament_$it", null) }
-                        ?: ip.takeIf { it.isNotBlank() }?.let { prefs.getString("filament_$it", null) }
-                val info =
-                    cached?.let { parseFilamentJson(it) }
-                        ?: world.yemyat.slicepilot.cloud
-                            .FilamentInfo(present = false)
-                applyFilament(serial, ip, info)
+                applyFilament(serial, ip, cachedFilament(serial, ip))
                 refreshLanFilament(lp)
             } else if (!lanMode) {
                 prefs
@@ -8585,14 +8638,7 @@ class AppViewModel(
         syncPrinterProfileToConfig()
 
         // Check if we have cached filament for this printer or use default
-        val cached =
-            printer.serial.takeIf { it.isNotBlank() }?.let { prefs.getString("filament_$it", null) }
-                ?: printer.ip.takeIf { it.isNotBlank() }?.let { prefs.getString("filament_$it", null) }
-        val info =
-            cached?.let { parseFilamentJson(it) }
-                ?: world.yemyat.slicepilot.cloud
-                    .FilamentInfo(present = false)
-        applyFilament(printer.serial, printer.ip, info)
+        applyFilament(printer.serial, printer.ip, cachedFilament(printer.serial, printer.ip))
         refreshLanFilament(printer)
         if (printer.needsAccessCode && storedAccessCode(printer).isBlank()) {
             _accessCodePrompt.value = printer

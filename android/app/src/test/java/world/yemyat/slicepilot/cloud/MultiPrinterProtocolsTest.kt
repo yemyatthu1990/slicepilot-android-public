@@ -109,6 +109,42 @@ class MultiPrinterProtocolsTest {
         )
     }
 
+    /** What the firmware really sends: its Klipper fork, print_task_config.py, 1.5.0 to 2.1.0. */
+    @Test
+    fun snapmakerU1ColoursComeAsTextAndAsNumbers() {
+        fun parse(cfg: String) = LanPrintMonitorMoonraker.parseSnapmakerU1Filament(JSONObject("""{"print_task_config":$cfg}"""))
+        val four =
+            parse(
+                """{"filament_vendor":["Generic","Generic","Snapmaker","Generic"],"filament_type":["PLA","PLA","PLA","PETG"],
+                "filament_color":[4294967295,4293212469,4280191205,4279308561],
+                "filament_color_rgba":["FFFFFFFF","E53935FF","1E88E5FF","111111FF"],
+                "filament_exist":[true,true,true,true]}""",
+            )!!
+        assertEquals(listOf("#FFFFFF", "#E53935", "#1E88E5", "#111111"), four.trays.map { it.colorHex })
+        assertEquals(listOf("PLA", "PLA", "PLA", "PETG"), four.trays.map { it.type })
+
+        // Only the numbers.
+        val numbers = parse("""{"filament_type":["PLA","PLA"],"filament_color":[4294967295,4293212469]}""")!!
+        assertEquals(listOf("#FFFFFF", "#E53935"), numbers.trays.map { it.colorHex })
+
+        // Slot 2 is empty, slot 3 loaded but never set up: both say NONE and white, neither is a white PLA.
+        val gaps =
+            parse(
+                """{"filament_type":["PLA","PLA","NONE","PLA"],"filament_color":[4294967295,4294967295,4294967295,4293212469],
+                "filament_color_rgba":["FFFFFFFF","FFFFFFFF","FFFFFFFF","E53935FF"],"filament_exist":[true,false,true,true]}""",
+            )!!
+        assertEquals(listOf(0, 3), gaps.trays.map { it.trayId })
+
+        // All spools were taken out and put back: the printer knows none of them, the old ones must go.
+        val none =
+            parse(
+                """{"filament_type":["NONE","NONE","NONE","NONE"],"filament_color":[4294967295,4294967295,4294967295,4294967295],
+                "filament_color_rgba":["FFFFFFFF","FFFFFFFF","FFFFFFFF","FFFFFFFF"],"filament_exist":[true,true,true,true]}""",
+            )!!
+        assertEquals(emptyList<Int>(), none.trays.map { it.trayId })
+        assertEquals(false, none.present)
+    }
+
     @Test
     fun cc1DynamicVideoUrlNormalization() {
         val abs = JSONObject().put("Data", JSONObject().put("VideoUrl", "http://192.168.1.20:3031/video"))

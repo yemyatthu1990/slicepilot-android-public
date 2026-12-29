@@ -355,8 +355,7 @@ private fun LocalNetworkSection(
                 FilamentPickerDialog(
                     currentMaterial = curLanFilament?.name ?: "PLA",
                     currentColorHex = curLanFilament?.colorHex ?: "#E0E0E0",
-                    spools = vm.lanSpools().map { it.trayId to it.colorHex },
-                    currentTrayId = curLanFilament?.trays?.firstOrNull()?.trayId ?: 0,
+                    slots = vm.lanSpoolSlots(),
                     onDismiss = { showFilamentPicker = false },
                     onConfirm = { mat, col, tray ->
                         vm.setLanPrinterFilament(mat, col, tray)
@@ -1841,8 +1840,7 @@ fun AccessCodeDialog(
 private fun FilamentPickerDialog(
     currentMaterial: String,
     currentColorHex: String?,
-    spools: List<Pair<Int, String?>>,
-    currentTrayId: Int,
+    slots: List<Pair<Int, world.yemyat.slicepilot.cloud.LoadedTray?>>,
     onDismiss: () -> Unit,
     onConfirm: (String, String, Int) -> Unit,
 ) {
@@ -1862,11 +1860,10 @@ private fun FilamentPickerDialog(
             "#D4AF37" to R.string.cn_color_gold,
             "#A1887F" to R.string.cn_color_brown,
         )
-    var selectedMat by remember { mutableStateOf(currentMaterial.ifBlank { "PLA" }) }
-    var selectedCol by remember { mutableStateOf(currentColorHex ?: "#FFFFFF") }
-    var selectedTray by remember { mutableStateOf(currentTrayId) }
-    // The printer's own slots when known; the CC2 has four when it never reported.
-    val slotOptions = spools.ifEmpty { (0..3).map { it to null as String? } }
+    val current = remember { slots.firstOrNull { it.second != null } ?: slots.firstOrNull() }
+    var selectedMat by remember { mutableStateOf(current?.second?.type ?: currentMaterial.ifBlank { "PLA" }) }
+    var selectedCol by remember { mutableStateOf(current?.second?.colorHex ?: currentColorHex ?: "#FFFFFF") }
+    var selectedTray by remember { mutableStateOf(current?.first ?: 0) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1940,10 +1937,16 @@ private fun FilamentPickerDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    slotOptions.forEach { (trayId, trayColorHex) ->
+                    slots.forEach { (trayId, spool) ->
+                        val trayColorHex = spool?.colorHex
                         FilterChip(
                             selected = selectedTray == trayId,
-                            onClick = { selectedTray = trayId },
+                            onClick = {
+                                selectedTray = trayId
+                                // What is in that slot, so that saving does not copy the last one over it.
+                                spool?.type?.ifBlank { null }?.let { selectedMat = it }
+                                spool?.colorHex?.let { selectedCol = it }
+                            },
                             leadingIcon = {
                                 val parsed =
                                     remember(trayColorHex) {

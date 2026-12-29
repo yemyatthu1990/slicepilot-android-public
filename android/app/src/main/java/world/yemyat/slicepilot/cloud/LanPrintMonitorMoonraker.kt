@@ -81,6 +81,9 @@ class LanPrintMonitorMoonraker : PrintMonitor {
     @Volatile private var currentApiKey: String = ""
     @Volatile private var hw: HardwareMapping = HardwareMapping()
     @Volatile private var isSnapmakerU1: Boolean = false
+
+    /** Everything the Snapmaker U1 has said about its spools on this connection. */
+    @Volatile private var u1TaskConfig = JSONObject()
     @Volatile private var snapmakerWakeSupported: Boolean? = null
     @Volatile private var lastWebcams: JSONArray? = null
     @Volatile private var webcamsReceived: Boolean = false
@@ -179,6 +182,7 @@ class LanPrintMonitorMoonraker : PrintMonitor {
             currentPort = parsedPort ?: configuredPort
             currentApiKey = sendableKey(accessCode)
             isSnapmakerU1 = false
+            u1TaskConfig = JSONObject()
             snapmakerWakeSupported = null
             lastWebcams = null
             webcamsReceived = false
@@ -494,7 +498,11 @@ class LanPrintMonitorMoonraker : PrintMonitor {
         if (hw.hasAfc) {
             updateAfcFilamentDelta(delta)
         } else if (isSnapmakerU1) {
-            parseSnapmakerU1Filament(delta)?.let { _filament.value = it }
+            delta.optJSONObject("print_task_config")?.let { changed ->
+                // Updates only carry the fields that changed, a new colour comes without its material.
+                for (key in changed.keys()) u1TaskConfig.put(key, changed.get(key))
+                parseSnapmakerU1Filament(JSONObject().put("print_task_config", u1TaskConfig))?.let { _filament.value = it }
+            }
         }
 
         val next = mergeMoonrakerStatus(
@@ -1104,28 +1112,31 @@ class LanPrintMonitorMoonraker : PrintMonitor {
 
         /**
          * Parse Snapmaker U1's `print_task_config` object (4 toolheads) into [FilamentInfo].
-         * Supports both `filament_type`/`filament_color` string arrays and `filament_color_rgba` hex arrays.
+         * The firmware gives every colour twice: `filament_color_rgba` as text ("E53935FF") and
+         * `filament_color` as the number 0xAARRGGBB. A slot nobody has set up says "NONE" and white,
+         * and the printer forgets a spool that is taken out: without any known spool the result is empty, not null.
          */
         fun parseSnapmakerU1Filament(statusObj: JSONObject): FilamentInfo? {
             val cfg = statusObj.optJSONObject("print_task_config") ?: return null
             val types = cfg.optJSONArray("filament_type")
             val vendors = cfg.optJSONArray("filament_vendor")
-            val colors = cfg.optJSONArray("filament_color") ?: cfg.optJSONArray("filament_color_rgba")
+            val rgba = cfg.optJSONArray("filament_color_rgba")
+            val argb = cfg.optJSONArray("filament_color")
             val exists = cfg.optJSONArray("filament_exist")
-            val count = maxOf(types?.length() ?: 0, colors?.length() ?: 0, exists?.length() ?: 0)
+            val count = maxOf(types?.length() ?: 0, rgba?.length() ?: 0, argb?.length() ?: 0, exists?.length() ?: 0)
             if (count <= 0) return null
             val trays = mutableListOf<LoadedTray>()
             for (i in 0 until minOf(count, 8)) {
-                if (exists != null && !exists.optBoolean(i, true) && exists.optInt(i, 1) == 0) continue
+                val loaded = exists?.opt(i)
+                if (loaded == false || (loaded as? Number)?.toInt() == 0) continue
                 val type = types?.optString(i, "")?.trim()
                     ?.takeUnless { it.equals("NONE", true) || it.equals("UNKNOWN", true) || it.equals("null", true) }
                     .orEmpty()
                 val vendor = vendors?.optString(i, "")?.trim()
                     ?.takeUnless { it.equals("NONE", true) || it.equals("GENERIC", true) || it.equals("null", true) }
                     .orEmpty()
-                val colorRaw = colors?.optString(i, "")?.trim().orEmpty()
-                val colorHex = normalizeU1ColorHex(colorRaw)
-                if (type.isBlank() && colorHex == null) continue
+                val colorHex = u1ColorHex(rgba?.opt(i)) ?: u1ColorHex(argb?.opt(i))
+                if (type.isBlank() && (colorHex == null || colorHex.equals("#FFFFFF", true))) continue
                 val mat = type.ifBlank { "PLA" }
                 val label = if (vendor.isNotBlank() && !mat.startsWith(vendor, true)) "$vendor $mat" else mat
                 trays.add(
@@ -1138,8 +1149,7 @@ class LanPrintMonitorMoonraker : PrintMonitor {
                     ),
                 )
             }
-            if (trays.isEmpty()) return null
-            val first = trays.first()
+            val first = trays.firstOrNull() ?: return FilamentInfo(present = false)
             return FilamentInfo(
                 present = true,
                 name = first.name,
@@ -1148,7 +1158,9 @@ class LanPrintMonitorMoonraker : PrintMonitor {
             )
         }
 
-        private fun normalizeU1ColorHex(raw: String): String? {
+        private fun u1ColorHex(raw: Any?): String? {
+            if (raw is Number) return String.format(Locale.US, "#%06X", raw.toLong() and 0xFFFFFF)
+            if (raw !is String) return null
             val s = raw.trim().removePrefix("#")
             return when {
                 s.length == 8 && s.matches(Regex("^[0-9a-fA-F]{8}$")) -> "#${s.substring(0, 6)}"
