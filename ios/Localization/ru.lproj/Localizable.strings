@@ -68,6 +68,7 @@
 "Aligned" = "Выровненный";
 "Aligned back" = "Выровненный сзади";
 "All" = "Все";
+"All photos" = "Все фото";
 "All profiles" = "Все профили";
 "Allow" = "Разрешить";
 "Allow camera access" = "Разрешить доступ к камере";
@@ -715,6 +716,7 @@
 "Per-axis" = "По осям";
 "Per-colour volumes" = "Объёмы по цветам";
 "Percent, layer and time left — with Pause, Resume and Stop" = "Процент, слой и оставшееся время — с паузой и остановкой";
+"Photo %lld of %lld" = "Фото %1$lld из %2$lld";
 "Photo just taken" = "Только что снятое фото";
 "Photos" = "Фото";
 "Pick Your Filament Profile" = "Выбор профиля филамента";

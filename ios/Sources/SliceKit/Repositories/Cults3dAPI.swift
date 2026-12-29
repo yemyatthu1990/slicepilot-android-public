@@ -70,7 +70,7 @@ public enum Cults3dAPI {
         let author = text(o["author"])
         let price = text(o["price"])
         let free = price == nil && ModelBrowserHTTP.boolValue(o["free"])
-        let images = (o["images"] as? [String] ?? []).filter { $0.hasPrefix("https://") }.prefix(12)
+        let images = (o["images"] as? [String] ?? []).filter { $0.hasPrefix("https://") }
         let tip = free && ModelBrowserHTTP.boolValue(o["tip"]) ? author : nil
         let description = [
             price.map { String(localized: "Paid model: \($0) on Cults. You can download it here once you own it.") },
@@ -89,7 +89,7 @@ public enum Cults3dAPI {
                 thumbnailUrl: images.first ?? listing.thumbnailUrl, downloads: count(o["downloads"]), price: price
             ),
             description: description,
-            images: images.isEmpty ? [listing.thumbnailUrl].compactMap { $0 } : Array(images),
+            images: images.isEmpty ? [listing.thumbnailUrl].compactMap { $0 } : images,
             likes: count(o["likes"]),
             published: text(o["published"]).map { String($0.prefix(10)) },
             files: names.map { ModelFile(name: $0, url: "\(fileRef)\(listing.id)/\(names.count == 1 ? "only" : "one-of")") },

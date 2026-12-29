@@ -685,7 +685,7 @@ enum MakerworldAPI {
         }
         var images: [String] = []
         if let pics = (d["designExtension"] as? [String: Any])?["design_pictures"] as? [[String: Any]] {
-            for p in pics.prefix(12) {
+            for p in pics {
                 if let u = ModelBrowserHTTP.stringValue(p["url"]), u.hasPrefix("http") { images.append(u) }
             }
         }
@@ -1110,7 +1110,7 @@ enum NexprintAPI {
         }
         var images: [String] = []
         if let arr = d["modelPicList"] as? [[String: Any]] {
-            for o in arr.prefix(12) {
+            for o in arr {
                 if let u = ModelBrowserHTTP.stringValue(o["fileUrl"]), u.hasPrefix("http") {
                     images.append(u)
                 }
@@ -1334,7 +1334,7 @@ enum ThingiverseAPI {
             urlString: "\(base)/things/\(item.id)/images?access_token=\(tok)",
             headers: auth(token)
         ) {
-            for o in arr.prefix(12) {
+            for o in arr {
                 if let sizes = o["sizes"] as? [[String: Any]], let best = pickImageSize(sizes) {
                     images.append(best)
                 }

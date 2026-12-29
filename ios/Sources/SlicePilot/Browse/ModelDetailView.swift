@@ -344,6 +344,10 @@ private struct ModelDetailScreen: View {
     @State private var signingInFor: ModelSource?
     @State private var pendingCustomize = false
 
+    /// The photos looked at full screen, the model's own or a comment's. Kept up here so that they stay
+    /// open when an iPad is turned and the page changes between one pane and two.
+    @State private var gallery: PhotoGalleryRequest?
+
     @Environment(\.appColorScheme) private var colors
 
     private var listing: ModelListing { detail.listing }
@@ -376,7 +380,7 @@ private struct ModelDetailScreen: View {
                         HStack(alignment: .top, spacing: Space.lg) {
                             if !detail.images.isEmpty {
                                 ScrollView {
-                                    imagesView(height: 360, useAspectRatio: true)
+                                    imagesView(height: nil)
                                         .padding(.bottom, Space.md)
                                 }
                                 .frame(maxWidth: .infinity)
@@ -398,10 +402,7 @@ private struct ModelDetailScreen: View {
                         VStack(spacing: 0) {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 14) {
-                                    imagesView(
-                                        height: widthClass == .medium ? 340 : 260,
-                                        useAspectRatio: false
-                                    )
+                                    imagesView(height: widthClass == .medium ? 340 : 260)
                                     detailInfoColumn
                                 }
                                 .padding(.horizontal, spec.horizontalPadding)
@@ -434,6 +435,9 @@ private struct ModelDetailScreen: View {
             pendingCustomize = false
             onConsumeBambuWebChallenge()
             onBambuWebSignIn(forCustomize, true)
+        }
+        .photoGallery($gallery) { page in
+            if gallery?.photos == detail.images { selectedPage = page }
         }
         // The file turned out to be a ZIP of several models: ask which one, also when only the star was tapped.
         .onChange(of: detail.files.contains { ModelZip.splitRef($0.url).entry != nil }) { _, unpacked in
@@ -594,58 +598,28 @@ private struct ModelDetailScreen: View {
                     loadingMore: commentsLoadingMore,
                     exhausted: commentsExhausted,
                     moreError: commentsMoreError,
-                    onLoadMore: onLoadMoreComments
+                    onLoadMore: onLoadMoreComments,
+                    onPhoto: { photos, page in $gallery.show(PhotoGalleryRequest(photos: photos, page: page)) }
                 )
             }
         }
     }
 
-    // MARK: Images (Kotlin's HorizontalPager + thumbnail strip)
+    // MARK: Images
 
-    /// The paged hero images plus the 90-pt strip beneath them, with the current page ringed in
-    /// BrandCyan. Uses 4:3 aspect ratio on wide two-pane layouts (matching Android `BrowseScreen.kt`)
+    /// The photos: 4:3 on wide two-pane layouts (`height` is nil there, matching Android `BrowseScreen.kt`)
     /// and a generous height on portrait tablets so photos never look squished.
-    @ViewBuilder private func imagesView(height: CGFloat, useAspectRatio: Bool) -> some View {
+    @ViewBuilder private func imagesView(height: CGFloat?) -> some View {
         if !detail.images.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                TabView(selection: pageSelection) {
-                    ForEach(Array(detail.images.enumerated()), id: \.offset) { index, url in
-                        RemoteImage(url: url, maxDimPx: 1200)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .clipped()
-                            .tag(index)
-                    }
-                }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .modifier(HeroImageSizingModifier(height: height, useAspectRatio: useAspectRatio))
-                .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .circular))
-
-                if detail.images.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(Array(detail.images.enumerated()), id: \.offset) { index, url in
-                                RemoteImage(url: url, maxDimPx: 192)
-                                    .frame(width: 90, height: 90)
-                                    .clipped()
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .circular))
-                                    .overlay {
-                                        if selectedPage == index {
-                                            RoundedRectangle(cornerRadius: 12, style: .circular)
-                                                .stroke(Color.BrandCyan, lineWidth: 2)
-                                        }
-                                    }
-                                    .onTapGesture { selectedPage = index }
-                            }
-                        }
-                    }
-                }
+            PhotoCarousel(photos: detail.images, page: pageSelection, height: height) { page, overview in
+                $gallery.show(PhotoGalleryRequest(photos: detail.images, page: page, overview: overview))
             }
         }
     }
 
     @State private var selectedPage: Int = 0
 
-    /// The `TabView` binding, clamped whenever a new model has fewer images than the last one —
+    /// The carousel's binding, clamped whenever a new model has fewer images than the last one —
     /// Kotlin's pager keeps its page the same way, and an unclamped index would render a blank page.
     private var pageSelection: Binding<Int> {
         Binding(
@@ -756,19 +730,6 @@ private struct ModelDetailScreen: View {
             .frame(maxWidth: constrainWidth ? AdaptiveLayout.mediumSingleColumnMaxWidth : .infinity)
             .frame(maxWidth: .infinity)
             .background(colors.surface)
-        }
-    }
-}
-
-private struct HeroImageSizingModifier: ViewModifier {
-    let height: CGFloat
-    let useAspectRatio: Bool
-
-    func body(content: Content) -> some View {
-        if useAspectRatio {
-            content.aspectRatio(4.0 / 3.0, contentMode: .fit)
-        } else {
-            content.frame(height: height)
         }
     }
 }
@@ -1688,6 +1649,7 @@ private struct CommentsSection: View {
     let exhausted: Bool
     let moreError: String?
     let onLoadMore: () -> Void
+    let onPhoto: (_ photos: [String], _ page: Int) -> Void
 
     @State private var showAll = false
     @Environment(\.appColorScheme) private var colors
@@ -1740,7 +1702,7 @@ private struct CommentsSection: View {
                 BrandCard(contentPadding: 16) {
                     VStack(alignment: .leading, spacing: 14) {
                         ForEach(Array(all.prefix(Self.collapsedCount))) { comment in
-                            CommentRow(comment: comment)
+                            CommentRow(comment: comment, onPhoto: onPhoto)
                         }
                         if all.count > Self.collapsedCount {
                             Button {
@@ -1825,6 +1787,8 @@ private struct AllCommentsDialog: View {
     let onLoadMore: () -> Void
     let onDismiss: () -> Void
 
+    /// Its own, because the page underneath can't show anything over this.
+    @State private var gallery: PhotoGalleryRequest?
     @Environment(\.appColorScheme) private var colors
 
     var body: some View {
@@ -1850,7 +1814,9 @@ private struct AllCommentsDialog: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         ForEach(detail.comments) { comment in
-                            CommentRow(comment: comment)
+                            CommentRow(comment: comment) { photos, page in
+                                $gallery.show(PhotoGalleryRequest(photos: photos, page: page))
+                            }
                         }
                         // "The thread's end: the next page, or silence when everything is here."
                         if hasMore {
@@ -1868,71 +1834,14 @@ private struct AllCommentsDialog: View {
                 }
             }
         }
-    }
-}
-
-private struct CommentPhotoViewerPayload: Identifiable {
-    let id = UUID()
-    let photos: [String]
-    let start: Int
-}
-
-private struct CommentPhotoViewerModal: View {
-    let payload: CommentPhotoViewerPayload
-    let onClose: () -> Void
-    @State private var currentPage: Int
-
-    init(payload: CommentPhotoViewerPayload, onClose: @escaping () -> Void) {
-        self.payload = payload
-        self.onClose = onClose
-        self._currentPage = State(initialValue: payload.start)
-    }
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
-            TabView(selection: $currentPage) {
-                ForEach(Array(payload.photos.enumerated()), id: \.offset) { index, url in
-                    RemoteImage(url: url, contentMode: .fit, maxDimPx: 1600)
-                        .onTapGesture { onClose() }
-                        .tag(index)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-
-            HStack {
-                Color.clear.frame(width: 40, height: 40)
-                Spacer()
-                if payload.photos.count > 1 {
-                    Text("\(currentPage + 1)/\(payload.photos.count)")
-                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.black.opacity(0.5), in: Capsule())
-                }
-                Spacer()
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(.white.opacity(0.16), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close")
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-        }
+        .photoGallery($gallery)
     }
 }
 
 /// "One top-level comment, with its replies listed indented below the body."
 private struct CommentRow: View {
     let comment: ModelComment
-
-    @State private var viewer: CommentPhotoViewerPayload?
+    let onPhoto: (_ photos: [String], _ page: Int) -> Void
 
     @Environment(\.appColorScheme) private var colors
 
@@ -1962,22 +1871,17 @@ private struct CommentRow: View {
             // Nexprint print review is often unreadable without them (some are photos only)."
             if !comment.images.isEmpty {
                 HStack(spacing: 6) {
-                    ForEach(Array(comment.images.prefix(3)), id: \.self) { url in
-                        RemoteImage(url: url, maxDimPx: 192)
-                            .frame(width: 56, height: 56)
-                            .clipped()
-                            .clipShape(RoundedRectangle(cornerRadius: SpiritedShapes.small, style: .circular))
-                            .onTapGesture {
-                                viewer = CommentPhotoViewerPayload(
-                                    photos: comment.images,
-                                    start: comment.images.firstIndex(of: url) ?? 0
-                                )
-                            }
+                    ForEach(Array(comment.images.prefix(3).enumerated()), id: \.offset) { index, url in
+                        Button { onPhoto(comment.images, index) } label: {
+                            RemoteImage(url: url, maxDimPx: 192)
+                                .frame(width: 56, height: 56)
+                                .clipShape(RoundedRectangle(cornerRadius: SpiritedShapes.small, style: .circular))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Photo \(index + 1) of \(comment.images.count)")
                     }
                     if comment.images.count > 3 {
-                        Button {
-                            viewer = CommentPhotoViewerPayload(photos: comment.images, start: 3)
-                        } label: {
+                        Button { onPhoto(comment.images, 3) } label: {
                             Text("+\(comment.images.count - 3)")
                                 .font(.system(size: 11))
                                 .foregroundStyle(colors.onSurfaceVariant)
@@ -2028,11 +1932,6 @@ private struct CommentRow: View {
                 }
                 .padding(.leading, 36)
                 .padding(.top, 6)
-            }
-        }
-        .fullScreenCover(item: $viewer) { payload in
-            CommentPhotoViewerModal(payload: payload) {
-                viewer = nil
             }
         }
     }

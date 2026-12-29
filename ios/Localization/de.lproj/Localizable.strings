@@ -68,6 +68,7 @@
 "Aligned" = "Ausgerichtet";
 "Aligned back" = "Ausgerichtet hinten";
 "All" = "Alle";
+"All photos" = "Alle Fotos";
 "All profiles" = "Alle Profile";
 "Allow" = "Erlauben";
 "Allow camera access" = "Kamerazugriff erlauben";
@@ -715,6 +716,7 @@
 "Per-axis" = "Pro Achse";
 "Per-colour volumes" = "Volumen je Farbe";
 "Percent, layer and time left — with Pause, Resume and Stop" = "Prozent, Schicht und Restzeit — mit Pause, Fortsetzen und Stopp";
+"Photo %lld of %lld" = "Foto %1$lld von %2$lld";
 "Photo just taken" = "Gerade aufgenommenes Foto";
 "Photos" = "Fotos";
 "Pick Your Filament Profile" = "Filamentprofil wählen";

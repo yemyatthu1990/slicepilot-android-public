@@ -152,7 +152,6 @@ enum PrintpalAPI {
         let images = ((ld?["image"] as? [Any]) ?? [])
             .compactMap { $0 as? String }
             .filter { $0.hasPrefix("http") }
-            .prefix(12)
             .map { resized($0, width: galleryWidth) }
 
         var likes: Int?
