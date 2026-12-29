@@ -318,6 +318,10 @@ class ModelBrowser(
     // would overshoot there.
     private val commentsOffsets = HashMap<String, Int>()
 
+    // How many comments the comment service says "source|id" has, where it says so. It beats the
+    // number on the model's page (see CommentPage).
+    private val commentsTotals = HashMap<String, Int>()
+
     // "source|id" whose thread is finished: every page the source can serve has arrived,
     // even where that is fewer rows than `commentsTotal` — sites keep deleted comments in
     // their counts, and MakerWorld's comment pool ends below its header number. A fetch
@@ -1196,16 +1200,20 @@ class ModelBrowser(
      */
 
     /**
-     * Fetches the first comments page for [listing]. A failed fetch is remembered as
+     * Shows the comments of [listing]: the cached ones, or else its first page. A failed fetch is remembered as
      * [BrowseState.commentsMoreError] instead of being swallowed, so the section can say
      * the truth rather than claiming a model with 400 comments has none.
      */
     fun loadComments(listing: ModelListing) {
         val fetcher = commentFetcher(listing) ?: return
         val key = "${listing.source}|${listing.id}"
-        if (key in commentsCache || key == commentsFetching) return
-        commentsFetching = key
+        if (key in commentsCache) {
+            showComments(key)
+            return
+        }
         _state.update { it.copy(commentsLoading = true, commentsMoreError = null) }
+        if (key == commentsFetching) return
+        commentsFetching = key
         scope.launch {
             val page = runCatching { withContext(Dispatchers.IO) { fetcher(0, commentsPageSize) } }
             android.util.Log.i(
@@ -1289,27 +1297,31 @@ class ModelBrowser(
         }
     }
 
-    /** Caches comment rows and republishes them on the detail that is still open. */
+    /** Caches comment rows and shows them if their model is still open. */
     private fun saveComments(
         key: String,
         page: CommentPage,
     ) {
         commentsCache[key] = page.rows.toMutableList()
         page.nextOffset?.let { commentsOffsets[key] = it }
+        page.total?.takeIf { it > 0 }?.let { commentsTotals[key] = it }
+        showComments(key)
+    }
+
+    /** Puts the cached comments of [key] on the open detail, which starts without any each time it is opened. */
+    private fun showComments(key: String) {
+        val rows = commentsCache[key] ?: return
         _state.update { st ->
             val detail = st.detail ?: return@update st
             if ("${detail.listing.source}|${detail.listing.id}" != key) return@update st
-            val effectiveTotal =
-                page.total?.takeIf { it > 0 }
-                    ?: detail.commentsTotal
-                    ?: page.rows.size
-            if (page.rows.isEmpty() || page.rows.size >= effectiveTotal) {
+            val total = commentsTotals[key] ?: detail.commentsTotal ?: rows.size
+            if (rows.isEmpty() || rows.size >= total) {
                 commentThreadsComplete += key
             }
             st.copy(
                 commentsExhausted = key in commentThreadsComplete,
                 commentsMoreError = null,
-                detail = detail.copy(comments = threadComments(page.rows), commentsTotal = effectiveTotal),
+                detail = detail.copy(comments = threadComments(rows), commentsTotal = total),
             )
         }
     }
