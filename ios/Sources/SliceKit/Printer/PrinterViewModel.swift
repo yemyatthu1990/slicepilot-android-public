@@ -53,6 +53,9 @@ public final class PrinterViewModel: ObservableObject {
 
     @Published public var filaments: [String: FilamentInfo] = [:]
 
+    /// Spools entered by hand since the app started, by printer id; the rest is read from `UserDefaults`.
+    @Published private var manualSpoolsByPrinter: [String: [ManualSpool]] = [:]
+
     public let cloudClient: ElegooCloudClient
     public let cloudMqtt: CloudMqttManager
     public let cloudRtm: CloudRtmManager
@@ -214,6 +217,9 @@ public final class PrinterViewModel: ObservableObject {
         if selectedPrinter?.id == id { clearSelectedPrinter() }
         savedLanStore.remove(id: id)
         savedLanPrinterIds.remove(id)
+        manualSpoolsByPrinter[id] = nil
+        UserDefaults.standard.removeObject(forKey: Self.manualSpoolsKey(id))
+        for field in ["mat", "hex", "tray"] { UserDefaults.standard.removeObject(forKey: "slicepilot.lan_filament.\(id).\(field)") }
         lanPrinters.removeAll { $0.id == id }
         availablePrinters.removeAll { $0.id == id }
     }
@@ -2068,56 +2074,66 @@ public final class PrinterViewModel: ObservableObject {
 
     // MARK: - Filament lookup
 
+    /// What is loaded: the printer's report with the spools entered by hand laid over it.
     public func filament(for printer: ConnectedPrinter) -> FilamentInfo? {
+        let reported = reportedFilament(for: printer)
+        guard printer.isLocal else { return reported }
+        return ManualSpools.merge(reported, manualSpools(for: printer))
+    }
+
+    /// What the printer itself says is loaded.
+    private func reportedFilament(for printer: ConnectedPrinter) -> FilamentInfo? {
         if let info = filaments[printer.id] { return info }
         if let serial = printer.serial, let info = filaments[serial] { return info }
         if let ip = printer.ip, let info = filaments[ip] { return info }
         if let serial = printer.serial, let info = cloudMqtt.filament(for: serial) { return info }
-        // Fallback to any manually saved LAN filament choice.
-        let keyPrefix = "slicepilot.lan_filament.\(printer.id)"
-        if let mat = UserDefaults.standard.string(forKey: "\(keyPrefix).mat"), !mat.isEmpty {
-            let hex = UserDefaults.standard.string(forKey: "\(keyPrefix).hex") ?? "#FFFFFF"
-            let tray = UserDefaults.standard.integer(forKey: "\(keyPrefix).tray")
-            return FilamentInfo(
-                present: true,
-                name: mat,
-                colorHex: hex,
-                trays: [LoadedTray(trayId: tray, name: mat, type: mat, colorHex: hex, canvasId: 0)]
-            )
-        }
         return nil
+    }
+
+    private static func manualSpoolsKey(_ printerId: String) -> String { "slicepilot.lan_spools.\(printerId)" }
+
+    private func manualSpools(for printer: ConnectedPrinter) -> [ManualSpool] {
+        if let known = manualSpoolsByPrinter[printer.id] { return known }
+        let defaults = UserDefaults.standard
+        if let data = defaults.data(forKey: Self.manualSpoolsKey(printer.id)),
+           let saved = try? JSONDecoder().decode([ManualSpool].self, from: data)
+        {
+            return saved
+        }
+        // Versions up to 1.23.0 kept only the last spool entered.
+        let old = "slicepilot.lan_filament.\(printer.id)"
+        guard let material = defaults.string(forKey: "\(old).mat"), !material.isEmpty else { return [] }
+        let tray = defaults.integer(forKey: "\(old).tray")
+        return [ManualSpool(trayId: tray, material: material, colorHex: defaults.string(forKey: "\(old).hex"), reported: nil)]
+    }
+
+    /// The slots of the connected local printer a spool can be entered for, with the spool shown there now.
+    public func lanSpoolSlots() -> [(slot: Int, spool: LoadedTray?)] {
+        guard let printer = selectedPrinter else { return [] }
+        let shown = filament(for: printer)?.trays ?? []
+        return ManualSpools.slots(
+            reported: reportedFilament(for: printer)?.trays ?? [],
+            shown: shown,
+            reportsKnownOnly: printer.model.localizedCaseInsensitiveContains("Snapmaker U1")
+        ).map { slot in (slot, shown.first { $0.trayId == slot }) }
     }
 
     /// Manually sets the loaded filament material, colour, and spool slot for a LAN printer
     /// (`ConnectSheet.kt: setLanPrinterFilament`) and persists it in `UserDefaults`.
     public func setLanPrinterFilament(material: String, colorHex: String, trayId: Int) {
         guard let printer = selectedPrinter else { return }
-        let cleanMat = material.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? "PLA"
-            : material.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanHex = colorHex.hasPrefix("#") ? colorHex : "#\(colorHex)"
-        var updatedTrays = filament(for: printer)?.trays ?? []
-        let replacement = LoadedTray(trayId: trayId, name: cleanMat, type: cleanMat, colorHex: cleanHex, canvasId: 0)
-        if let idx = updatedTrays.firstIndex(where: { $0.trayId == trayId }) {
-            updatedTrays[idx] = replacement
-        } else {
-            updatedTrays.append(replacement)
-            updatedTrays.sort { $0.trayId < $1.trayId }
-        }
-        let info = FilamentInfo(
-            present: true,
-            name: cleanMat,
-            colorHex: cleanHex,
-            trays: updatedTrays
+        let trimmed = material.trimmingCharacters(in: .whitespacesAndNewlines)
+        let spools = ManualSpools.put(
+            manualSpools(for: printer),
+            reported: reportedFilament(for: printer),
+            trayId: trayId,
+            material: trimmed.isEmpty ? "PLA" : trimmed,
+            colorHex: colorHex.hasPrefix("#") ? colorHex : "#\(colorHex)"
         )
-        filaments[printer.id] = info
-        if let serial = printer.serial, !serial.isEmpty { filaments[serial] = info }
-        if let ip = printer.ip, !ip.isEmpty { filaments[ip] = info }
-
-        let keyPrefix = "slicepilot.lan_filament.\(printer.id)"
-        UserDefaults.standard.set(cleanMat, forKey: "\(keyPrefix).mat")
-        UserDefaults.standard.set(cleanHex, forKey: "\(keyPrefix).hex")
-        UserDefaults.standard.set(trayId, forKey: "\(keyPrefix).tray")
+        manualSpoolsByPrinter[printer.id] = spools
+        if let data = try? JSONEncoder().encode(spools) {
+            UserDefaults.standard.set(data, forKey: Self.manualSpoolsKey(printer.id))
+        }
     }
 
     // MARK: - Control surface

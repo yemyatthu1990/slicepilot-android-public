@@ -1148,9 +1148,13 @@ public enum LanPrinterClient {
         guard let cfg = status["print_task_config"] as? [String: Any] else { return nil }
         let types = cfg["filament_type"] as? [Any] ?? []
         let vendors = cfg["filament_vendor"] as? [Any] ?? []
-        let colors = (cfg["filament_color"] as? [Any]) ?? (cfg["filament_color_rgba"] as? [Any]) ?? []
+        // The firmware gives every colour twice: `filament_color_rgba` as text ("E53935FF") and
+        // `filament_color` as the number 0xAARRGGBB. A slot nobody has set up says "NONE" and white,
+        // and the printer forgets a spool that is taken out: without any known spool the result is empty, not nil.
+        let rgba = cfg["filament_color_rgba"] as? [Any] ?? []
+        let argb = cfg["filament_color"] as? [Any] ?? []
         let exists = cfg["filament_exist"] as? [Any]
-        let count = max(types.count, colors.count, exists?.count ?? 0)
+        let count = max(types.count, rgba.count, argb.count, exists?.count ?? 0)
         guard count > 0 else { return nil }
         var trays: [LoadedTray] = []
         for i in 0..<min(count, 8) {
@@ -1162,23 +1166,24 @@ public enum LanPrinterClient {
             let type = ["none", "unknown", "null"].contains(rawType.lowercased()) ? "" : rawType
             let rawVendor = (i < vendors.count ? (vendors[i] as? String) : nil)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let vendor = ["none", "generic", "null"].contains(rawVendor.lowercased()) ? "" : rawVendor
-            let rawColor = (i < colors.count ? (colors[i] as? String) : nil)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let cleanColor = rawColor.hasPrefix("#") ? String(rawColor.dropFirst()) : rawColor
-            let colorHex: String?
-            if cleanColor.count == 8 {
-                colorHex = "#\(cleanColor.prefix(6))"
-            } else if cleanColor.count == 6 {
-                colorHex = "#\(cleanColor)"
-            } else {
-                colorHex = nil
-            }
-            if type.isEmpty && colorHex == nil { continue }
+            let colorHex = (i < rgba.count ? u1ColorHex(rgba[i]) : nil) ?? (i < argb.count ? u1ColorHex(argb[i]) : nil)
+            if type.isEmpty && (colorHex == nil || colorHex?.uppercased() == "#FFFFFF") { continue }
             let mat = type.isEmpty ? "PLA" : type
             let label = (!vendor.isEmpty && !mat.lowercased().hasPrefix(vendor.lowercased())) ? "\(vendor) \(mat)" : mat
             trays.append(LoadedTray(trayId: i, name: label, type: mat, colorHex: colorHex, canvasId: 0))
         }
-        guard let first = trays.first else { return nil }
+        guard let first = trays.first else { return FilamentInfo(present: false) }
         return FilamentInfo(present: true, name: first.name, colorHex: first.colorHex, trays: trays)
+    }
+
+    private static func u1ColorHex(_ raw: Any) -> String? {
+        if let text = raw as? String {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let clean = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
+            return clean.count == 6 || clean.count == 8 ? "#\(clean.prefix(6))" : nil
+        }
+        guard let number = raw as? NSNumber else { return nil }
+        return String(format: "#%06X", UInt32(truncatingIfNeeded: number.int64Value) & 0xFFFFFF)
     }
 
     public static func levelBedMoonraker(printer: ConnectedPrinter) async {

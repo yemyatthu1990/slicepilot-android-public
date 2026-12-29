@@ -179,8 +179,7 @@ struct ConnectSheet: View {
             FilamentPickerSheet(
                 currentMaterial: cur?.name ?? "PLA",
                 currentColorHex: cur?.colorHex ?? "#FFFFFF",
-                spools: (cur?.trays ?? []).map { ($0.trayId, $0.colorHex) },
-                currentTrayId: cur?.trays.first?.trayId ?? 0,
+                slots: printerVM.lanSpoolSlots(),
                 onDismiss: { showFilamentPicker = false },
                 onConfirm: { mat, hex, tray in
                     printerVM.setLanPrinterFilament(material: mat, colorHex: hex, trayId: tray)
@@ -1492,7 +1491,7 @@ struct ConnectSheet: View {
 // MARK: - Set Loaded Filament Sheet (`ConnectSheet.kt:1102 FilamentPickerDialog`)
 
 private struct FilamentPickerSheet: View {
-    let spools: [(Int, String?)]
+    let slots: [(slot: Int, spool: LoadedTray?)]
     let onDismiss: () -> Void
     let onConfirm: (String, String, Int) -> Void
 
@@ -1520,22 +1519,21 @@ private struct FilamentPickerSheet: View {
     init(
         currentMaterial: String,
         currentColorHex: String?,
-        spools: [(Int, String?)],
-        currentTrayId: Int,
+        slots: [(slot: Int, spool: LoadedTray?)],
         onDismiss: @escaping () -> Void,
         onConfirm: @escaping (String, String, Int) -> Void
     ) {
-        self.spools = spools
+        self.slots = slots
         self.onDismiss = onDismiss
         self.onConfirm = onConfirm
-        _selectedMaterial = State(initialValue: currentMaterial.isEmpty ? "PLA" : currentMaterial)
-        _selectedColorHex = State(initialValue: currentColorHex ?? "#FFFFFF")
-        _selectedTrayId = State(initialValue: currentTrayId)
+        let current = slots.first { $0.spool != nil } ?? slots.first
+        let material = current?.spool?.type ?? currentMaterial
+        _selectedMaterial = State(initialValue: material.isEmpty ? "PLA" : material)
+        _selectedColorHex = State(initialValue: current?.spool?.colorHex ?? currentColorHex ?? "#FFFFFF")
+        _selectedTrayId = State(initialValue: current?.slot ?? 0)
     }
 
     var body: some View {
-        let slotOptions: [(Int, String?)] = spools.isEmpty ? (0...3).map { ($0, nil) } : spools
-
         ScrollView {
             VStack(alignment: .leading, spacing: Space.md) {
                 HStack {
@@ -1612,10 +1610,14 @@ private struct FilamentPickerSheet: View {
 
                 BrandSectionLabel(text: String(localized: "Printer spool"))
                 HStack(spacing: 8) {
-                    ForEach(slotOptions, id: \.0) { trayId, trayColor in
+                    ForEach(slots, id: \.slot) { trayId, spool in
+                        let trayColor = spool?.colorHex
                         let active = selectedTrayId == trayId
                         Button {
                             selectedTrayId = trayId
+                            // What is in that slot, so that saving does not copy the last one over it.
+                            if let type = spool?.type, !type.isEmpty { selectedMaterial = type }
+                            if let color = trayColor { selectedColorHex = color }
                         } label: {
                             HStack(spacing: 6) {
                                 Circle()
