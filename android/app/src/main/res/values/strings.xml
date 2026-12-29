@@ -932,6 +932,7 @@
     <string name="sys_printing_on">Printing on %1$s</string>
     <string name="sys_print_paused_body">Paused · %1$d%% · %2$s left</string>
     <string name="sys_print_printing_body">Printing %1$d%% · Layer %2$d/%3$d · %4$s left</string>
+    <string name="sys_print_printing_body_no_layers">Printing %1$d%% · %2$s left</string>
     <string name="sys_printer_idle">Printer idle</string>
     <string name="sys_monitoring_print">Monitoring print…</string>
     <string name="sys_calculating">calculating</string>

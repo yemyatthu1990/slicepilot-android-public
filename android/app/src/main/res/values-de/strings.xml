@@ -932,6 +932,7 @@
     <string name="sys_printing_on">Druck auf %1$s</string>
     <string name="sys_print_paused_body">Pausiert · %1$d %% · Rest: %2$s</string>
     <string name="sys_print_printing_body">Druckt %1$d %% · Schicht %2$d/%3$d · Rest: %4$s</string>
+    <string name="sys_print_printing_body_no_layers">Druckt %1$d %% · Rest: %2$s</string>
     <string name="sys_printer_idle">Drucker bereit</string>
     <string name="sys_monitoring_print">Druck wird überwacht…</string>
     <string name="sys_calculating">wird berechnet</string>

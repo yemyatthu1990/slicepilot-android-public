@@ -932,6 +932,7 @@
     <string name="sys_printing_on">Печать на %1$s</string>
     <string name="sys_print_paused_body">Пауза · %1$d%% · осталось: %2$s</string>
     <string name="sys_print_printing_body">Печать %1$d%% · Слой %2$d/%3$d · осталось: %4$s</string>
+    <string name="sys_print_printing_body_no_layers">Печать %1$d%% · осталось: %2$s</string>
     <string name="sys_printer_idle">Принтер в ожидании</string>
     <string name="sys_monitoring_print">Отслеживание печати…</string>
     <string name="sys_calculating">вычисляется</string>

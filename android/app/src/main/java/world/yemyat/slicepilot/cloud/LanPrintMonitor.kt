@@ -1194,6 +1194,9 @@ class LanPrintMonitor(
             METHOD_GET_STATUS, METHOD_STATUS_PUSH -> {
                 json.optJSONObject("result")?.let { applyResult(it) }
             }
+            METHOD_GET_FILE_DETAIL -> {
+                json.optJSONObject("result")?.let { file -> updateStatus { withLayerTotal(it, file) } }
+            }
             METHOD_VIDEO_STREAM -> {
                 val errObj = json.optJSONObject("error")
                 val errCode =
@@ -1223,7 +1226,28 @@ class LanPrintMonitor(
     }
 
     private fun applyResult(result: JSONObject) {
-        _status.update { mergePrintStatus(it ?: PrintStatus(), result) }
+        _status.update { mergeLanStatus(it ?: PrintStatus(), result) }
+        askForLayerTotal()
+    }
+
+    private var layersAskedFor = ""
+    private var layersAskedAtMs = 0L
+
+    /** The printer tells the number of layers only when a print starts, not to an app that comes later. */
+    private fun askForLayerTotal() {
+        val now = _status.value ?: return
+        if (!now.lacksLayerTotal) return
+        val ms = System.nanoTime() / 1_000_000
+        if (now.filename == layersAskedFor && ms - layersAskedAtMs < 30_000) return
+        layersAskedFor = now.filename
+        layersAskedAtMs = ms
+        val message =
+            JSONObject()
+                .put("id", METHOD_GET_FILE_DETAIL)
+                .put("method", METHOD_GET_FILE_DETAIL)
+                .put("params", JSONObject().put("storage_media", "local").put("filename", now.filename))
+                .toString()
+        scope.launch { publish("elegoo/$serial/$clientId/api_request", message) }
     }
 
     private inline fun updateStatus(transform: (PrintStatus) -> PrintStatus) {
@@ -1240,6 +1264,7 @@ class LanPrintMonitor(
         const val METHOD_GET_STATUS = 1002
         const val METHOD_START_PRINT = 1020
         const val METHOD_VIDEO_STREAM = 1042
+        const val METHOD_GET_FILE_DETAIL = 1046
         const val METHOD_GET_CANVAS = 2005
         const val METHOD_STATUS_PUSH = 6000
 
@@ -1292,6 +1317,28 @@ class LanPrintMonitor(
                     }
                 else -> null
             }
+        }
+
+        private val PrintStatus.lacksLayerTotal: Boolean
+            get() = totalLayer <= 0 && filename.isNotBlank() && state.isInProgress && state != PrintJobState.CONNECTING
+
+        /** As [mergePrintStatus]; another file doesn't keep the number of layers of the one before. */
+        internal fun mergeLanStatus(
+            base: PrintStatus,
+            result: JSONObject,
+        ): PrintStatus {
+            val next = mergePrintStatus(base, result)
+            val saysTotal = result.optJSONObject("print_status")?.has("total_layer") == true
+            return if (next.filename != base.filename && !saysTotal) next.copy(totalLayer = 0) else next
+        }
+
+        /** Fills in the number of layers from the details of the [file] being printed (method 1046). */
+        internal fun withLayerTotal(
+            status: PrintStatus,
+            file: JSONObject,
+        ): PrintStatus {
+            val layers = file.optInt("layer", 0)
+            return if (status.lacksLayerTotal && layers > 0 && file.optString("filename") == status.filename) status.copy(totalLayer = layers) else status
         }
 
         /**

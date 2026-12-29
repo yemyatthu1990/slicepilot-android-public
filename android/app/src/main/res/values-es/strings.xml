@@ -932,6 +932,7 @@
     <string name="sys_printing_on">Imprimiendo en %1$s</string>
     <string name="sys_print_paused_body">En pausa · %1$d%% · restante: %2$s</string>
     <string name="sys_print_printing_body">Imprimiendo %1$d%% · Capa %2$d/%3$d · restante: %4$s</string>
+    <string name="sys_print_printing_body_no_layers">Imprimiendo %1$d%% · restante: %2$s</string>
     <string name="sys_printer_idle">Impresora inactiva</string>
     <string name="sys_monitoring_print">Supervisando la impresión…</string>
     <string name="sys_calculating">calculando</string>

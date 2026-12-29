@@ -402,7 +402,11 @@ class PrintForegroundService : Service() {
                     PrintJobState.PAUSED.name ->
                         AppStrings.get(R.string.sys_print_paused_body, percent, fmtRemaining(remainingSeconds))
                     PrintJobState.PRINTING.name ->
-                        AppStrings.get(R.string.sys_print_printing_body, percent, layer, layers, fmtRemaining(remainingSeconds))
+                        if (layers > 0) {
+                            AppStrings.get(R.string.sys_print_printing_body, percent, layer, layers, fmtRemaining(remainingSeconds))
+                        } else {
+                            AppStrings.get(R.string.sys_print_printing_body_no_layers, percent, fmtRemaining(remainingSeconds))
+                        }
                     PrintJobState.COMPLETED.name -> AppStrings.get(R.string.ui_print_completed)
                     PrintJobState.STOPPED.name -> AppStrings.get(R.string.ui_print_stopped)
                     PrintJobState.ERROR.name -> AppStrings.get(R.string.ui_printer_reported_error)

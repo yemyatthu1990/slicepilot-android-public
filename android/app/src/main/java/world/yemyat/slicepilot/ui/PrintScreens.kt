@@ -858,7 +858,7 @@ fun DeviceStatusScreen(
                                 strokeCap = StrokeCap.Round,
                             )
                             Row(modifier = Modifier.fillMaxWidth()) {
-                                MonitorInfo(stringResource(R.string.layer), "${status.currentLayer}/${status.totalLayer}", Modifier.weight(1f))
+                                MonitorInfo(stringResource(R.string.layer), deviceFmtLayer(status.currentLayer, status.totalLayer), Modifier.weight(1f))
                                 MonitorInfo(stringResource(R.string.ui_remaining), deviceFmtRemaining(status.remainingSec), Modifier.weight(1f))
                                 MonitorInfo(stringResource(R.string.ui_elapsed), deviceFmtRemaining(status.elapsedSec), Modifier.weight(1f))
                             }
@@ -1161,6 +1161,11 @@ fun DeviceStatusScreen(
         }
     }
 }
+
+private fun deviceFmtLayer(
+    current: Int,
+    total: Int,
+): String = if (total > 0) "$current/$total" else if (current > 0) "$current" else "—"
 
 private fun deviceFmtRemaining(seconds: Int?): String =
     when {

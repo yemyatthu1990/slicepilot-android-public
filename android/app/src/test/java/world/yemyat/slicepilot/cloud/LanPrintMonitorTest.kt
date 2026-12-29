@@ -138,6 +138,32 @@ class LanPrintMonitorTest {
         assertEquals(null, next(PrintStatus(), """"print_duration":3600,"total_duration":8000""").remainingSec)
     }
 
+    /** Joining a print that already runs: the answer to 1002 has no total_layer, the file's details (1046) do. */
+    @Test
+    fun layerTotalComesFromTheFileWhenJoiningAPrint() {
+        val monitor = LanPrintMonitor()
+        fun status(print: String) = monitor.handlePayload("""{"id":1002,"method":1002,"result":{"print_status":{$print}}}""")
+        fun file(name: String, layers: Int) =
+            monitor.handlePayload("""{"id":1046,"method":1046,"result":{"error_code":0,"filename":"$name","layer":$layers,"print_time":569}}""")
+        status(""""state":"printing","filename":"a.gcode","current_layer":3""")
+        assertEquals(0, monitor.status.value?.totalLayer)
+        file("other.gcode", 99)
+        monitor.handlePayload("""{"id":1046,"method":1046,"result":{"error_code":1021}}""")
+        assertEquals(0, monitor.status.value?.totalLayer)
+        file("a.gcode", 15)
+        assertEquals(15, monitor.status.value?.totalLayer)
+        status(""""state":"printing","filename":"a.gcode","current_layer":4""")
+        assertEquals(15, monitor.status.value?.totalLayer)
+        // Missed the start of the next print: not the old number.
+        status(""""state":"printing","filename":"b.gcode","current_layer":1""")
+        assertEquals(0, monitor.status.value?.totalLayer)
+        // What the printer says itself counts.
+        monitor.handlePayload("""{"method":6000,"result":{"print_status":{"filename":"c.gcode","total_layer":40}}}""")
+        file("c.gcode", 15)
+        assertEquals(40, monitor.status.value?.totalLayer)
+        monitor.shutdown()
+    }
+
     @Test
     fun wrappedReportValueDeltaIsUnpacked() {
         val delta = JSONObject(
