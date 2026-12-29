@@ -80,7 +80,7 @@ class LanPrintMonitorTest {
         assertEquals("benchy.gcode", s.filename)
         assertEquals(PrintJobState.PRINTING, s.state)
         assertEquals(215f, s.nozzleTemp, 0.001f)
-        assertEquals(4400, s.remainingSec)
+        assertEquals(4350, s.remainingSec) // 50 s more printed, no new number from the printer
     }
 
     @Test
@@ -120,13 +120,22 @@ class LanPrintMonitorTest {
         assertEquals(PrintJobState.COMPLETED, s.state)
     }
 
+    /** Messages of the real firmware (02.02.00.03): the time since the start comes every second, the time left once a minute. */
     @Test
-    fun remainingTimeDerivedFromDurations() {
-        val delta = JSONObject(
-            """{ "print_status": { "total_duration": 8000, "print_duration": 3600 } }"""
-        )
-        val s = LanPrintMonitor.mergePrintStatus(PrintStatus(), delta)
-        assertEquals(4400, s.remainingSec)
+    fun timeSinceStartIsNotTimeLeft() {
+        fun next(base: PrintStatus, print: String) = LanPrintMonitor.mergePrintStatus(base, JSONObject("""{"print_status":{$print}}"""))
+        var s = next(PrintStatus(), """"state":"printing","print_duration":1,"total_duration":105,"remaining_time_sec":420""")
+        assertEquals(420, s.remainingSec)
+        s = next(s, """"print_duration":2,"total_duration":106""")
+        assertEquals(419, s.remainingSec)
+        s = next(s, """"total_duration":107""")
+        assertEquals(419, s.remainingSec)
+        s = next(s, """"print_duration":4,"total_duration":108""")
+        assertEquals(417, s.remainingSec)
+        s = next(s, """"print_duration":40,"total_duration":144,"remaining_time_sec":360""")
+        assertEquals(360, s.remainingSec)
+        // Nothing to say before the printer said it.
+        assertEquals(null, next(PrintStatus(), """"print_duration":3600,"total_duration":8000""").remainingSec)
     }
 
     @Test
@@ -224,26 +233,6 @@ class LanPrintMonitorTest {
             PrintJobState.PRINTING,
             LanPrintMonitor.mapJobState(null, 2, 2075, PrintJobState.PAUSED),
         )
-    }
-
-    @Test
-    fun remainingEstimateBlendsWithObservedRate() {
-        // The printer's linear estimate (600 s left at 50%) is too short when the print has
-        // already taken an hour: the observed rate estimate (3600 s) wins.
-        val json = JSONObject(
-            """{"print_status":{"progress":50,"print_duration":3600,"remaining_time_sec":600}}""",
-        )
-        assertEquals(3600, LanPrintMonitor.mergePrintStatus(PrintStatus(), json).remainingSec)
-        // A longer printer estimate (endgame tower/purge moves) is preserved.
-        val json2 = JSONObject(
-            """{"print_status":{"progress":50,"print_duration":600,"remaining_time_sec":3000}}""",
-        )
-        assertEquals(3000, LanPrintMonitor.mergePrintStatus(PrintStatus(), json2).remainingSec)
-        // Below 5% progress the observed estimate is too noisy to use.
-        val json3 = JSONObject(
-            """{"print_status":{"progress":2,"print_duration":300,"remaining_time_sec":9000}}""",
-        )
-        assertEquals(9000, LanPrintMonitor.mergePrintStatus(PrintStatus(), json3).remainingSec)
     }
 
     @Test

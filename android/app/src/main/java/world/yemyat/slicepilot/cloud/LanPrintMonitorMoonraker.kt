@@ -1390,22 +1390,13 @@ class LanPrintMonitorMoonraker : PrintMonitor {
             return Triple(objects, excluded, current)
         }
 
-        private fun computeRemainingSec(progress: Int, elapsedSec: Int, metadataDurationSec: Int): Int? {
-            val fromMeta = if (metadataDurationSec > 0) (metadataDurationSec - elapsedSec).coerceAtLeast(0) else null
-            val fromRate =
-                if (progress >= 5 && progress < 100 && elapsedSec > 0) {
-                    ((elapsedSec.toLong() * (100 - progress)) / progress).toInt()
-                } else {
-                    null
-                }
-            return when {
-                fromMeta != null && fromRate != null -> maxOf(fromMeta, fromRate)
-                fromRate != null -> fromRate
-                fromMeta != null -> fromMeta
+        /** What the slicer's estimate leaves; [RemainingTimeEstimator] corrects it, or works without one. */
+        private fun computeRemainingSec(progress: Int, elapsedSec: Int, metadataDurationSec: Int): Int? =
+            when {
                 progress >= 100 -> 0
+                metadataDurationSec > 0 -> (metadataDurationSec - elapsedSec).coerceAtLeast(0)
                 else -> null
             }
-        }
 
         /** Merge a Moonraker full status or `notify_status_update` delta into [base]. */
         fun mergeMoonrakerStatus(

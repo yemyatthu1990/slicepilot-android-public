@@ -300,6 +300,9 @@ class MqttManager {
                 snapshot.state.isInProgress &&
                     live.state.isInProgress &&
                     (snapshot.filename.isBlank() || live.filename.isBlank() || snapshot.filename == live.filename)
+            val liveAhead =
+                sameActiveJob &&
+                    (live.elapsedSec > snapshot.elapsedSec || live.progress > snapshot.progress || live.currentLayer > snapshot.currentLayer)
             val useSnapshotSpeed = snapshot.speedModeReported
             return snapshot.copy(
                 filename = snapshot.filename.ifBlank { if (sameActiveJob) live.filename else "" },
@@ -307,6 +310,12 @@ class MqttManager {
                 currentLayer = if (sameActiveJob) maxOf(snapshot.currentLayer, live.currentLayer) else snapshot.currentLayer,
                 progress = if (sameActiveJob) maxOf(snapshot.progress, live.progress) else snapshot.progress,
                 elapsedSec = if (sameActiveJob) maxOf(snapshot.elapsedSec, live.elapsedSec) else snapshot.elapsedSec,
+                remainingSec =
+                    when {
+                        liveAhead -> live.remainingSec ?: snapshot.remainingSec
+                        sameActiveJob -> snapshot.remainingSec ?: live.remainingSec
+                        else -> snapshot.remainingSec
+                    },
                 speedMode = if (useSnapshotSpeed) snapshot.speedMode else live.speedMode,
                 reportedSpeedPercent = if (useSnapshotSpeed) snapshot.reportedSpeedPercent else live.reportedSpeedPercent,
                 speedModeReported = useSnapshotSpeed || live.speedModeReported,

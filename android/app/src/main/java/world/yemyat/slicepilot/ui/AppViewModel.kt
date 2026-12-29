@@ -1222,7 +1222,7 @@ class AppViewModel(
         backgroundShutdownJob = null
         printMonitorJob?.cancel()
         monitoredLanId = sp.id
-        clearPendingSpeedHold()
+        clearStatusHolds()
         val monitor: world.yemyat.slicepilot.cloud.PrintMonitor =
             when (protocol) {
                 world.yemyat.slicepilot.cloud.PrinterProtocol.MOONRAKER -> {
@@ -1354,7 +1354,7 @@ class AppViewModel(
         EventNotifier.trackEvent("print_monitor_started", mapOf("transport" to "cloud"))
         val switchingPrinter = monitoredCloudSerial != null && monitoredCloudSerial != serial
         if (justStarted || switchingPrinter) {
-            clearPendingSpeedHold()
+            clearStatusHolds()
         }
         if (justStarted || switchingPrinter || _printStatus.value == null) {
             _printStatus.value =
@@ -1719,7 +1719,7 @@ class AppViewModel(
         cloudMonitorJob = null
         cloudControlRetryJob?.cancel()
         cloudControlRetryJob = null
-        clearPendingSpeedHold()
+        clearStatusHolds()
         monitoredCloudSerial = null
         monitoredLanId = null
         lanPrintMonitor.shutdown()
@@ -2193,6 +2193,14 @@ class AppViewModel(
     @Volatile private var pendingSpeedUntilMs: Long = 0L
     private var speedCommandJob: Job? = null
 
+    private val remainingTime = world.yemyat.slicepilot.cloud.RemainingTimeEstimator()
+
+    /** Forget what was held for the print watched so far. */
+    private fun clearStatusHolds() {
+        remainingTime.reset()
+        clearPendingSpeedHold()
+    }
+
     private fun clearPendingSpeedHold() {
         speedCommandJob?.cancel()
         speedCommandJob = null
@@ -2203,7 +2211,7 @@ class AppViewModel(
 
     /**
      * Apply both optimistic light and print-speed holds (plus unreported-field carry-forward)
-     * before publishing an incoming status frame to the UI.
+     * and calm the time left before publishing an incoming status frame to the UI.
      */
     private fun applyStatusHolds(
         prev: world.yemyat.slicepilot.cloud.PrintStatus?,
@@ -2223,9 +2231,10 @@ class AppViewModel(
             pendingSpeedMode = null
             pendingSpeedPercent = null
         }
+        val status = remainingTime.smooth(speedResult.status)
         // Over Wi-Fi the monitor adds the parts itself.
-        if (selectedPrinter?.isElegooCloud == true) return world.yemyat.slicepilot.cloud.StockPartSkip.withParts(speedResult.status)
-        return speedResult.status
+        if (selectedPrinter?.isElegooCloud == true) return world.yemyat.slicepilot.cloud.StockPartSkip.withParts(status)
+        return status
     }
 
     /**
@@ -7866,7 +7875,7 @@ class AppViewModel(
         EventNotifier.trackEvent("print_monitor_started", mapOf("transport" to "bambu_cloud"))
         val switchingPrinter = monitoredCloudSerial != null && monitoredCloudSerial != serial
         if (justStarted || switchingPrinter) {
-            clearPendingSpeedHold()
+            clearStatusHolds()
         }
         if (justStarted || switchingPrinter || _printStatus.value == null) {
             _printStatus.value =

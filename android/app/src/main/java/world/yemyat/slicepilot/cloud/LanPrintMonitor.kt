@@ -1321,12 +1321,14 @@ class LanPrintMonitor(
                 if (ps.has("filename")) s = s.copy(filename = ps.optString("filename", s.filename))
                 if (ps.has("current_layer")) s = s.copy(currentLayer = ps.optInt("current_layer", s.currentLayer))
                 if (ps.has("total_layer")) s = s.copy(totalLayer = ps.optInt("total_layer", s.totalLayer))
+                val elapsedBefore = s.elapsedSec
                 if (ps.has("print_duration")) s = s.copy(elapsedSec = ps.optDouble("print_duration", s.elapsedSec.toDouble()).toInt())
+                // `total_duration` is no estimate: it is the time since the start, heating and pauses included.
+                val left = s.remainingSec
                 if (ps.has("remaining_time_sec")) {
                     s = s.copy(remainingSec = ps.optInt("remaining_time_sec", 0).coerceAtLeast(0))
-                } else if (ps.has("total_duration") && ps.has("print_duration")) {
-                    val rem = ps.optInt("total_duration", 0) - ps.optDouble("print_duration", 0.0).toInt()
-                    s = s.copy(remainingSec = rem.coerceAtLeast(0))
+                } else if (left != null && s.elapsedSec > elapsedBefore) {
+                    s = s.copy(remainingSec = (left - (s.elapsedSec - elapsedBefore)).coerceAtLeast(0))
                 }
                 if (ps.has("progress")) s = s.copy(progress = ps.optInt("progress", s.progress).coerceIn(0, 100))
                 stateStr = ps.optString("state", "").lowercase().takeIf { it.isNotBlank() }
@@ -1396,12 +1398,7 @@ class LanPrintMonitor(
                 s = s.copy(cameraConnected = present)
             }
 
-            // The CC2 estimate (`total_duration - print_duration`, i.e. the slicer's linear
-            // time model) ignores heat-up waits, color changes and speed adjustments and is
-            // consistently too short. Blend it with an estimate from actual elapsed time and
-            // observed progress, keeping the longer of the two: it self-corrects as the print
-            // proceeds and only the printer knows the endgame (tower, purge, cooling moves).
-            return blendRemainingEstimate(s.copy(live = true))
+            return s.copy(live = true)
         }
 
         /**
@@ -1547,16 +1544,6 @@ class LanPrintMonitor(
             }
             parseJsonInt(json, "speed_mode")?.let { return it.coerceIn(0, 3) }
             return null
-        }
-
-        private fun blendRemainingEstimate(s: PrintStatus): PrintStatus {
-            val reported = s.remainingSec ?: return s
-            val progress = s.progress
-            if (progress !in 5..95 || reported <= 0 || s.elapsedSec <= 0) return s
-            val observedPerPercent = s.elapsedSec.toLong() / progress
-            val observed = observedPerPercent * (100 - progress)
-            val blended = maxOf(reported.toLong(), observed).coerceAtMost(48 * 3600L)
-            return s.copy(remainingSec = blended.toInt())
         }
 
         /**

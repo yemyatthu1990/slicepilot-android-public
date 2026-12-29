@@ -810,8 +810,6 @@ class LanPrintMonitorCC1 : PrintMonitor {
                     // Elegoo SDCP FDM wire codes: 15 = AUTO_LEVELING, 19 = AUTO_LEVELING_COMPLETED.
                     s = s.copy(isLeveling = code == 15)
                 }
-                // The CC1 estimates remaining time from its own linear model; blend with
-                // observed rate like the CC2 path (the estimate ignores pauses).
                 if (info.has("TotalTicks") && info.has("CurrentTicks")) {
                     val rem = info.optInt("TotalTicks", 0) - info.optInt("CurrentTicks", 0)
                     s = s.copy(remainingSec = rem.coerceAtLeast(0))
@@ -830,13 +828,6 @@ class LanPrintMonitorCC1 : PrintMonitor {
                     s = s.copy(isLeveling = true)
                 } else if (!status.has("PrintInfo")) {
                     s = s.copy(isLeveling = false)
-                }
-            }
-            s.remainingSec?.let { rem ->
-                val progress = s.progress
-                if (progress in 5..95 && rem > 0 && s.elapsedSec > 0) {
-                    val observed = s.elapsedSec.toLong() / progress * (100 - progress)
-                    s = s.copy(remainingSec = maxOf(rem.toLong(), observed).coerceAtMost(48 * 3600L).toInt())
                 }
             }
             return s.copy(live = true)
