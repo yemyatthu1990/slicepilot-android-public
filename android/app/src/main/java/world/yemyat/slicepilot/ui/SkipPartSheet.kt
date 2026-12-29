@@ -3,6 +3,7 @@ package world.yemyat.slicepilot.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -74,11 +76,52 @@ fun SkipPartSheet(
     problem: Pair<String, String>? = null,
     /** The printer needs minutes for it, see [world.yemyat.slicepilot.cloud.StockPartSkip]. */
     slow: Boolean = false,
+    /** Say first that this is still a test feature. */
+    warnFirst: Boolean = false,
+    onHideWarning: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var pendingSkip by remember { mutableStateOf<PrintObject?>(null) }
+    var warnAbout by remember { mutableStateOf<PrintObject?>(null) }
 
     val remainingCount = status.objects.count { it.name !in status.excludedObjects }
+
+    warnAbout?.let { target ->
+        var hideWarning by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { warnAbout = null },
+            title = { Text(stringResource(R.string.skip_part_test_title)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(stringResource(R.string.skip_part_test_text))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable { hideWarning = !hideWarning },
+                    ) {
+                        Checkbox(checked = hideWarning, onCheckedChange = { hideWarning = it })
+                        Text(stringResource(R.string.dont_show_again))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (hideWarning) onHideWarning()
+                        warnAbout = null
+                        pendingSkip = target
+                    },
+                ) {
+                    Text(stringResource(R.string.ui_continue), fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { warnAbout = null }) { Text(stringResource(R.string.keep_printing)) }
+            },
+        )
+    }
 
     pendingSkip?.let { target ->
         AlertDialog(
@@ -268,7 +311,7 @@ fun SkipPartSheet(
                                 )
                             } else {
                                 OutlinedButton(
-                                    onClick = { pendingSkip = obj },
+                                    onClick = { if (warnFirst) warnAbout = obj else pendingSkip = obj },
                                     enabled = canSkip,
                                     shape = RoundedCornerShape(Radius.sm),
                                     border =

@@ -1318,4 +1318,7 @@
     <string name="skip_part_refused">L\'imprimante a refusé d\'ignorer « %1$s ». Une pièce ne peut être ignorée que pendant l\'impression.</string>
     <string name="skip_part_not_confirmed">L\'imprimante n\'a pas encore confirmé qu\'elle ignore « %1$s ». Vérifiez l\'impression et réessayez si la pièce n\'est pas marquée comme ignorée.</string>
     <string name="skip_part_takes_minutes">Cela prend quelques minutes. À l\'une des prochaines couches, l\'imprimante va au bac à déchets, y attend un moment, puis continue sans cette pièce.</string>
+    <string name="skip_part_test_title">Ignorer une pièce est une fonction de test</string>
+    <string name="skip_part_test_text">Ignorer une pièce est nouveau sur cette imprimante et encore en cours de test. L\'impression pourrait être abîmée ou échouer. Restez près de l\'imprimante jusqu\'à ce que la pièce soit ignorée.</string>
+    <string name="dont_show_again">Ne plus afficher</string>
 </resources>

@@ -574,6 +574,8 @@ fun DeviceStatusScreen(
             skipping = vm.skippingPart.collectAsState().value,
             problem = vm.skipPartProblem.collectAsState().value,
             slow = vm.skipsSlowly,
+            warnFirst = vm.warnsBeforeSkip,
+            onHideWarning = vm::hideSkipWarning,
         )
     }
     if (confirmPause) {

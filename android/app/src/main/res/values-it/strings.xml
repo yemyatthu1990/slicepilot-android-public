@@ -1318,4 +1318,7 @@
     <string name="skip_part_refused">La stampante ha rifiutato di saltare «%1$s». Le parti si possono saltare solo mentre stampa.</string>
     <string name="skip_part_not_confirmed">La stampante non ha ancora confermato di saltare «%1$s». Controlla la stampa e riprova se la parte non risulta saltata.</string>
     <string name="skip_part_takes_minutes">Ci vogliono alcuni minuti. A uno dei prossimi strati la stampante va al contenitore degli scarti, aspetta un po\' e poi continua senza questa parte.</string>
+    <string name="skip_part_test_title">Saltare una parte è una funzione di prova</string>
+    <string name="skip_part_test_text">Saltare una parte è una novità su questa stampante ed è ancora in prova. La stampa potrebbe rovinarsi o non riuscire. Resta vicino alla stampante finché la parte non è stata saltata.</string>
+    <string name="dont_show_again">Non mostrare più</string>
 </resources>

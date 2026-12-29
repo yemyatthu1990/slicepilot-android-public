@@ -1629,6 +1629,14 @@ class AppViewModel(
                         selectedPrinter?.isLocal == true && activeLanMonitor === lanPrintMonitor && lanPrintMonitor.skipsThroughFile
                 )
 
+    /** Skipping through the print file is still a test feature: say so until the user ticks it away. */
+    val warnsBeforeSkip: Boolean
+        get() = skipsSlowly && !prefs.getBoolean("skip_warning_hidden", false)
+
+    fun hideSkipWarning() {
+        prefs.edit().putBoolean("skip_warning_hidden", true).apply()
+    }
+
     private fun skipCc2Part(
         name: String,
         skip: suspend () -> world.yemyat.slicepilot.cloud.LanPrintMonitor.SkipResult,
