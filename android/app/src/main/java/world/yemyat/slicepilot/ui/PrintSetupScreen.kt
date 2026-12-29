@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -2272,8 +2273,9 @@ private fun PrintSetupFullscreen(
 
     // The 3D viewport uses a light background; keep system bar icons dark while fullscreen
     // is shown so clock/battery and gesture pill remain legible even in dark theme.
+    // Turning the phone brings back the theme's own icons, so they are set again after that.
     val view = LocalView.current
-    DisposableEffect(view, darkTheme) {
+    DisposableEffect(view, darkTheme, LocalConfiguration.current) {
         val window = view.context.findActivity()?.window
         val insetsController = window?.let { WindowCompat.getInsetsController(it, view) }
         insetsController?.isAppearanceLightStatusBars = true

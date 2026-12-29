@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -107,15 +108,22 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
-        super.onCreate(savedInstanceState)
         val appContext = applicationContext
+        val prefs = appContext.getSharedPreferences("slicer_prefs", Context.MODE_PRIVATE)
+        // The first style set is the one that comes back whenever the phone is turned, so it asks for the app's
+        // own theme each time. The default style goes by the phone's.
+        val barStyle =
+            SystemBarStyle.auto(
+                lightScrim = android.graphics.Color.TRANSPARENT,
+                darkScrim = android.graphics.Color.TRANSPARENT,
+            ) { prefs.getBoolean("ui_dark", false) }
+        enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+        super.onCreate(savedInstanceState)
         TrackingBootstrap.ensure(appContext)
         AppStrings.init(appContext)
         CloudRemoteConfig.ensure(BuildConfig.DEBUG)
         EventNotifier.trackEvent("app_opened")
         cloud = ElegooCloudClient(appContext)
-        val prefs = appContext.getSharedPreferences("slicer_prefs", Context.MODE_PRIVATE)
         inAppUpdate =
             InAppUpdateCoordinator(
                 context = this,
