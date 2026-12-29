@@ -62,6 +62,8 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
     private var pendingRpcReplies: [Int: LockedBox<[String: Any]?>] = [:]
     private var connectGeneration: Int = 0
     private var desiredCameraEnabled: Bool? = nil
+    private var layersAskedFor = ""
+    private var layersAskedAt = Date.distantPast
     private var heartbeatTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
@@ -747,12 +749,27 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
         if method == 1002 || method == 6000 {
             if let result = json["result"] as? [String: Any] {
                 let merged: PrintStatus = lock.withLock {
-                    currentStatus = LanStatusMerger.mergeCC2Status(base: currentStatus, json: result)
+                    currentStatus = LanStatusMerger.mergeCC2LanStatus(base: currentStatus, json: result)
                     return currentStatus
                 }
                 onStatus?(merged)
+                askForLayerTotal(merged)
             }
+        } else if method == 1046, let file = json["result"] as? [String: Any] {
+            updateOptimistic { $0 = LanStatusMerger.withLayerTotal($0, file: file) }
         }
+    }
+
+    /// The printer tells the number of layers only when a print starts, not to an app that comes later.
+    private func askForLayerTotal(_ now: PrintStatus) {
+        guard LanStatusMerger.lacksLayerTotal(now) else { return }
+        let due = lock.withLock { () -> Bool in
+            if now.filename == layersAskedFor, Date().timeIntervalSince(layersAskedAt) < 30 { return false }
+            layersAskedFor = now.filename
+            layersAskedAt = Date()
+            return true
+        }
+        if due { publishMethod(1046, params: ["storage_media": "local", "filename": now.filename]) }
     }
 
     private static func jsonString(_ dict: [String: Any]) -> String {

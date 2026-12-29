@@ -77,6 +77,27 @@ public enum LanPrinterError: LocalizedError {
 // MARK: - Status Mergers (`LanPrintMonitor.kt:640` & `LanPrintMonitorMoonraker.kt`)
 
 public enum LanStatusMerger {
+    static func lacksLayerTotal(_ s: PrintStatus) -> Bool {
+        s.totalLayer <= 0 && !s.filename.isEmpty && s.state.isInProgress && s.state != .connecting
+    }
+
+    /// As `mergeCC2Status`; another file doesn't keep the number of layers of the one before.
+    static func mergeCC2LanStatus(base: PrintStatus, json: [String: Any]) -> PrintStatus {
+        var next = mergeCC2Status(base: base, json: json)
+        if next.filename != base.filename, (json["print_status"] as? [String: Any])?["total_layer"] == nil { next.totalLayer = 0 }
+        return next
+    }
+
+    /// Fills in the number of layers from the details of the file being printed (method 1046).
+    static func withLayerTotal(_ status: PrintStatus, file: [String: Any]) -> PrintStatus {
+        guard lacksLayerTotal(status), let layers = ModelBrowserHTTP.intValue(file["layer"]), layers > 0,
+              file["filename"] as? String == status.filename
+        else { return status }
+        var next = status
+        next.totalLayer = layers
+        return next
+    }
+
     /// Merges CC2 / Elegoo Cloud report JSON sections into a `PrintStatus` (`LanPrintMonitor.kt:631`).
     public static func mergeCC2Status(base: PrintStatus, json rawJson: [String: Any]) -> PrintStatus {
         var json = rawJson
