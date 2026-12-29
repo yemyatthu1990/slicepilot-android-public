@@ -176,7 +176,7 @@ internal object PrintpalApi {
                 .firstOrNull { it.optString("@type") == "3DModel" }
         val images = ArrayList<String>()
         ld?.optJSONArray("image")?.let { arr ->
-            for (i in 0 until arr.length().coerceAtMost(12)) {
+            for (i in 0 until arr.length()) {
                 arr.optString(i, "").takeIf { it.startsWith("http") }?.let { images.add(resized(it, GALLERY_WIDTH)) }
             }
         }

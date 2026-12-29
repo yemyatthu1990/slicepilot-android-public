@@ -85,7 +85,7 @@ internal object Cults3dApi {
         val author = o.text("author")
         val price = o.text("price")
         val free = price == null && o.optBoolean("free")
-        val images = o.strings("images").filter { it.startsWith("https://") }.take(12)
+        val images = o.strings("images").filter { it.startsWith("https://") }
         val description =
             listOfNotNull(
                 price?.let { AppStrings.get(R.string.cl_cults_paid_model, it) },

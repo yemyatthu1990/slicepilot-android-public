@@ -115,7 +115,7 @@ internal object ThingiverseApi {
         val images = ArrayList<String>()
         try {
             val arr = getJsonArray("$BASE/things/${listing.id}/images?access_token=$tok", auth(token))
-            for (i in 0 until arr.length().coerceAtMost(12)) {
+            for (i in 0 until arr.length()) {
                 val best = pickImageSize(arr.getJSONObject(i).optJSONArray("sizes"))
                 if (best != null) images.add(best)
             }

@@ -6,7 +6,6 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -17,7 +16,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -59,6 +57,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -71,7 +71,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import world.yemyat.slicepilot.R
 import world.yemyat.slicepilot.cloud.auth.CloudEmailCodeLogin
@@ -1054,6 +1053,10 @@ private fun ModelDetailScreen(
     var pickingFile by remember(listing.source, listing.id) { mutableStateOf(false) }
     var signingInFor by remember(listing.source, listing.id) { mutableStateOf<ModelSource?>(null) }
     var pendingCustomize by remember(listing.source, listing.id) { mutableStateOf(false) }
+    // Here and not beside the carousel, which is built anew when turning the phone puts the model's
+    // photos and text side by side: the place among the photos would be lost.
+    val carousel = key(listing.source, listing.id) { rememberPagerState { detail.images.size } }
+    var gallery by remember(listing.source, listing.id) { mutableStateOf<PhotoGalleryRequest?>(null) }
     val downloading = downloadingFile != null
     val signedIn =
         when (listing.source) {
@@ -1207,41 +1210,17 @@ private fun ModelDetailScreen(
 
     val mediaGallery: @Composable (Boolean, androidx.compose.ui.unit.Dp) -> Unit = { useAspectRatio, galleryHeight ->
         if (detail.images.isNotEmpty()) {
-            val scope = rememberCoroutineScope()
-            val pagerState = rememberPagerState { detail.images.size }
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                HorizontalPager(
-                    state = pagerState,
-                    modifier =
-                        (if (useAspectRatio) Modifier.fillMaxWidth().aspectRatio(4f / 3f) else Modifier.fillMaxWidth().height(galleryHeight))
-                            .clip(RoundedCornerShape(Radius.md)),
-                ) { page ->
-                    RemoteThumbnail(detail.images[page], Modifier.fillMaxSize(), maxDimPx = 1200)
-                }
-                if (detail.images.size > 1) {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        detail.images.forEachIndexed { index, img ->
-                            val selected = pagerState.currentPage == index
-                            RemoteThumbnail(
-                                img,
-                                Modifier
-                                    .size(90.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .border(
-                                        if (selected) 2.dp else 0.dp,
-                                        BrandCyan,
-                                        RoundedCornerShape(12.dp),
-                                    ).clickable {
-                                        scope.launch { pagerState.animateScrollToPage(index) }
-                                    },
-                            )
-                        }
-                    }
-                }
-            }
+            PhotoCarousel(
+                photos = detail.images,
+                state = carousel,
+                modifier =
+                    if (useAspectRatio) {
+                        Modifier.fillMaxWidth().aspectRatio(4f / 3f)
+                    } else {
+                        Modifier.fillMaxWidth().height(galleryHeight)
+                    },
+                onOpen = { page, overview -> gallery = PhotoGalleryRequest(detail.images, page, overview) },
+            )
         }
     }
 
@@ -1344,6 +1323,7 @@ private fun ModelDetailScreen(
                 exhausted = commentsExhausted,
                 moreError = commentsMoreError,
                 onLoadMore = onLoadMoreComments,
+                onPhoto = { photos, page -> gallery = PhotoGalleryRequest(photos, page) },
             )
         }
     }
@@ -1468,6 +1448,14 @@ private fun ModelDetailScreen(
         }
     }
 
+    gallery?.let { request ->
+        PhotoGallery(
+            request = request,
+            // The carousel follows, so that closing leads back to the photo last looked at.
+            onPage = { page -> if (request.photos == detail.images) carousel.scrollToPage(page) },
+            onClose = { gallery = null },
+        )
+    }
     if (pickingFile) {
         DownloadPickerDialog(
             files = detail.files,
@@ -2506,6 +2494,8 @@ private fun CommentsSection(
     exhausted: Boolean,
     moreError: String?,
     onLoadMore: () -> Unit,
+    /** A comment's photo was tapped: all of that comment's, and which one. */
+    onPhoto: (List<String>, Int) -> Unit,
 ) {
     // All fetched comments, shown in a dialog instead of expanding the card in place.
     var showAll by remember(detail.listing.id) { mutableStateOf(false) }
@@ -2567,7 +2557,7 @@ private fun CommentsSection(
         } else {
             BrandCard(contentPadding = 16.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    all.take(collapsedCount).forEach { CommentRow(it) }
+                    all.take(collapsedCount).forEach { CommentRow(it, onPhoto) }
                     if (all.size > collapsedCount) {
                         TextButton(onClick = { showAll = true }) {
                             Text(stringResource(R.string.show_more), fontSize = 13.sp)
@@ -2591,6 +2581,7 @@ private fun CommentsSection(
                     loadingMore = loadingMore,
                     moreError = moreError,
                     onLoadMore = onLoadMore,
+                    onPhoto = onPhoto,
                     onDismiss = { showAll = false },
                 )
             }
@@ -2648,6 +2639,7 @@ private fun AllCommentsDialog(
     loadingMore: Boolean,
     moreError: String?,
     onLoadMore: () -> Unit,
+    onPhoto: (List<String>, Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val parentBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -2699,7 +2691,7 @@ private fun AllCommentsDialog(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    detail.comments.forEach { CommentRow(it) }
+                    detail.comments.forEach { CommentRow(it, onPhoto) }
                     // The thread's end: the next page, or silence when everything is here.
                     if (hasMore) {
                         CommentsMoreRow(
@@ -2715,59 +2707,11 @@ private fun AllCommentsDialog(
 }
 
 /** One top-level comment, with its replies listed indented below the body. */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun CommentRow(comment: ModelComment) {
-    // The open photo plus its siblings, so swiping pages through every picture the comment
-    // carries (the header counts them 1/2, 2/2), tap or back closes it.
-    var viewer by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
-    viewer?.let { (photos, start) ->
-        androidx.compose.ui.window.Dialog(
-            onDismissRequest = { viewer = null },
-            properties =
-                androidx.compose.ui.window
-                    .DialogProperties(
-                        usePlatformDefaultWidth = false,
-                        decorFitsSystemWindows = false,
-                    ),
-        ) {
-            val pager =
-                androidx.compose.foundation.pager.rememberPagerState(
-                    pageCount = { photos.size },
-                    initialPage = start.coerceIn(0, photos.lastIndex),
-                )
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(androidx.compose.ui.graphics.Color.Black),
-            ) {
-                androidx.compose.foundation.pager.HorizontalPager(
-                    state = pager,
-                    modifier = Modifier.fillMaxSize(),
-                ) { page ->
-                    RemoteThumbnail(
-                        photos[page],
-                        Modifier
-                            .fillMaxSize()
-                            .clickable(onClick = { viewer = null }),
-                        contentScale = ContentScale.Fit,
-                        maxDimPx = 1600,
-                    )
-                }
-                if (photos.size > 1) {
-                    Text(
-                        "${pager.currentPage + 1}/${photos.size}",
-                        modifier =
-                            Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 48.dp),
-                        fontSize = 13.sp,
-                        color = androidx.compose.ui.graphics.Color.White,
-                    )
-                }
-            }
-        }
-    }
+private fun CommentRow(
+    comment: ModelComment,
+    onPhoto: (List<String>, Int) -> Unit,
+) {
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CommentAvatar(comment.author, comment.avatarUrl, Modifier.size(28.dp))
@@ -2801,13 +2745,15 @@ private fun CommentRow(comment: ModelComment) {
                     .padding(start = 36.dp, top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                comment.images.take(3).forEach { url ->
+                comment.images.take(3).forEachIndexed { index, url ->
+                    val label = stringResource(R.string.br_photo_of, index + 1, comment.images.size)
                     RemoteThumbnail(
                         url,
                         Modifier
                             .size(56.dp)
                             .clip(MaterialTheme.shapes.small)
-                            .clickable { viewer = comment.images to comment.images.indexOf(url) },
+                            .clickable { onPhoto(comment.images, index) }
+                            .semantics { contentDescription = label },
                         maxDimPx = 192,
                     )
                 }
@@ -2817,7 +2763,7 @@ private fun CommentRow(comment: ModelComment) {
                             .size(56.dp)
                             .clip(MaterialTheme.shapes.small)
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { viewer = comment.images to 3 },
+                            .clickable { onPhoto(comment.images, 3) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(

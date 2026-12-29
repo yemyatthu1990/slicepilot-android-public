@@ -331,7 +331,7 @@ internal object MakerworldApi {
         }
         val images = ArrayList<String>()
         d.optJSONObject("designExtension")?.optJSONArray("design_pictures")?.let { arr ->
-            for (i in 0 until arr.length().coerceAtMost(12)) {
+            for (i in 0 until arr.length()) {
                 val url = arr.getJSONObject(i).optString("url", "")
                 if (url.startsWith("http")) images.add(url)
             }

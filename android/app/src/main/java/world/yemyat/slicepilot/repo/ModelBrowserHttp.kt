@@ -101,10 +101,10 @@ internal fun getJsonArray(
     }
 }
 
-/** Picks the best render URL from a Thingiverse image `sizes` array. */
+/** Picks the largest render URL from a Thingiverse image `sizes` array: "display"; a "preview" is 240 px. */
 internal fun pickImageSize(sizes: org.json.JSONArray?): String? {
     if (sizes == null) return null
-    val rank = mapOf("preview" to 3, "file" to 2, "thumb" to 1)
+    val rank = mapOf("display" to 4, "preview" to 3, "file" to 2, "thumb" to 1)
     var best: String? = null
     var bestScore = -1
     for (i in 0 until sizes.length()) {

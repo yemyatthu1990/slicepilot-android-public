@@ -18,6 +18,7 @@
     <string name="agree">Принять</string>
     <string name="agree_and_continue">Принять и продолжить</string>
     <string name="all">Все</string>
+    <string name="all_photos">Все фото</string>
     <string name="all_profiles">Все профили</string>
     <string name="allow">Разрешить</string>
     <string name="allow_camera_access">Разрешить доступ к камере</string>
@@ -419,6 +420,7 @@
     <string name="br_save_to_files">Сохранить в «Файлы»</string>
     <string name="br_downloading_percent">Загрузка %1$d%%</string>
     <string name="br_by_author">автор: %1$s</string>
+    <string name="br_photo_of">Фото %1$d из %2$d</string>
     <string name="br_published_on">Опубликовано %1$s</string>
     <string name="br_personalize_single">Измените текст, шрифт или размеры перед нарезкой. Исходные файлы по-прежнему доступны в разделе «Файлы».</string>
     <string name="br_show_less">Свернуть</string>

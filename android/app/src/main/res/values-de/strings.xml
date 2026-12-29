@@ -18,6 +18,7 @@
     <string name="agree">Zustimmen</string>
     <string name="agree_and_continue">Zustimmen &amp; fortfahren</string>
     <string name="all">Alle</string>
+    <string name="all_photos">Alle Fotos</string>
     <string name="all_profiles">Alle Profile</string>
     <string name="allow">Erlauben</string>
     <string name="allow_camera_access">Kamerazugriff erlauben</string>
@@ -419,6 +420,7 @@
     <string name="br_save_to_files">In Dateien speichern</string>
     <string name="br_downloading_percent">Lädt %1$d %%</string>
     <string name="br_by_author">von %1$s</string>
+    <string name="br_photo_of">Foto %1$d von %2$d</string>
     <string name="br_published_on">Veröffentlicht %1$s</string>
     <string name="br_personalize_single">Text, Schriftart oder Maße vor dem Slicen anpassen. Die Standarddateien bleiben unter Dateien verfügbar.</string>
     <string name="br_show_less">Weniger zeigen</string>

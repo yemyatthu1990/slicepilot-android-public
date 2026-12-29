@@ -105,7 +105,7 @@ internal object NexprintApi {
         }
         val images = ArrayList<String>()
         d.optJSONArray("modelPicList")?.let { arr ->
-            for (i in 0 until arr.length().coerceAtMost(12)) {
+            for (i in 0 until arr.length()) {
                 val url = arr.getJSONObject(i).optString("fileUrl", "")
                 if (url.startsWith("http")) images.add(url)
             }

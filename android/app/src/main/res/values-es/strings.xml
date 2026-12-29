@@ -18,6 +18,7 @@
     <string name="agree">Aceptar</string>
     <string name="agree_and_continue">Aceptar y continuar</string>
     <string name="all">Todos</string>
+    <string name="all_photos">Todas las fotos</string>
     <string name="all_profiles">Todos los perfiles</string>
     <string name="allow">Permitir</string>
     <string name="allow_camera_access">Permitir acceso a la cámara</string>
@@ -419,6 +420,7 @@
     <string name="br_save_to_files">Guardar en Archivos</string>
     <string name="br_downloading_percent">Descargando %1$d %%</string>
     <string name="br_by_author">de %1$s</string>
+    <string name="br_photo_of">Foto %1$d de %2$d</string>
     <string name="br_published_on">Publicado %1$s</string>
     <string name="br_personalize_single">Personaliza el texto, la fuente o las dimensiones antes de laminar. Los archivos predeterminados siguen disponibles en Archivos.</string>
     <string name="br_show_less">Mostrar menos</string>

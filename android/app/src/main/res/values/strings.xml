@@ -18,6 +18,7 @@
     <string name="agree">Agree</string>
     <string name="agree_and_continue">Agree &amp; continue</string>
     <string name="all">All</string>
+    <string name="all_photos">All photos</string>
     <string name="all_profiles">All profiles</string>
     <string name="allow">Allow</string>
     <string name="allow_camera_access">Allow camera access</string>
@@ -419,6 +420,7 @@
     <string name="br_save_to_files">Save to Files</string>
     <string name="br_downloading_percent">Downloading %1$d%%</string>
     <string name="br_by_author">by %1$s</string>
+    <string name="br_photo_of">Photo %1$d of %2$d</string>
     <string name="br_published_on">Published %1$s</string>
     <string name="br_personalize_single">Personalize text, font, or dimensions before slicing. Default files are still available under Files.</string>
     <string name="br_show_less">Show less</string>

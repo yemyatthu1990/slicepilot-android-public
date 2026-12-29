@@ -18,6 +18,7 @@
     <string name="agree">Accetta</string>
     <string name="agree_and_continue">Accetta e continua</string>
     <string name="all">Tutti</string>
+    <string name="all_photos">Tutte le foto</string>
     <string name="all_profiles">Tutti i profili</string>
     <string name="allow">Consenti</string>
     <string name="allow_camera_access">Consenti accesso alla fotocamera</string>
@@ -419,6 +420,7 @@
     <string name="br_save_to_files">Salva in File</string>
     <string name="br_downloading_percent">Download %1$d%%</string>
     <string name="br_by_author">di %1$s</string>
+    <string name="br_photo_of">Foto %1$d di %2$d</string>
     <string name="br_published_on">Pubblicato %1$s</string>
     <string name="br_personalize_single">Personalizza testo, font o dimensioni prima dello slicing. I file predefiniti restano disponibili in File.</string>
     <string name="br_show_less">Mostra meno</string>

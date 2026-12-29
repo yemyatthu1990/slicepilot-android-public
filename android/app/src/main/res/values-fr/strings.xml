@@ -18,6 +18,7 @@
     <string name="agree">Accepter</string>
     <string name="agree_and_continue">Accepter et continuer</string>
     <string name="all">Tous</string>
+    <string name="all_photos">Toutes les photos</string>
     <string name="all_profiles">Tous les profils</string>
     <string name="allow">Autoriser</string>
     <string name="allow_camera_access">Autoriser la caméra</string>
@@ -419,6 +420,7 @@
     <string name="br_save_to_files">Enregistrer dans Fichiers</string>
     <string name="br_downloading_percent">Téléchargement %1$d %%</string>
     <string name="br_by_author">par %1$s</string>
+    <string name="br_photo_of">Photo %1$d sur %2$d</string>
     <string name="br_published_on">Publié %1$s</string>
     <string name="br_personalize_single">Personnalisez le texte, la police ou les dimensions avant de trancher. Les fichiers par défaut restent disponibles dans Fichiers.</string>
     <string name="br_show_less">Afficher moins</string>
