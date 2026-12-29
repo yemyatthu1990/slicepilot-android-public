@@ -233,6 +233,7 @@
 "Connecting…" = "Подключение…";
 "Connection timed out" = "Истекло время подключения";
 "Continue" = "Продолжить";
+"Continue and don't show again" = "Далее и не напоминать";
 "Continue with Google" = "Продолжить с Google";
 "Controls" = "Управление";
 "Copied" = "Скопировано";
@@ -934,6 +935,8 @@
 "Skip this part?" = "Пропустить эту деталь?";
 "Skip · use saved bed mesh" = "Пропустить · сохранённая карта стола";
 "Skipped" = "Пропущено";
+"Skipping a part is new on this printer and still being tested. The print could come out damaged or fail. Stay near the printer until the part is skipped." = "Пропуск деталей на этом принтере появился недавно и ещё проверяется. Печать может получиться с дефектами или сорваться. Оставайтесь рядом с принтером, пока деталь не будет пропущена.";
+"Skipping is a test feature" = "Пропуск детали — тестовая функция";
 "Skipping…" = "Пропускаем…";
 "Skirt" = "Юбка";
 "Slice" = "Нарезать";

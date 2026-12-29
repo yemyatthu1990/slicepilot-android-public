@@ -233,6 +233,7 @@
 "Connecting…" = "Connessione…";
 "Connection timed out" = "Timeout della connessione";
 "Continue" = "Continua";
+"Continue and don't show again" = "Continua e non mostrare più";
 "Continue with Google" = "Continua con Google";
 "Controls" = "Controlli";
 "Copied" = "Copiato";
@@ -934,6 +935,8 @@
 "Skip this part?" = "Saltare questa parte?";
 "Skip · use saved bed mesh" = "Salta · usa la mesh salvata";
 "Skipped" = "Saltato";
+"Skipping a part is new on this printer and still being tested. The print could come out damaged or fail. Stay near the printer until the part is skipped." = "Saltare una parte è una novità su questa stampante ed è ancora in prova. La stampa potrebbe rovinarsi o non riuscire. Resta vicino alla stampante finché la parte non è stata saltata.";
+"Skipping is a test feature" = "Saltare una parte è una funzione di prova";
 "Skipping…" = "In corso…";
 "Skirt" = "Skirt";
 "Slice" = "Esegui slice";

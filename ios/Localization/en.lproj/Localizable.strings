@@ -233,6 +233,7 @@
 "Connecting…" = "Connecting…";
 "Connection timed out" = "Connection timed out";
 "Continue" = "Continue";
+"Continue and don't show again" = "Continue and don't show again";
 "Continue with Google" = "Continue with Google";
 "Controls" = "Controls";
 "Copied" = "Copied";
@@ -934,6 +935,8 @@
 "Skip this part?" = "Skip this part?";
 "Skip · use saved bed mesh" = "Skip · use saved bed mesh";
 "Skipped" = "Skipped";
+"Skipping a part is new on this printer and still being tested. The print could come out damaged or fail. Stay near the printer until the part is skipped." = "Skipping a part is new on this printer and still being tested. The print could come out damaged or fail. Stay near the printer until the part is skipped.";
+"Skipping is a test feature" = "Skipping is a test feature";
 "Skipping…" = "Skipping…";
 "Skirt" = "Skirt";
 "Slice" = "Slice";

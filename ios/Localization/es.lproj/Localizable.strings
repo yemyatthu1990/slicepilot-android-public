@@ -233,6 +233,7 @@
 "Connecting…" = "Conectando…";
 "Connection timed out" = "Se agotó el tiempo de conexión";
 "Continue" = "Continuar";
+"Continue and don't show again" = "Continuar y no volver a mostrar";
 "Continue with Google" = "Continuar con Google";
 "Controls" = "Controles";
 "Copied" = "Copiado";
@@ -934,6 +935,8 @@
 "Skip this part?" = "¿Omitir esta pieza?";
 "Skip · use saved bed mesh" = "Omitir · usar malla guardada";
 "Skipped" = "Omitido";
+"Skipping a part is new on this printer and still being tested. The print could come out damaged or fail. Stay near the printer until the part is skipped." = "Omitir una pieza es algo nuevo en esta impresora y aún se está probando. La impresión podría salir dañada o fallar. Quédate cerca de la impresora hasta que se omita la pieza.";
+"Skipping is a test feature" = "Omitir piezas es una función de prueba";
 "Skipping…" = "Omitiendo…";
 "Skirt" = "Falda";
 "Slice" = "Laminar";

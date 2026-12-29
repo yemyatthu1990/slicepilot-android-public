@@ -233,6 +233,7 @@
 "Connecting…" = "Connexion…";
 "Connection timed out" = "Délai de connexion dépassé";
 "Continue" = "Continuer";
+"Continue and don't show again" = "Continuer et ne plus afficher";
 "Continue with Google" = "Continuer avec Google";
 "Controls" = "Contrôles";
 "Copied" = "Copié";
@@ -934,6 +935,8 @@
 "Skip this part?" = "Ignorer cette pièce ?";
 "Skip · use saved bed mesh" = "Ignorer · utiliser le maillage enregistré";
 "Skipped" = "Ignoré";
+"Skipping a part is new on this printer and still being tested. The print could come out damaged or fail. Stay near the printer until the part is skipped." = "Ignorer une pièce est nouveau sur cette imprimante et encore en cours de test. L'impression pourrait être abîmée ou échouer. Restez près de l'imprimante jusqu'à ce que la pièce soit ignorée.";
+"Skipping is a test feature" = "Ignorer une pièce est une fonction de test";
 "Skipping…" = "En cours…";
 "Skirt" = "Jupe";
 "Slice" = "Trancher";

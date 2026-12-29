@@ -233,6 +233,7 @@
 "Connecting…" = "Verbinde…";
 "Connection timed out" = "Zeitüberschreitung der Verbindung";
 "Continue" = "Weiter";
+"Continue and don't show again" = "Weiter und nicht mehr anzeigen";
 "Continue with Google" = "Weiter mit Google";
 "Controls" = "Steuerung";
 "Copied" = "Kopiert";
@@ -934,6 +935,8 @@
 "Skip this part?" = "Dieses Teil überspringen?";
 "Skip · use saved bed mesh" = "Überspringen · gespeichertes Bettnetz nutzen";
 "Skipped" = "Übersprungen";
+"Skipping a part is new on this printer and still being tested. The print could come out damaged or fail. Stay near the printer until the part is skipped." = "Das Überspringen von Teilen ist auf diesem Drucker neu und wird noch getestet. Der Druck könnte beschädigt werden oder fehlschlagen. Bleib in der Nähe des Druckers, bis das Teil übersprungen ist.";
+"Skipping is a test feature" = "Überspringen ist eine Testfunktion";
 "Skipping…" = "Wird übersprungen…";
 "Skirt" = "Skirt";
 "Slice" = "Slicen";

@@ -22,6 +22,9 @@ struct SkipPartSheet: View {
 
     @Environment(\.appColorScheme) private var colors
     @State private var pendingSkip: PrintObject? = nil
+    /// The part whose skip waits for the note that this is still a test feature.
+    @State private var warnAbout: PrintObject? = nil
+    @AppStorage("slicepilot.skip_warning_hidden") private var warningHidden = false
 
     private var takesMinutes: String {
         String(localized: "This takes a few minutes. At one of the next layers the printer drives to its waste bin, waits there a while, and then carries on without this part. Keep the app open until then.")
@@ -109,7 +112,11 @@ struct SkipPartSheet: View {
 
                             if !isExcluded {
                                 Button {
-                                    pendingSkip = obj
+                                    if slow, !warningHidden {
+                                        warnAbout = obj
+                                    } else {
+                                        pendingSkip = obj
+                                    }
                                 } label: {
                                     Text(obj.name == skipping ? "Skipping…" : "Skip")
                                         .font(.system(size: 12, weight: .semibold))
@@ -144,6 +151,29 @@ struct SkipPartSheet: View {
             .padding(.vertical, Space.md)
         }
         .background(colors.surface)
+        .alert(
+            "Skipping is a test feature",
+            isPresented: Binding(
+                get: { warnAbout != nil },
+                set: { if !$0 { warnAbout = nil } }
+            ),
+            presenting: warnAbout
+        ) { obj in
+            Button("Continue") {
+                warnAbout = nil
+                pendingSkip = obj
+            }
+            Button("Continue and don't show again") {
+                warningHidden = true
+                warnAbout = nil
+                pendingSkip = obj
+            }
+            Button("Keep printing", role: .cancel) {
+                warnAbout = nil
+            }
+        } message: { _ in
+            Text("Skipping a part is new on this printer and still being tested. The print could come out damaged or fail. Stay near the printer until the part is skipped.")
+        }
         .alert(
             "Skip this part?",
             isPresented: Binding(
