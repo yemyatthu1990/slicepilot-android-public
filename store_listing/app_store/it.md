@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| **App Name** | SlicePilot |
-| **Subtitle** (≤ 30 chars) | Slicer 3D e Controllo |
+| **App Name** | SlicePilot: Slicer Stampa 3D |
+| **Subtitle** (≤ 30 chars) | Stampante via Wi-Fi e cloud |
 | **Privacy Policy URL** | `https://slicepilot.eu/privacy` |
 | **Support URL** | `https://slicepilot.eu` |
 | **Marketing URL** | `https://slicepilot.eu` |
@@ -13,7 +13,7 @@
 Esegui slice di STL e 3MF su iPhone/iPad con OrcaSlicer 2.5.4, anteprima Metal 3D e stampa su Bambu, Centauri Carbon o Klipper.
 
 ## Keywords (≤ 100 chars)
-stampante 3d,slicer,stampa 3d,gcode,stl,3mf,filamento,multicolore,klipper,moonraker
+elegoo,centauri,klipper,moonraker,gcode,stl,3mf,filamento,multicolore,timelapse,modelli
 
 ## Description
 SlicePilot porta uno slicer 3D desktop (OrcaSlicer 2.5.4), anteprima Metal 3D, incisione testo 3D, personalizzatore MakerWorld, stampa multicolore AMS/Canvas e controllo cloud/LAN su iPhone e iPad.

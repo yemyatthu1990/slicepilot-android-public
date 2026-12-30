@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| **App Name** | SlicePilot |
-| **Subtitle** (≤ 30 chars) | 3D-слайсер и контроль |
+| **App Name** | SlicePilot: слайсер 3D-печати |
+| **Subtitle** (≤ 30 chars) | Управление принтером по Wi-Fi |
 | **Privacy Policy URL** | `https://slicepilot.eu/privacy` |
 | **Support URL** | `https://slicepilot.eu` |
 | **Marketing URL** | `https://slicepilot.eu` |
@@ -13,7 +13,7 @@
 Нарезайте STL и 3MF на iPhone и iPad с OrcaSlicer 2.5.4, просматривайте G-code в Metal 3D и печатайте на Bambu, Centauri Carbon и Klipper.
 
 ## Keywords (≤ 100 chars)
-3d принтер,слайсер,3d печать,gcode,stl,3mf,филамент,klipper,moonraker,многоцвет
+elegoo,centauri,klipper,moonraker,принтер,печать,gcode,stl,3mf,филамент,многоцвет,таймлапс
 
 ## Description
 SlicePilot — это полноценный 3D-слайсер (движок OrcaSlicer 2.5.4), предпросмотр Metal 3D, гравировка 3D-текста, параметрический редактор MakerWorld, многоцветная печать AMS/Canvas и управление принтерами по Cloud/LAN на iPhone и iPad.

@@ -46,7 +46,7 @@ Play edits live about an hour, so an edit is built and committed in one sitting,
 Screenshots: `store_listing/screenshots/phone_v1.10.2/` (7 promotional 1080×1920 phone slides built from live v1.10.2 Pixel 4a captures), `store_listing/screenshots/tablet_v1.11.1/` (5 promotional 2560×1440 16:9 tablet slides uploaded to both 7-inch and 10-inch tablet slots), plus `1024×500` `store_listing/feature_graphic.png`; demo video at `store_listing/videos/customize_multicolour_demo.mp4`; earlier sets live in `phone_v1.9.0/`, `phone_new/`, and `phone/`.
 
 ## App name
-SlicePilot
+SlicePilot: 3D Print Slicer
 
 ## Short description
 Customize, slice & print to Centauri Carbon, COSMOS & Klipper on Android

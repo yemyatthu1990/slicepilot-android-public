@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| **App Name** | SlicePilot |
-| **Subtitle** (≤ 30 chars) | Laminador 3D y Control |
+| **App Name** | SlicePilot: Laminador 3D |
+| **Subtitle** (≤ 30 chars) | Tu impresora por Wi-Fi y nube |
 | **Privacy Policy URL** | `https://slicepilot.eu/privacy` |
 | **Support URL** | `https://slicepilot.eu` |
 | **Marketing URL** | `https://slicepilot.eu` |
@@ -13,7 +13,7 @@
 Lamina STL y 3MF en iPhone/iPad con OrcaSlicer 2.5.4, vista Metal 3D e impresión en Bambu, Centauri Carbon o Klipper.
 
 ## Keywords (≤ 100 chars)
-impresora 3d,laminador,slicer,gcode,stl,3mf,filamento,multicolor,klipper,moonraker
+elegoo,centauri,klipper,moonraker,slicer,impresión,gcode,stl,3mf,filamento,multicolor,timelapse
 
 ## Description
 SlicePilot trae un laminador 3D de escritorio (OrcaSlicer 2.5.4), vista previa Metal 3D, grabado de texto 3D, personalizador MakerWorld, impresión multicolor AMS/Canvas y control cloud/LAN a tu iPhone y iPad.
