@@ -1283,3 +1283,9 @@
 "Delete local video?" = "Eliminare il video locale?";
 "Remove \"%@\" from this device? Any copy on the printer is kept." = "Rimuovere \"%@\" da questo dispositivo? L’eventuale copia sulla stampante viene mantenuta.";
 "Download time-lapses from your Wi-Fi printer to view and share them here." = "Scarica i timelapse dalla stampante Wi-Fi per vederli e condividerli qui.";
+
+"Available in Wi-Fi (LAN) mode" = "Disponibile in modalità Wi-Fi (LAN)";
+"Time-lapses require Wi-Fi (LAN) mode" = "I timelapse richiedono la modalità Wi-Fi (LAN)";
+"Cloud connections do not expose time-lapse recordings. Connect your printer on local Wi-Fi (LAN) in Manage to record, browse, and download time-lapse videos." = "Le connessioni cloud non espongono le registrazioni timelapse. Collega la stampante in Wi-Fi locale (LAN) in Gestisci per registrare, sfogliare e scaricare i video timelapse.";
+"Print %@" = "Stampa %@";
+"View time-lapses" = "Visualizza timelapse";

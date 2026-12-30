@@ -63,6 +63,7 @@ import world.yemyat.slicepilot.cloud.PrintJobState
 import world.yemyat.slicepilot.ui.theme.BrandButton
 import world.yemyat.slicepilot.ui.theme.BrandCard
 import world.yemyat.slicepilot.ui.theme.BrandSectionLabel
+import world.yemyat.slicepilot.ui.theme.ButtonRole
 import world.yemyat.slicepilot.ui.theme.LanternGold
 import world.yemyat.slicepilot.ui.theme.MossGreen
 import world.yemyat.slicepilot.ui.theme.Radius
@@ -240,6 +241,8 @@ fun PrinterScreen(
                                 online = printer.online,
                                 status = status,
                                 filament = filament,
+                                canListTimelapses = timelapseCapabilities.canList,
+                                onTimelapses = { timelapsesOpen = true },
                             )
                             if (showBambuAuthControlHint) {
                                 BambuAuthControlNotice(onManage = onOpenConnect)
@@ -248,8 +251,9 @@ fun PrinterScreen(
                                 selectedProfile = config.printer,
                                 nozzleSizes = nozzleSizes,
                                 selectedNozzle = selectedNozzle,
-                                showTimelapses = timelapseCapabilities.canList,
+                                showTimelapses = timelapseCapabilities.canShowEntry,
                                 canDownloadTimelapses = timelapseCapabilities.canDownload,
+                                cloudOnlyTimelapses = timelapseCapabilities.cloudModeOnly,
                                 onControls = { controlsOpen = true },
                                 onTimelapses = { timelapsesOpen = true },
                                 onProfile = { profilePickerOpen = true },
@@ -266,6 +270,8 @@ fun PrinterScreen(
                         online = printer.online,
                         status = status,
                         filament = filament,
+                        canListTimelapses = timelapseCapabilities.canList,
+                        onTimelapses = { timelapsesOpen = true },
                     )
 
                     if (showBambuAuthControlHint) {
@@ -278,8 +284,9 @@ fun PrinterScreen(
                         selectedProfile = config.printer,
                         nozzleSizes = nozzleSizes,
                         selectedNozzle = selectedNozzle,
-                        showTimelapses = timelapseCapabilities.canList,
+                        showTimelapses = timelapseCapabilities.canShowEntry,
                         canDownloadTimelapses = timelapseCapabilities.canDownload,
+                        cloudOnlyTimelapses = timelapseCapabilities.cloudModeOnly,
                         onControls = { controlsOpen = true },
                         onTimelapses = { timelapsesOpen = true },
                         onProfile = { profilePickerOpen = true },
@@ -392,6 +399,8 @@ private fun PrinterHero(
     online: Boolean,
     status: world.yemyat.slicepilot.cloud.PrintStatus?,
     filament: world.yemyat.slicepilot.cloud.FilamentInfo?,
+    canListTimelapses: Boolean = false,
+    onTimelapses: () -> Unit = {},
 ) {
     BrandCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -476,6 +485,22 @@ private fun PrinterHero(
                     )
                 }
                 status?.let { if (it.printing) PrinterJobActions(vm = vm, status = it) }
+                if (jobState == PrintJobState.COMPLETED && canListTimelapses) {
+                    BrandButton(
+                        text = stringResource(R.string.tl_view_timelapses),
+                        onClick = onTimelapses,
+                        role = ButtonRole.Secondary,
+                        icon = {
+                            Icon(
+                                Icons.Filled.VideoLibrary,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 42.dp,
+                    )
+                }
             }
 
             // Gauges
@@ -742,6 +767,7 @@ private fun SetupCard(
     selectedNozzle: String,
     showTimelapses: Boolean,
     canDownloadTimelapses: Boolean,
+    cloudOnlyTimelapses: Boolean,
     onControls: () -> Unit,
     onTimelapses: () -> Unit,
     onProfile: () -> Unit,
@@ -760,8 +786,11 @@ private fun SetupCard(
                 title = stringResource(R.string.tl_sheet_title),
                 subtitle =
                     stringResource(
-                        if (canDownloadTimelapses) R.string.tl_row_subtitle
-                        else R.string.tl_row_subtitle_printer_only,
+                        when {
+                            cloudOnlyTimelapses -> R.string.tl_row_subtitle_cloud
+                            canDownloadTimelapses -> R.string.tl_row_subtitle
+                            else -> R.string.tl_row_subtitle_printer_only
+                        },
                     ),
                 onClick = onTimelapses,
             )

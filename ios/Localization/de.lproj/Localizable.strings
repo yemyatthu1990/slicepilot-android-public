@@ -1283,3 +1283,9 @@
 "Printer is busy. Wait for the print to finish before downloading." = "Der Drucker ist beschäftigt. Warte bis der Druck fertig ist, bevor du herunterlädst.";
 "Video is unavailable — wait if a print is running, or it may have been deleted on the printer." = "Video nicht verfügbar — warte, falls ein Druck läuft, oder es wurde am Drucker gelöscht.";
 "Downloaded video was empty." = "Das heruntergeladene Video war leer.";
+
+"Available in Wi-Fi (LAN) mode" = "Im WLAN-(LAN-)Modus verfügbar";
+"Time-lapses require Wi-Fi (LAN) mode" = "Zeitraffer erfordern den WLAN-(LAN-)Modus";
+"Cloud connections do not expose time-lapse recordings. Connect your printer on local Wi-Fi (LAN) in Manage to record, browse, and download time-lapse videos." = "Cloud-Verbindungen bieten keinen Zugriff auf Zeitrafferaufnahmen. Verbinde deinen Drucker unter Verwalten über lokales WLAN (LAN), um Zeitraffer aufzunehmen, anzusehen und herunterzuladen.";
+"Print %@" = "Druck %@";
+"View time-lapses" = "Zeitraffer ansehen";

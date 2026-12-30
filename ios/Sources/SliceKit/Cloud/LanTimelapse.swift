@@ -15,7 +15,9 @@ public struct TimelapseVideo: Identifiable, Hashable, Sendable {
     public let remotePath: String
     public let sizeBytes: Int64?
     public let durationSec: Int?
+    public let printDurationSec: Int?
     public let timestampSec: Int64?
+    public let thumbnailUrl: String?
     public let state: TimelapseVideoState
     public let canDelete: Bool
 
@@ -26,7 +28,9 @@ public struct TimelapseVideo: Identifiable, Hashable, Sendable {
         remotePath: String,
         sizeBytes: Int64? = nil,
         durationSec: Int? = nil,
+        printDurationSec: Int? = nil,
         timestampSec: Int64? = nil,
+        thumbnailUrl: String? = nil,
         state: TimelapseVideoState = .ready,
         canDelete: Bool = false
     ) {
@@ -36,7 +40,9 @@ public struct TimelapseVideo: Identifiable, Hashable, Sendable {
         self.remotePath = remotePath
         self.sizeBytes = sizeBytes
         self.durationSec = durationSec
+        self.printDurationSec = printDurationSec
         self.timestampSec = timestampSec
+        self.thumbnailUrl = thumbnailUrl
         self.state = state
         self.canDelete = canDelete
     }
@@ -47,14 +53,19 @@ public struct TimelapseCapabilities: Equatable, Sendable {
     public let canList: Bool
     public let canDownload: Bool
     public let canDelete: Bool
+    public let cloudModeOnly: Bool
+
+    public var canShowEntry: Bool { canList || cloudModeOnly }
 
     public static let none = TimelapseCapabilities(canRecord: false, canList: false, canDownload: false, canDelete: false)
+    public static let cloudOnly = TimelapseCapabilities(canRecord: false, canList: false, canDownload: false, canDelete: false, cloudModeOnly: true)
 
-    public init(canRecord: Bool, canList: Bool, canDownload: Bool, canDelete: Bool) {
+    public init(canRecord: Bool, canList: Bool, canDownload: Bool, canDelete: Bool, cloudModeOnly: Bool = false) {
         self.canRecord = canRecord
         self.canList = canList
         self.canDownload = canDownload
         self.canDelete = canDelete
+        self.cloudModeOnly = cloudModeOnly
     }
 }
 
@@ -93,9 +104,12 @@ public enum LanTimelapse {
         isLocal: Bool,
         model: String = "",
         moonrakerTimelapseSupported: Bool = false,
-        anycubicTimelapseSupported: Bool? = nil
+        anycubicTimelapseSupported: Bool? = nil,
+        isCloudPrinter: Bool = false
     ) -> TimelapseCapabilities {
-        guard isLocal, let proto else { return .none }
+        guard isLocal, let proto else {
+            return isCloudPrinter ? .cloudOnly : .none
+        }
         let isU1 = model.localizedCaseInsensitiveContains("Snapmaker U1")
         switch proto {
         case .cc2Mqtt:
@@ -239,7 +253,9 @@ public enum LanTimelapse {
                 if (obj["task_id"] as? String) == video.id {
                     let st = ModelBrowserHTTP.intValue(obj["time_lapse_video_status"]) ?? 0
                     if st == 2 {
-                        if let parsed = parseCc2HistoryTimelapses(listReply).first(where: { $0.id == video.id }) {
+                        let tok = printer.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let resolvedToken = tok.isEmpty ? LanPrinterClient.cc2DefaultToken : tok
+                        if let parsed = parseCc2HistoryTimelapses(listReply, printerIp: printer.ip ?? "", token: resolvedToken).first(where: { $0.id == video.id }) {
                             return parsed
                         }
                     } else if st == 3 || st == 0 {
@@ -391,7 +407,9 @@ public enum LanTimelapse {
         guard let reply = await cc2Rpc(printer: printer, method: methodPrintTaskList, params: [:], cc2Monitor: cc2Monitor, seconds: 10) else {
             throw LanPrinterError.message(String(localized: "Printer did not respond."))
         }
-        return parseCc2HistoryTimelapses(reply)
+        let tok = printer.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedToken = tok.isEmpty ? LanPrinterClient.cc2DefaultToken : tok
+        return parseCc2HistoryTimelapses(reply, printerIp: printer.ip ?? "", token: resolvedToken)
     }
 
     private static func cc2Rpc(
@@ -507,7 +525,7 @@ public enum LanTimelapse {
                 data: ["Id": chunk],
                 port: wsPort
             ) {
-                collected.append(contentsOf: parseCc1HistoryTimelapses(detail))
+                collected.append(contentsOf: parseCc1HistoryTimelapses(detail, printerIp: ip))
             }
         }
         return collected.sorted { ($0.timestampSec ?? 0) > ($1.timestampSec ?? 0) }
@@ -531,7 +549,7 @@ public enum LanTimelapse {
                 if (200...299).contains(code),
                    let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
                 {
-                    let parsed = parseMoonrakerTimelapses(j, root: root)
+                    let parsed = parseMoonrakerTimelapses(j, root: root, baseUrl: base)
                     if !parsed.isEmpty || root == roots.last { return parsed }
                 } else if (code == 404 || code == 400) && root == roots.last {
                     return []
@@ -559,12 +577,16 @@ public enum LanTimelapse {
         else {
             throw LanPrinterError.message("HTTP \(code)")
         }
-        return parseOctoPrintTimelapses(j)
+        return parseOctoPrintTimelapses(j, baseUrl: base)
     }
 
     // MARK: - Parsers
 
-    public static func parseCc2HistoryTimelapses(_ reply: [String: Any]) -> [TimelapseVideo] {
+    public static func parseCc2HistoryTimelapses(
+        _ reply: [String: Any],
+        printerIp: String = "",
+        token: String = LanPrinterClient.cc2DefaultToken
+    ) -> [TimelapseVideo] {
         guard let res = reply["result"] as? [String: Any],
               let list = res["history_task_list"] as? [[String: Any]]
         else { return [] }
@@ -587,7 +609,30 @@ public enum LanTimelapse {
             let file = sanitizeLocalFilename(url.lowercased().hasSuffix(".mp4") ? url : "\(cleanTitle).mp4", fallbackExt: "mp4")
             let size = int64Positive(item["time_lapse_video_size"])
             let dur = ModelBrowserHTTP.intValue(item["time_lapse_video_duration"]).flatMap { $0 > 0 ? $0 : nil }
-            let ts = int64Positive(item["begin_time"]) ?? int64Positive(item["end_time"])
+            let beginTs = int64Positive(item["begin_time"])
+            let endTs = int64Positive(item["end_time"])
+            let ts = beginTs ?? endTs
+            let printDur: Int? =
+                ModelBrowserHTTP.intValue(item["print_time"]).flatMap { $0 > 0 ? $0 : nil }
+                ?? ModelBrowserHTTP.intValue(item["total_time"]).flatMap { $0 > 0 ? $0 : nil }
+                ?? ModelBrowserHTTP.intValue(item["cost_time"]).flatMap { $0 > 0 ? $0 : nil }
+                ?? ModelBrowserHTTP.intValue(item["duration"]).flatMap { $0 > 0 ? $0 : nil }
+                ?? {
+                    if let b = beginTs, let e = endTs, e > b, (e - b) < 30 * 86400 {
+                        return Int(e - b)
+                    }
+                    return nil
+                }()
+            let rawThumb = ["thumbnail", "thumbnail_url", "thumb_url", "preview_url", "pic_url", "image_url"]
+                .compactMap { (item[$0] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            let thumbUrl: String? = rawThumb.flatMap { raw in
+                let lower = raw.lowercased()
+                if lower.hasPrefix("http://") || lower.hasPrefix("https://") { return raw }
+                guard !printerIp.isEmpty else { return nil }
+                if raw.hasPrefix("/") { return "http://\(printerIp)\(raw)" }
+                return "http://\(printerIp)/download?X-Token=\(percentEncodeRfc3986(token))&file_name=\(percentEncodeRfc3986(raw))"
+            }
             out.append(TimelapseVideo(
                 id: taskId,
                 title: cleanTitle,
@@ -595,7 +640,9 @@ public enum LanTimelapse {
                 remotePath: url,
                 sizeBytes: size,
                 durationSec: dur,
+                printDurationSec: printDur,
                 timestampSec: ts,
+                thumbnailUrl: thumbUrl,
                 state: state,
                 canDelete: false
             ))
@@ -603,7 +650,10 @@ public enum LanTimelapse {
         return out.sorted { ($0.timestampSec ?? 0) > ($1.timestampSec ?? 0) }
     }
 
-    public static func parseCc1HistoryTimelapses(_ detailData: [String: Any]) -> [TimelapseVideo] {
+    public static func parseCc1HistoryTimelapses(
+        _ detailData: [String: Any],
+        printerIp: String = ""
+    ) -> [TimelapseVideo] {
         guard let list = detailData["HistoryDetailList"] as? [[String: Any]] else { return [] }
         var out: [TimelapseVideo] = []
         for item in list {
@@ -623,13 +673,35 @@ public enum LanTimelapse {
             let cleanTitle = title.isEmpty ? rawName : title
             let lastComp = (url as NSString).lastPathComponent
             let file = sanitizeLocalFilename(lastComp.isEmpty ? "\(cleanTitle).mp4" : lastComp, fallbackExt: "mp4")
-            let ts = int64Positive(item["BeginTime"]) ?? int64Positive(item["EndTime"])
+            let beginTs = int64Positive(item["BeginTime"])
+            let endTs = int64Positive(item["EndTime"])
+            let ts = beginTs ?? endTs
+            let printDur: Int? =
+                ModelBrowserHTTP.intValue(item["TotalTime"]).flatMap { $0 > 0 ? $0 : nil }
+                ?? ModelBrowserHTTP.intValue(item["PrintTime"]).flatMap { $0 > 0 ? $0 : nil }
+                ?? {
+                    if let b = beginTs, let e = endTs, e > b, (e - b) < 30 * 86400 {
+                        return Int(e - b)
+                    }
+                    return nil
+                }()
+            let rawThumb = ["Thumbnail", "PreviewUrl", "ThumbUrl"]
+                .compactMap { (item[$0] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            let thumbUrl: String? = rawThumb.flatMap { raw in
+                let lower = raw.lowercased()
+                if lower.hasPrefix("http://") || lower.hasPrefix("https://") { return raw }
+                guard !printerIp.isEmpty else { return nil }
+                return resolveCc1Url(ip: printerIp, rawUrl: raw)
+            }
             out.append(TimelapseVideo(
                 id: taskId,
                 title: cleanTitle,
                 filename: file,
                 remotePath: url,
+                printDurationSec: printDur,
                 timestampSec: ts,
+                thumbnailUrl: thumbUrl,
                 state: state,
                 canDelete: false
             ))
@@ -673,23 +745,46 @@ public enum LanTimelapse {
         return out.sorted { $0.filename > $1.filename }
     }
 
-    public static func parseMoonrakerTimelapses(_ json: [String: Any], root: String) -> [TimelapseVideo] {
+    public static func parseMoonrakerTimelapses(
+        _ json: [String: Any],
+        root: String,
+        baseUrl: String = ""
+    ) -> [TimelapseVideo] {
         guard let arr = json["result"] as? [[String: Any]] else { return [] }
+        let imageExts: Set<String> = ["jpg", "jpeg", "png", "webp"]
+        var sidecarThumbs: [String: String] = [:]
+        for item in arr {
+            let path = ((item["path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !path.isEmpty else { continue }
+            let ext = (path as NSString).pathExtension.lowercased()
+            if imageExts.contains(ext) {
+                sidecarThumbs[(path as NSString).deletingPathExtension] = path
+            }
+        }
         var out: [TimelapseVideo] = []
         for item in arr {
             let path = ((item["path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !path.isEmpty, isVideoFilename(path) else { continue }
             let size = int64Positive(item["size"])
             let modified = (item["modified"] as? NSNumber).flatMap { $0.doubleValue > 0 ? Int64($0.doubleValue) : nil }
+            let printDur = (item["print_duration"] as? NSNumber).flatMap { $0.doubleValue > 0 ? Int($0.doubleValue) : nil }
             let clean = (path as NSString).lastPathComponent
             let title = (clean as NSString).deletingPathExtension
+            let thumbUrl: String?
+            if let thumbPath = sidecarThumbs[(path as NSString).deletingPathExtension], !baseUrl.isEmpty {
+                thumbUrl = "\(baseUrl)/server/files/\(root)/\(encodePathSegments(thumbPath))"
+            } else {
+                thumbUrl = nil
+            }
             out.append(TimelapseVideo(
                 id: "\(root)/\(path)",
                 title: title.isEmpty ? clean : title,
                 filename: sanitizeLocalFilename(clean, fallbackExt: "mp4"),
                 remotePath: "\(root)/\(path)",
                 sizeBytes: size,
+                printDurationSec: printDur,
                 timestampSec: modified,
+                thumbnailUrl: thumbUrl,
                 state: .ready,
                 canDelete: true
             ))
@@ -697,7 +792,10 @@ public enum LanTimelapse {
         return out.sorted { ($0.timestampSec ?? 0) > ($1.timestampSec ?? 0) }
     }
 
-    public static func parseOctoPrintTimelapses(_ json: [String: Any]) -> [TimelapseVideo] {
+    public static func parseOctoPrintTimelapses(
+        _ json: [String: Any],
+        baseUrl: String = ""
+    ) -> [TimelapseVideo] {
         guard let arr = json["files"] as? [[String: Any]] else { return [] }
         var out: [TimelapseVideo] = []
         for item in arr {
@@ -705,6 +803,14 @@ public enum LanTimelapse {
             guard !name.isEmpty else { continue }
             let url = ((item["url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let bytes = int64Positive(item["bytes"])
+            let ts = int64Positive(item["timestamp"])
+            let rawThumb = ((item["thumbnail"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let thumbUrl: String? = rawThumb.isEmpty ? nil : {
+                let lower = rawThumb.lowercased()
+                if lower.hasPrefix("http://") || lower.hasPrefix("https://") { return rawThumb }
+                guard !baseUrl.isEmpty else { return nil }
+                return "\(baseUrl)\(rawThumb.hasPrefix("/") ? rawThumb : "/\(rawThumb)")"
+            }()
             let title = (name as NSString).deletingPathExtension
             out.append(TimelapseVideo(
                 id: name,
@@ -712,6 +818,8 @@ public enum LanTimelapse {
                 filename: sanitizeLocalFilename(name, fallbackExt: "mp4"),
                 remotePath: url.isEmpty ? "/downloads/timelapse/\(name)" : url,
                 sizeBytes: bytes,
+                timestampSec: ts,
+                thumbnailUrl: thumbUrl,
                 state: .ready,
                 canDelete: true
             ))

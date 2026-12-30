@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Light
 import androidx.compose.material.icons.filled.Pause
@@ -511,6 +512,7 @@ fun DeviceStatusScreen(
     val cameraOn by vm.cameraOn.collectAsStateWithLifecycle()
     val demoMode by vm.demoModeState.collectAsStateWithLifecycle()
     val nextPlate by vm.nextPlateAfterPrint.collectAsStateWithLifecycle()
+    val timelapseCapabilities by vm.timelapseCapabilities.collectAsStateWithLifecycle()
     val status = mon
     val errorColor = MaterialTheme.colorScheme.error
     val successColor = if (LocalIsDarkTheme.current) SuccessDark else SuccessLight
@@ -554,6 +556,10 @@ fun DeviceStatusScreen(
     var confirmPause by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
     var skipSheetOpen by remember { mutableStateOf(false) }
+    var timelapsesOpen by remember { mutableStateOf(false) }
+    if (timelapsesOpen) {
+        TimelapseVideosSheet(vm = vm, onDismiss = { timelapsesOpen = false })
+    }
     if (skipSheetOpen && status != null && status.canExcludeObjects) {
         SkipPartSheet(
             status = status,
@@ -1095,6 +1101,23 @@ fun DeviceStatusScreen(
             Spacer(Modifier.height(16.dp))
             }
             Spacer(Modifier.height(8.dp))
+            if (state == PrintJobState.COMPLETED && timelapseCapabilities.canList) {
+                BrandButton(
+                    text = stringResource(R.string.tl_view_timelapses),
+                    role = ButtonRole.Secondary,
+                    onClick = { timelapsesOpen = true },
+                    icon = {
+                        Icon(
+                            Icons.Filled.VideoLibrary,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 48.dp,
+                )
+                Spacer(Modifier.height(10.dp))
+            }
             when {
                 printMode && state?.isTerminal == true -> {
                     val next = nextPlate

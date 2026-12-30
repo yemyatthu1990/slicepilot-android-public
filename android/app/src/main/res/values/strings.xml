@@ -1406,4 +1406,12 @@
     <string name="tl_no_media_title">No media yet</string>
     <string name="tl_no_media_body">Take a photo from the printer camera, or download time-lapses from your Wi-Fi printer.</string>
     <string name="tl_browse_printer">Browse printer time-lapses</string>
+    <string name="tl_row_subtitle_cloud">Available in Wi-Fi (LAN) mode</string>
+    <string name="tl_cloud_only_title">Time-lapses require Wi-Fi (LAN) mode</string>
+    <string name="tl_cloud_only_body">Cloud connections do not expose time-lapse recordings. Connect your printer on local Wi-Fi (LAN) in Manage to record, browse, and download time-lapse videos.</string>
+    <string name="tl_print_duration">Print %1$s</string>
+    <string name="tl_view_timelapses">View time-lapses</string>
+    <string name="tl_notif_channel">Time-lapse downloads</string>
+    <string name="tl_notif_downloading">Downloading time-lapse</string>
+    <string name="tl_notif_downloaded">Time-lapse downloaded</string>
 </resources>

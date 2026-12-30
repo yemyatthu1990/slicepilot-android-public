@@ -1,11 +1,18 @@
 package world.yemyat.slicepilot.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -14,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -26,6 +34,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -43,18 +52,29 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Request
 import world.yemyat.slicepilot.R
 import world.yemyat.slicepilot.cloud.PrinterProtocol
+import world.yemyat.slicepilot.cloud.SharedHttpClient
 import world.yemyat.slicepilot.cloud.TimelapseVideo
 import world.yemyat.slicepilot.cloud.TimelapseVideoState
 import world.yemyat.slicepilot.ui.theme.BrandButton
@@ -64,7 +84,11 @@ import world.yemyat.slicepilot.ui.theme.ButtonSize
 import world.yemyat.slicepilot.ui.theme.LanternGold
 import world.yemyat.slicepilot.ui.theme.MossGreen
 import world.yemyat.slicepilot.ui.theme.Radius
+import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,8 +117,12 @@ fun TimelapseVideosSheet(
 
     LaunchedEffect(printer?.id, printer?.isLocal, printer?.ip) {
         vm.clearTimelapseMessage()
-        vm.refreshTimelapseVideos()
+        if (printer?.isLocal == true) {
+            vm.refreshTimelapseVideos()
+        }
     }
+
+    val thumbApiKey = remember(printer?.id, printer?.ip) { vm.timelapseThumbnailApiKey() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -120,14 +148,16 @@ fun TimelapseVideosSheet(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(
-                    onClick = { vm.refreshTimelapseVideos() },
-                    enabled = !loading && busyId == null,
-                ) {
-                    Icon(
-                        Icons.Filled.Refresh,
-                        contentDescription = stringResource(R.string.tl_refresh),
-                    )
+                if (!capabilities.cloudModeOnly) {
+                    IconButton(
+                        onClick = { vm.refreshTimelapseVideos() },
+                        enabled = !loading && busyId == null,
+                    ) {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.tl_refresh),
+                        )
+                    }
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(
@@ -170,6 +200,35 @@ fun TimelapseVideosSheet(
             }
 
             when {
+                capabilities.cloudModeOnly || printer?.isLocal == false -> {
+                    BrandCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Wifi,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(28.dp),
+                            )
+                            Text(
+                                stringResource(R.string.tl_cloud_only_title),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                stringResource(R.string.tl_cloud_only_body),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+
                 loading && videos.isEmpty() -> {
                     Box(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
@@ -242,9 +301,12 @@ fun TimelapseVideosSheet(
                         items(videos, key = { it.id }) { video ->
                             val isBusy = busyId == video.id
                             val anyBusy = busyId != null
-                            val isDownloaded = localFiles.containsKey(video.id)
+                            val localPath = localFiles[video.id]
+                            val isDownloaded = localPath != null
                             TimelapseVideoRow(
                                 video = video,
+                                localPath = localPath,
+                                thumbApiKey = thumbApiKey,
                                 isDownloaded = isDownloaded,
                                 isBusy = isBusy,
                                 anyBusy = anyBusy,
@@ -319,6 +381,8 @@ private fun TimelapseInfoBanner(text: String) {
 @Composable
 private fun TimelapseVideoRow(
     video: TimelapseVideo,
+    localPath: String?,
+    thumbApiKey: String,
     isDownloaded: Boolean,
     isBusy: Boolean,
     anyBusy: Boolean,
@@ -340,13 +404,15 @@ private fun TimelapseVideoRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    Icons.Filled.Movie,
-                    contentDescription = null,
-                    tint = if (isDownloaded) MossGreen else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+                VideoThumbnailBox(
+                    localPath = localPath,
+                    remoteThumbnailUrl = video.thumbnailUrl,
+                    apiKey = thumbApiKey,
+                    size = 52.dp,
+                    showPlayOverlay = isDownloaded,
+                    accentTint = if (isDownloaded) MossGreen else MaterialTheme.colorScheme.primary,
                 )
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         video.title,
                         fontSize = 14.sp,
@@ -354,10 +420,21 @@ private fun TimelapseVideoRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val dateTime = formatTimestamp(video.timestampSec)
+                    if (dateTime != null) {
+                        Text(
+                            dateTime,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     val meta =
                         listOfNotNull(
                             video.sizeBytes?.let { formatBytes(it) },
                             video.durationSec?.let { formatDuration(it) },
+                            video.printDurationSec?.let { stringResource(R.string.tl_print_duration, formatPrintDuration(it)) },
                             when {
                                 isDownloaded -> stringResource(R.string.tl_badge_downloaded)
                                 video.state == TimelapseVideoState.NEEDS_RENDER -> stringResource(R.string.tl_badge_needs_render)
@@ -486,4 +563,163 @@ private fun formatDuration(seconds: Int): String {
     val m = seconds / 60
     val s = seconds % 60
     return String.format(Locale.getDefault(), "%d:%02d", m, s)
+}
+
+private fun formatPrintDuration(seconds: Int): String {
+    val h = seconds / 3600
+    val m = (seconds % 3600) / 60
+    return when {
+        h > 0 && m > 0 -> "${h}h ${m}m"
+        h > 0 -> "${h}h"
+        m > 0 -> "${m}m"
+        else -> "${seconds}s"
+    }
+}
+
+private fun formatTimestamp(epochSec: Long?): String? {
+    // Ignore relative/uptime timestamps (e.g. unsynced printer clock near 1970).
+    if (epochSec == null || epochSec < 1_000_000_000L) return null
+    val millis = if (epochSec > 10_000_000_000L) epochSec else epochSec * 1000L
+    return runCatching {
+        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
+    }.getOrNull()
+}
+
+private object TimelapseThumbCache {
+    private val cache = LruCache<String, Bitmap>(24)
+    private val http by lazy {
+        SharedHttpClient.base.newBuilder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun get(key: String): Bitmap? = cache.get(key)
+
+    fun extractLocalFrame(path: String): Bitmap? {
+        cache.get(path)?.let { return it }
+        val file = File(path)
+        if (!file.exists() || file.length() == 0L) return null
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(path)
+            val raw =
+                retriever.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: return null
+            val scaled = scaleDown(raw, 240)
+            if (scaled !== raw) raw.recycle()
+            cache.put(path, scaled)
+            scaled
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    fun fetchRemoteThumbnail(url: String, apiKey: String): Bitmap? {
+        cache.get(url)?.let { return it }
+        return try {
+            val req =
+                Request.Builder()
+                    .url(url)
+                    .apply { if (apiKey.isNotBlank()) header("X-Api-Key", apiKey) }
+                    .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val bytes = resp.body?.bytes() ?: return null
+                if (bytes.isEmpty() || bytes.size > 2 * 1024 * 1024) return null
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                val maxSide = maxOf(opts.outWidth, opts.outHeight)
+                val sample = if (maxSide > 240) (maxSide / 240).coerceAtLeast(1) else 1
+                val decoded =
+                    BitmapFactory.decodeByteArray(
+                        bytes,
+                        0,
+                        bytes.size,
+                        BitmapFactory.Options().apply { inSampleSize = sample },
+                    ) ?: return null
+                cache.put(url, decoded)
+                decoded
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun scaleDown(src: Bitmap, maxDim: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        val max = maxOf(w, h)
+        if (max <= maxDim || w <= 0 || h <= 0) return src
+        val ratio = maxDim.toFloat() / max.toFloat()
+        return Bitmap.createScaledBitmap(src, (w * ratio).toInt().coerceAtLeast(1), (h * ratio).toInt().coerceAtLeast(1), true)
+    }
+}
+
+@Composable
+internal fun VideoThumbnailBox(
+    localPath: String? = null,
+    remoteThumbnailUrl: String? = null,
+    apiKey: String = "",
+    size: Dp = 60.dp,
+    showPlayOverlay: Boolean = true,
+    accentTint: Color = MaterialTheme.colorScheme.primary,
+) {
+    val thumb by produceState<Bitmap?>(
+        initialValue = localPath?.let { TimelapseThumbCache.get(it) } ?: remoteThumbnailUrl?.let { TimelapseThumbCache.get(it) },
+        key1 = localPath,
+        key2 = remoteThumbnailUrl,
+        key3 = apiKey,
+    ) {
+        value =
+            withContext(Dispatchers.IO) {
+                (localPath?.let { TimelapseThumbCache.extractLocalFrame(it) })
+                    ?: (remoteThumbnailUrl?.let { TimelapseThumbCache.fetchRemoteThumbnail(it, apiKey) })
+            }
+    }
+    Box(
+        modifier =
+            Modifier
+                .size(size)
+                .clip(RoundedCornerShape(Radius.sm))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bmp = thumb
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+            if (showPlayOverlay) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = stringResource(R.string.tl_play),
+                        modifier = Modifier.size(16.dp),
+                        tint = Color.White,
+                    )
+                }
+            }
+        } else {
+            Icon(
+                if (showPlayOverlay) Icons.Filled.PlayArrow else Icons.Filled.Movie,
+                contentDescription = if (showPlayOverlay) stringResource(R.string.tl_play) else null,
+                modifier = Modifier.size(if (showPlayOverlay) 26.dp else 22.dp),
+                tint = accentTint,
+            )
+        }
+    }
 }

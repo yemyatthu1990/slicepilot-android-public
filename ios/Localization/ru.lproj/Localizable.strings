@@ -1283,3 +1283,9 @@
 "Printer is busy. Wait for the print to finish before downloading." = "Принтер занят. Дождитесь окончания печати перед скачиванием.";
 "Video is unavailable — wait if a print is running, or it may have been deleted on the printer." = "Видео недоступно — дождитесь окончания печати, либо оно было удалено на принтере.";
 "Downloaded video was empty." = "Скачанное видео оказалось пустым.";
+
+"Available in Wi-Fi (LAN) mode" = "Доступно в режиме Wi-Fi (LAN)";
+"Time-lapses require Wi-Fi (LAN) mode" = "Для таймлапсов нужен режим Wi-Fi (LAN)";
+"Cloud connections do not expose time-lapse recordings. Connect your printer on local Wi-Fi (LAN) in Manage to record, browse, and download time-lapse videos." = "Облачное подключение не предоставляет доступ к записям таймлапсов. Подключите принтер по локальному Wi-Fi (LAN) в разделе «Управление», чтобы записывать, просматривать и скачивать таймлапсы.";
+"Print %@" = "Печать %@";
+"View time-lapses" = "Открыть таймлапсы";

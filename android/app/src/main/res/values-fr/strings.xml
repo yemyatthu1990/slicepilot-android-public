@@ -1406,4 +1406,12 @@
     <string name="tl_no_media_title">Aucun média</string>
     <string name="tl_no_media_body">Prenez une photo avec la caméra de l’imprimante ou téléchargez des time-lapses depuis votre imprimante Wi-Fi.</string>
     <string name="tl_browse_printer">Voir les time-lapses de l’imprimante</string>
+    <string name="tl_row_subtitle_cloud">Disponible en mode Wi-Fi (LAN)</string>
+    <string name="tl_cloud_only_title">Les time-lapses nécessitent le mode Wi-Fi (LAN)</string>
+    <string name="tl_cloud_only_body">Les connexions cloud ne donnent pas accès aux enregistrements time-lapse. Connectez votre imprimante en Wi-Fi local (LAN) dans Gérer pour enregistrer, parcourir et télécharger les vidéos time-lapse.</string>
+    <string name="tl_print_duration">Impression %1$s</string>
+    <string name="tl_view_timelapses">Voir les time-lapses</string>
+    <string name="tl_notif_channel">Téléchargements de time-lapses</string>
+    <string name="tl_notif_downloading">Téléchargement du time-lapse</string>
+    <string name="tl_notif_downloaded">Time-lapse téléchargé</string>
 </resources>

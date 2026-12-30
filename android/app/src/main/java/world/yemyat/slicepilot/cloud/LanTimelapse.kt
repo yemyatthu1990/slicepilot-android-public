@@ -42,8 +42,12 @@ data class TimelapseVideo(
     val remotePath: String,
     val sizeBytes: Long? = null,
     val durationSec: Int? = null,
-    /** Opaque ordering key (printer clocks may drift; sort newest-first). */
+    /** Print duration reported by the printer in seconds, if available. */
+    val printDurationSec: Int? = null,
+    /** Opaque ordering key / epoch seconds (printer clocks may drift; sort newest-first). */
     val timestampSec: Long? = null,
+    /** Optional HTTP thumbnail URL on the printer (e.g. Moonraker .jpg sidecar or CC2/CC1 preview). */
+    val thumbnailUrl: String? = null,
     val state: TimelapseVideoState = TimelapseVideoState.READY,
     val canDelete: Boolean = false,
 )
@@ -53,9 +57,14 @@ data class TimelapseCapabilities(
     val canList: Boolean = false,
     val canDownload: Boolean = false,
     val canDelete: Boolean = false,
+    /** True on non-demo cloud printers where time-lapses require switching to Wi-Fi (LAN) mode. */
+    val cloudModeOnly: Boolean = false,
 ) {
+    val canShowEntry: Boolean get() = canList || cloudModeOnly
+
     companion object {
         val NONE = TimelapseCapabilities()
+        val CLOUD_ONLY = TimelapseCapabilities(cloudModeOnly = true)
     }
 }
 
@@ -86,8 +95,11 @@ object LanTimelapse {
         model: String = "",
         moonrakerTimelapseSupported: Boolean = false,
         anycubicTimelapseSupported: Boolean? = null,
+        isCloudPrinter: Boolean = false,
     ): TimelapseCapabilities {
-        if (!isLocal || protocol == null) return TimelapseCapabilities.NONE
+        if (!isLocal || protocol == null) {
+            return if (isCloudPrinter) TimelapseCapabilities.CLOUD_ONLY else TimelapseCapabilities.NONE
+        }
         val isU1 = model.contains("Snapmaker U1", ignoreCase = true)
         return when (protocol) {
             PrinterProtocol.CC2_MQTT ->
@@ -233,7 +245,7 @@ object LanTimelapse {
                     if (obj.optString("task_id") == video.id) {
                         val st = obj.optInt("time_lapse_video_status", 0)
                         if (st == 2) {
-                            val parsed = parseCc2HistoryTimelapses(listReply).firstOrNull { it.id == video.id }
+                            val parsed = parseCc2HistoryTimelapses(listReply, printer.ip, token).firstOrNull { it.id == video.id }
                             if (parsed != null) return@withContext CloudResult.Ok(parsed)
                         } else if (st == 3 || st == 0) {
                             return@withContext CloudResult.Err(AppStrings.get(R.string.tl_err_no_raw_frames))
@@ -422,7 +434,7 @@ object LanTimelapse {
                 cc2Monitor = cc2Monitor,
                 timeoutMs = 10_000L,
             ) ?: return CloudResult.Err(AppStrings.get(R.string.lan_err_no_response))
-        return CloudResult.Ok(parseCc2HistoryTimelapses(reply))
+        return CloudResult.Ok(parseCc2HistoryTimelapses(reply, printer.ip, token))
     }
 
     private suspend fun cc2Rpc(
@@ -537,7 +549,7 @@ object LanTimelapse {
                     cmd = LanPrintMonitorCC1.CMD_GET_HISTORY_DETAIL,
                     data = JSONObject().put("Id", reqArr),
                 ) ?: continue
-            collected.addAll(parseCc1HistoryTimelapses(detail))
+            collected.addAll(parseCc1HistoryTimelapses(detail, printer.ip))
         }
         return CloudResult.Ok(collected.sortedByDescending { it.timestampSec ?: 0L })
     }
@@ -575,7 +587,7 @@ object LanTimelapse {
                 httpClient.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
                         val json = JSONObject(resp.body?.string().orEmpty())
-                        val parsed = parseMoonrakerTimelapses(json, root)
+                        val parsed = parseMoonrakerTimelapses(json, root, base)
                         if (parsed.isNotEmpty() || root == roots.last()) {
                             return CloudResult.Ok(parsed)
                         }
@@ -615,7 +627,7 @@ object LanTimelapse {
                     return CloudResult.Err("HTTP ${resp.code}")
                 }
                 val json = JSONObject(resp.body?.string().orEmpty())
-                CloudResult.Ok(parseOctoPrintTimelapses(json))
+                CloudResult.Ok(parseOctoPrintTimelapses(json, base))
             }
         } catch (e: Exception) {
             CloudResult.Err(LanPrintManager.friendlyLanError(printer.ip, e.message ?: e.javaClass.simpleName))
@@ -634,7 +646,11 @@ object LanTimelapse {
      * Parse CC2 method `1036` response (`result.history_task_list[]`).
      * `time_lapse_video_status`: 0 = none, 1 = raw frames (`picture/...`), 2 = rendered MP4 (`video/...mp4`), 3 = absent.
      */
-    internal fun parseCc2HistoryTimelapses(reply: JSONObject): List<TimelapseVideo> {
+    internal fun parseCc2HistoryTimelapses(
+        reply: JSONObject,
+        printerIp: String = "",
+        token: String = LanPrintManager.CC2_DEFAULT_TOKEN,
+    ): List<TimelapseVideo> {
         val list = reply.optJSONObject("result")?.optJSONArray("history_task_list") ?: return emptyList()
         val out = mutableListOf<TimelapseVideo>()
         for (i in 0 until list.length()) {
@@ -653,8 +669,32 @@ object LanTimelapse {
             val file = sanitizeLocalFilename(if (url.endsWith(".mp4", ignoreCase = true)) url else "$title.mp4", "mp4")
             val size = item.optLong("time_lapse_video_size", 0L).takeIf { it > 0L }
             val dur = item.optInt("time_lapse_video_duration", 0).takeIf { it > 0 }
-            val ts = item.optLong("begin_time", 0L).takeIf { it > 0L }
-                ?: item.optLong("end_time", 0L).takeIf { it > 0L }
+            val beginTs = item.optLong("begin_time", 0L).takeIf { it > 0L }
+            val endTs = item.optLong("end_time", 0L).takeIf { it > 0L }
+            val ts = beginTs ?: endTs
+            val printDur =
+                item.optInt("print_time", 0).takeIf { it > 0 }
+                    ?: item.optInt("total_time", 0).takeIf { it > 0 }
+                    ?: item.optInt("cost_time", 0).takeIf { it > 0 }
+                    ?: item.optInt("duration", 0).takeIf { it > 0 }
+                    ?: if (beginTs != null && endTs != null && endTs > beginTs && (endTs - beginTs) < 30L * 86400L) {
+                        (endTs - beginTs).toInt()
+                    } else {
+                        null
+                    }
+            val rawThumb =
+                listOf("thumbnail", "thumbnail_url", "thumb_url", "preview_url", "pic_url", "image_url")
+                    .firstNotNullOfOrNull { k -> item.optString(k, "").trim().takeIf { it.isNotEmpty() } }
+            val thumbUrl =
+                rawThumb?.let { raw ->
+                    when {
+                        raw.startsWith("http://", true) || raw.startsWith("https://", true) -> raw
+                        printerIp.isNotBlank() && raw.startsWith("/") -> "http://$printerIp$raw"
+                        printerIp.isNotBlank() ->
+                            "http://$printerIp/download?X-Token=${percentEncodeRfc3986(token)}&file_name=${percentEncodeRfc3986(raw)}"
+                        else -> null
+                    }
+                }
             out.add(
                 TimelapseVideo(
                     id = taskId,
@@ -663,7 +703,9 @@ object LanTimelapse {
                     remotePath = url,
                     sizeBytes = size,
                     durationSec = dur,
+                    printDurationSec = printDur,
                     timestampSec = ts,
+                    thumbnailUrl = thumbUrl,
                     state = state,
                     canDelete = false,
                 ),
@@ -676,7 +718,10 @@ object LanTimelapse {
      * Parse CC1 SDCP `Cmd 321` inner `Data` (`HistoryDetailList[]`).
      * `TimeLapseVideoStatus`: 0 = not shot, 1 = exists, 2 = deleted, 3 = generating, 4 = failed.
      */
-    internal fun parseCc1HistoryTimelapses(detailData: JSONObject): List<TimelapseVideo> {
+    internal fun parseCc1HistoryTimelapses(
+        detailData: JSONObject,
+        printerIp: String = "",
+    ): List<TimelapseVideo> {
         val list = detailData.optJSONArray("HistoryDetailList") ?: return emptyList()
         val out = mutableListOf<TimelapseVideo>()
         for (i in 0 until list.length()) {
@@ -693,15 +738,35 @@ object LanTimelapse {
             val taskName = item.optString("TaskName", "").ifBlank { url.substringAfterLast('/') }
             val title = taskName.removeSuffix(".gcode").removeSuffix(".GCODE").ifBlank { taskName }
             val file = sanitizeLocalFilename(url.substringAfterLast('/').ifBlank { "$title.mp4" }, "mp4")
-            val ts = item.optLong("BeginTime", 0L).takeIf { it > 0L }
-                ?: item.optLong("EndTime", 0L).takeIf { it > 0L }
+            val beginTs = item.optLong("BeginTime", 0L).takeIf { it > 0L }
+            val endTs = item.optLong("EndTime", 0L).takeIf { it > 0L }
+            val ts = beginTs ?: endTs
+            val printDur =
+                item.optInt("TotalTime", 0).takeIf { it > 0 }
+                    ?: item.optInt("PrintTime", 0).takeIf { it > 0 }
+                    ?: if (beginTs != null && endTs != null && endTs > beginTs && (endTs - beginTs) < 30L * 86400L) {
+                        (endTs - beginTs).toInt()
+                    } else {
+                        null
+                    }
+            val rawThumb =
+                listOf("Thumbnail", "PreviewUrl", "ThumbUrl")
+                    .firstNotNullOfOrNull { k -> item.optString(k, "").trim().takeIf { it.isNotEmpty() } }
+            val thumbUrl =
+                rawThumb?.let { raw ->
+                    if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw
+                    else if (printerIp.isNotBlank()) resolveCc1Url(printerIp, raw)
+                    else null
+                }
             out.add(
                 TimelapseVideo(
                     id = taskId,
                     title = title,
                     filename = file,
                     remotePath = url,
+                    printDurationSec = printDur,
                     timestampSec = ts,
+                    thumbnailUrl = thumbUrl,
                     state = state,
                     canDelete = false,
                 ),
@@ -748,9 +813,24 @@ object LanTimelapse {
         return out.sortedByDescending { it.filename }
     }
 
-    /** Parse Moonraker `/server/files/list?root=<root>` response (`result[]`). */
-    internal fun parseMoonrakerTimelapses(json: JSONObject, root: String): List<TimelapseVideo> {
+    /** Parse Moonraker `/server/files/list?root=<root>` response (`result[]`), matching `.jpg`/`.png` sidecar thumbnails. */
+    internal fun parseMoonrakerTimelapses(
+        json: JSONObject,
+        root: String,
+        baseUrl: String = "",
+    ): List<TimelapseVideo> {
         val arr = json.optJSONArray("result") ?: return emptyList()
+        val imageExts = setOf("jpg", "jpeg", "png", "webp")
+        val sidecarThumbs = mutableMapOf<String, String>()
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val path = item.optString("path", "").trim()
+            if (path.isEmpty()) continue
+            val ext = path.substringAfterLast('.', "").lowercase()
+            if (ext in imageExts) {
+                sidecarThumbs[path.substringBeforeLast('.')] = path
+            }
+        }
         val out = mutableListOf<TimelapseVideo>()
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
@@ -758,8 +838,16 @@ object LanTimelapse {
             if (path.isEmpty() || !isVideoFilename(path)) continue
             val size = item.optLong("size", 0L).takeIf { it > 0L }
             val modified = item.optDouble("modified", 0.0).takeIf { it > 0.0 }?.toLong()
+            val printDur = item.optDouble("print_duration", 0.0).takeIf { it > 0.0 }?.toInt()
             val cleanName = path.substringAfterLast('/')
             val title = cleanName.substringBeforeLast('.')
+            val thumbPath = sidecarThumbs[path.substringBeforeLast('.')]
+            val thumbUrl =
+                if (thumbPath != null && baseUrl.isNotBlank()) {
+                    "$baseUrl/server/files/$root/${encodePathSegments(thumbPath)}"
+                } else {
+                    null
+                }
             out.add(
                 TimelapseVideo(
                     id = "$root/$path",
@@ -767,7 +855,9 @@ object LanTimelapse {
                     filename = sanitizeLocalFilename(cleanName, "mp4"),
                     remotePath = "$root/$path",
                     sizeBytes = size,
+                    printDurationSec = printDur,
                     timestampSec = modified,
+                    thumbnailUrl = thumbUrl,
                     state = TimelapseVideoState.READY,
                     canDelete = true,
                 ),
@@ -777,7 +867,10 @@ object LanTimelapse {
     }
 
     /** Parse OctoPrint `GET /api/timelapse` response (`files[]`). */
-    internal fun parseOctoPrintTimelapses(json: JSONObject): List<TimelapseVideo> {
+    internal fun parseOctoPrintTimelapses(
+        json: JSONObject,
+        baseUrl: String = "",
+    ): List<TimelapseVideo> {
         val arr = json.optJSONArray("files") ?: return emptyList()
         val out = mutableListOf<TimelapseVideo>()
         for (i in 0 until arr.length()) {
@@ -786,6 +879,14 @@ object LanTimelapse {
             if (name.isEmpty()) continue
             val url = item.optString("url", "").trim().ifBlank { "/downloads/timelapse/$name" }
             val bytes = item.optLong("bytes", 0L).takeIf { it > 0L }
+            val ts = item.optLong("timestamp", 0L).takeIf { it > 0L }
+            val rawThumb = item.optString("thumbnail", "").trim().takeIf { it.isNotEmpty() }
+            val thumbUrl =
+                rawThumb?.let { raw ->
+                    if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw
+                    else if (baseUrl.isNotBlank()) "$baseUrl${if (raw.startsWith("/")) raw else "/$raw"}"
+                    else null
+                }
             val title = name.substringBeforeLast('.')
             out.add(
                 TimelapseVideo(
@@ -794,6 +895,8 @@ object LanTimelapse {
                     filename = sanitizeLocalFilename(name, "mp4"),
                     remotePath = url,
                     sizeBytes = bytes,
+                    timestampSec = ts,
+                    thumbnailUrl = thumbUrl,
                     state = TimelapseVideoState.READY,
                     canDelete = true,
                 ),

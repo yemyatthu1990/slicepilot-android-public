@@ -1283,3 +1283,9 @@
 "Printer is busy. Wait for the print to finish before downloading." = "Printer is busy. Wait for the print to finish before downloading.";
 "Video is unavailable — wait if a print is running, or it may have been deleted on the printer." = "Video is unavailable — wait if a print is running, or it may have been deleted on the printer.";
 "Downloaded video was empty." = "Downloaded video was empty.";
+
+"Available in Wi-Fi (LAN) mode" = "Available in Wi-Fi (LAN) mode";
+"Time-lapses require Wi-Fi (LAN) mode" = "Time-lapses require Wi-Fi (LAN) mode";
+"Cloud connections do not expose time-lapse recordings. Connect your printer on local Wi-Fi (LAN) in Manage to record, browse, and download time-lapse videos." = "Cloud connections do not expose time-lapse recordings. Connect your printer on local Wi-Fi (LAN) in Manage to record, browse, and download time-lapse videos.";
+"Print %@" = "Print %@";
+"View time-lapses" = "View time-lapses";
