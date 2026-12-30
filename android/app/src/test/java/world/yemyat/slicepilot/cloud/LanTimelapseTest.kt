@@ -23,6 +23,19 @@ class LanTimelapseTest {
         assertFalse(cap.canList)
         assertFalse(cap.canDownload)
         assertFalse(cap.canDelete)
+        assertFalse(cap.cloudModeOnly)
+        assertFalse(cap.canShowEntry)
+
+        val cloudCap = LanTimelapse.capabilitiesFor(
+            protocol = null,
+            isLocal = false,
+            model = "Centauri Carbon 2",
+            isCloudPrinter = true,
+        )
+        assertFalse(cloudCap.canRecord)
+        assertFalse(cloudCap.canList)
+        assertTrue(cloudCap.cloudModeOnly)
+        assertTrue(cloudCap.canShowEntry)
     }
 
     @Test
@@ -110,10 +123,12 @@ class LanTimelapseTest {
                             .put("task_id", "t2")
                             .put("task_name", "vase.gcode")
                             .put("begin_time", 300L)
+                            .put("end_time", 4779L)
                             .put("time_lapse_video_status", 2)
                             .put("time_lapse_video_url", "video/vase20261230.mp4")
                             .put("time_lapse_video_size", 4_200_000L)
-                            .put("time_lapse_video_duration", 24),
+                            .put("time_lapse_video_duration", 24)
+                            .put("thumbnail_url", "http://192.168.1.50/thumb/vase.png"),
                     )
                     .put(
                         JSONObject()
@@ -132,6 +147,8 @@ class LanTimelapseTest {
         assertEquals("video/vase20261230.mp4", parsed[0].remotePath)
         assertEquals(4_200_000L, parsed[0].sizeBytes)
         assertEquals(24, parsed[0].durationSec)
+        assertEquals(4479, parsed[0].printDurationSec)
+        assertEquals("http://192.168.1.50/thumb/vase.png", parsed[0].thumbnailUrl)
         assertFalse(parsed[0].canDelete)
 
         assertEquals("t1", parsed[1].id)
@@ -197,12 +214,14 @@ class LanTimelapseTest {
         val mr = JSONObject().put(
             "result",
             JSONArray()
-                .put(JSONObject().put("path", "timelapse_cube.mp4").put("size", 2048000L).put("modified", 1700000100.5))
+                .put(JSONObject().put("path", "timelapse_cube.mp4").put("size", 2048000L).put("modified", 1700000100.5).put("print_duration", 3660.0))
                 .put(JSONObject().put("path", "timelapse_cube.jpg").put("size", 12000L).put("modified", 1700000100.5)),
         )
-        val mrList = LanTimelapse.parseMoonrakerTimelapses(mr, "timelapse")
+        val mrList = LanTimelapse.parseMoonrakerTimelapses(mr, "timelapse", baseUrl = "http://192.168.1.88:7125")
         assertEquals(1, mrList.size)
         assertEquals("timelapse/timelapse_cube.mp4", mrList[0].remotePath)
+        assertEquals(3660, mrList[0].printDurationSec)
+        assertEquals("http://192.168.1.88:7125/server/files/timelapse/timelapse_cube.jpg", mrList[0].thumbnailUrl)
 
         val octo = JSONObject().put(
             "files",

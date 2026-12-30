@@ -1256,21 +1256,11 @@ private fun CameraPhotos(
                             onShare = { vm.shareSavedTimelapse(video) },
                             onDelete = { confirmDeleteVideo = video },
                             leading = {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .size(60.dp)
-                                            .clip(RoundedCornerShape(Radius.sm))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        Icons.Filled.PlayArrow,
-                                        contentDescription = stringResource(R.string.tl_play),
-                                        modifier = Modifier.size(28.dp),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
+                                VideoThumbnailBox(
+                                    localPath = video.path,
+                                    size = 60.dp,
+                                    showPlayOverlay = true,
+                                )
                             },
                         )
                     }

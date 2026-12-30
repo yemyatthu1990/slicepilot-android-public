@@ -1438,4 +1438,12 @@
     <string name="tl_no_media_title">Медиафайлов пока нет</string>
     <string name="tl_no_media_body">Сделайте фото с камеры принтера или скачайте таймлапсы с Wi-Fi-принтера.</string>
     <string name="tl_browse_printer">Таймлапсы на принтере</string>
+    <string name="tl_row_subtitle_cloud">Доступно в режиме Wi-Fi (LAN)</string>
+    <string name="tl_cloud_only_title">Для таймлапсов нужен режим Wi-Fi (LAN)</string>
+    <string name="tl_cloud_only_body">Облачное подключение не предоставляет доступ к записям таймлапсов. Подключите принтер по локальному Wi-Fi (LAN) в разделе «Управление», чтобы записывать, просматривать и скачивать таймлапсы.</string>
+    <string name="tl_print_duration">Печать %1$s</string>
+    <string name="tl_view_timelapses">Открыть таймлапсы</string>
+    <string name="tl_notif_channel">Загрузки таймлапсов</string>
+    <string name="tl_notif_downloading">Скачивание таймлапса</string>
+    <string name="tl_notif_downloaded">Таймлапс скачан</string>
 </resources>

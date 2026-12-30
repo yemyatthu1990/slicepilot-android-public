@@ -61,7 +61,8 @@ struct PrinterView: View {
                                         vm: vm,
                                         printer: printer,
                                         status: vm.printStatus,
-                                        filament: vm.filament(for: printer)
+                                        filament: vm.filament(for: printer),
+                                        onTimelapses: { timelapsesOpen = true }
                                     )
                                     if showBambuAuthControlHint {
                                         BambuAuthControlNotice(onManage: onOpenConnect)
@@ -92,7 +93,8 @@ struct PrinterView: View {
                                 vm: vm,
                                 printer: printer,
                                 status: vm.printStatus,
-                                filament: vm.filament(for: printer)
+                                filament: vm.filament(for: printer),
+                                onTimelapses: { timelapsesOpen = true }
                             )
                             if showBambuAuthControlHint {
                                 BambuAuthControlNotice(onManage: onOpenConnect)
@@ -233,6 +235,7 @@ private struct PrinterHero: View {
     /// Compose resolves the filament with `remember(printer, filaments)` over the id/serial/ip keys;
     /// `PrinterViewModel.filament(for:)` is that lookup, ported.
     let filament: FilamentInfo?
+    var onTimelapses: () -> Void = {}
 
     @Environment(\.appColorScheme) private var colors
 
@@ -313,6 +316,16 @@ private struct PrinterHero: View {
             // Compose: `status?.let { if (it.printing) PrinterJobActions(vm = vm, status = it) }`.
             if let status = status, status.printing {
                 PrinterJobActions(vm: vm, status: status)
+            }
+            if jobState == .completed && vm.timelapseCapabilities.canList {
+                BrandButton(
+                    text: String(localized: "View time-lapses"),
+                    onClick: onTimelapses,
+                    role: .Secondary,
+                    icon: "film.stack",
+                    height: ButtonSize.Small,
+                    fullWidth: true
+                )
             }
         }
     }
@@ -545,13 +558,15 @@ private struct SetupCard: View {
                 subtitle: String(localized: "Pause · light · temps · fans"),
                 onClick: onControls
             )
-            if vm.timelapseCapabilities.canList {
+            if vm.timelapseCapabilities.canShowEntry {
                 SettingsRow(
                     icon: "film.stack",
                     title: String(localized: "Time-lapses"),
-                    subtitle: vm.timelapseCapabilities.canDownload
-                        ? String(localized: "View and download recorded videos")
-                        : String(localized: "View recorded videos on printer"),
+                    subtitle: vm.timelapseCapabilities.cloudModeOnly
+                        ? String(localized: "Available in Wi-Fi (LAN) mode")
+                        : (vm.timelapseCapabilities.canDownload
+                            ? String(localized: "View and download recorded videos")
+                            : String(localized: "View recorded videos on printer")),
                     onClick: onTimelapses
                 )
             }

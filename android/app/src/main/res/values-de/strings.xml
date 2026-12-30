@@ -1406,4 +1406,12 @@
     <string name="tl_no_media_title">Noch keine Medien</string>
     <string name="tl_no_media_body">Mach ein Foto mit der Druckerkamera oder lade Zeitraffer von deinem WLAN-Drucker herunter.</string>
     <string name="tl_browse_printer">Zeitraffer vom Drucker</string>
+    <string name="tl_row_subtitle_cloud">Im WLAN-(LAN-)Modus verfügbar</string>
+    <string name="tl_cloud_only_title">Zeitraffer erfordern den WLAN-(LAN-)Modus</string>
+    <string name="tl_cloud_only_body">Cloud-Verbindungen bieten keinen Zugriff auf Zeitrafferaufnahmen. Verbinde deinen Drucker unter Verwalten über lokales WLAN (LAN), um Zeitraffer aufzunehmen, anzusehen und herunterzuladen.</string>
+    <string name="tl_print_duration">Druck %1$s</string>
+    <string name="tl_view_timelapses">Zeitraffer ansehen</string>
+    <string name="tl_notif_channel">Zeitraffer-Downloads</string>
+    <string name="tl_notif_downloading">Zeitraffer wird heruntergeladen</string>
+    <string name="tl_notif_downloaded">Zeitraffer heruntergeladen</string>
 </resources>

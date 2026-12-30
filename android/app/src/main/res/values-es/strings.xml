@@ -1406,4 +1406,12 @@
     <string name="tl_no_media_title">Aún no hay archivos multimedia</string>
     <string name="tl_no_media_body">Haz una foto con la cámara de la impresora o descarga timelapses de tu impresora Wi-Fi.</string>
     <string name="tl_browse_printer">Ver timelapses de la impresora</string>
+    <string name="tl_row_subtitle_cloud">Disponible en modo Wi-Fi (LAN)</string>
+    <string name="tl_cloud_only_title">Los timelapses requieren modo Wi-Fi (LAN)</string>
+    <string name="tl_cloud_only_body">Las conexiones en la nube no exponen las grabaciones timelapse. Conecta tu impresora por Wi-Fi local (LAN) en Gestionar para grabar, explorar y descargar vídeos timelapse.</string>
+    <string name="tl_print_duration">Impresión %1$s</string>
+    <string name="tl_view_timelapses">Ver timelapses</string>
+    <string name="tl_notif_channel">Descargas de timelapse</string>
+    <string name="tl_notif_downloading">Descargando timelapse</string>
+    <string name="tl_notif_downloaded">Timelapse descargado</string>
 </resources>

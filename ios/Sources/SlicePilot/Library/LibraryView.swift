@@ -761,14 +761,11 @@ private struct SavedTimelapseRow: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.md, style: .circular)
         HStack(spacing: 12) {
-            ZStack {
-                Image(systemName: "play.fill")
-                    .font(.system(size: 22))
-                    .foregroundStyle(colors.primary)
-            }
-            .frame(width: 60, height: 60)
-            .background(colors.surfaceVariant)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .circular))
+            VideoThumbnailTile(
+                localURL: video.url,
+                size: 60,
+                showPlayOverlay: true
+            )
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(video.title)

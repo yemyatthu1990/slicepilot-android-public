@@ -32,6 +32,7 @@ import world.yemyat.slicepilot.AppStrings
 import world.yemyat.slicepilot.BuildConfig
 import world.yemyat.slicepilot.NativeLib
 import world.yemyat.slicepilot.PrintForegroundService
+import world.yemyat.slicepilot.TimelapseDownloadService
 import world.yemyat.slicepilot.R
 import world.yemyat.slicepilot.SliceForegroundService
 import world.yemyat.slicepilot.SliceTransform
@@ -4501,17 +4502,30 @@ class AppViewModel(
     val timelapseCapabilities: StateFlow<TimelapseCapabilities> =
         combine(
             _selectedPrinter,
+            _demoMode,
             lanPrintMonitorMoonraker.timelapseSupported,
             lanPrintMonitorAnycubic.timelapseSupported,
-        ) { printer, moonrakerTl, anycubicTl ->
+        ) { printer, demo, moonrakerTl, anycubicTl ->
             LanTimelapse.capabilitiesFor(
                 protocol = printer?.lanPrinter?.protocol,
                 isLocal = printer?.isLocal == true,
                 model = printer?.model.orEmpty(),
                 moonrakerTimelapseSupported = moonrakerTl,
                 anycubicTimelapseSupported = anycubicTl,
+                isCloudPrinter = printer != null && !printer.isLocal && !demo,
             )
         }.stateIn(viewModelScope, SharingStarted.Eagerly, TimelapseCapabilities.NONE)
+
+    fun timelapseThumbnailApiKey(): String {
+        val sp = _selectedPrinter.value ?: return ""
+        val lanTarget = sp.lanPrinter ?: _selectedLanPrinter.value ?: return ""
+        return when (lanTarget.protocol) {
+            world.yemyat.slicepilot.cloud.PrinterProtocol.MOONRAKER,
+            world.yemyat.slicepilot.cloud.PrinterProtocol.OCTOPRINT,
+            -> storedAccessCode(lanTarget)
+            else -> ""
+        }
+    }
 
     private val _timelapseVideos = MutableStateFlow<List<TimelapseVideo>>(emptyList())
     val timelapseVideos: StateFlow<List<TimelapseVideo>> = _timelapseVideos.asStateFlow()
@@ -4679,30 +4693,50 @@ class AppViewModel(
         _timelapseBusyId.value = video.id
         _timelapseDownloadProgress.value = 0f
         _timelapseMessage.value = null
+        TimelapseDownloadService.start(context, video.title)
         viewModelScope.launch {
-            val res =
-                LanTimelapse.downloadVideo(
-                    printer = lanTarget,
-                    accessCode = accessCode,
-                    video = video,
-                    destFile = dest,
-                    onProgress = { read, total ->
-                        _timelapseDownloadProgress.value =
-                            if (total != null && total > 0L) (read.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                            else null
-                    },
-                )
-            _timelapseBusyId.value = null
-            _timelapseDownloadProgress.value = null
-            when (res) {
-                is CloudResult.Ok -> {
-                    _timelapseLocalFiles.update { it + (video.id to res.value.absolutePath) }
-                    _timelapseMessage.value = AppStrings.get(R.string.tl_msg_downloaded)
-                    refreshSavedTimelapses()
+            var lastNotifMs = 0L
+            var lastNotifPct = -1
+            try {
+                val res =
+                    LanTimelapse.downloadVideo(
+                        printer = lanTarget,
+                        accessCode = accessCode,
+                        video = video,
+                        destFile = dest,
+                        onProgress = { read, total ->
+                            val frac =
+                                if (total != null && total > 0L) (read.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                else null
+                            _timelapseDownloadProgress.value = frac
+                            val pct = frac?.let { (it * 100f).toInt().coerceIn(0, 100) }
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now - lastNotifMs >= 400L || (pct != null && pct != lastNotifPct && pct - lastNotifPct >= 3)) {
+                                lastNotifMs = now
+                                if (pct != null) lastNotifPct = pct
+                                TimelapseDownloadService.progress(context, video.title, pct)
+                            }
+                        },
+                    )
+                _timelapseBusyId.value = null
+                _timelapseDownloadProgress.value = null
+                when (res) {
+                    is CloudResult.Ok -> {
+                        TimelapseDownloadService.finish(context, video.title)
+                        _timelapseLocalFiles.update { it + (video.id to res.value.absolutePath) }
+                        _timelapseMessage.value = AppStrings.get(R.string.tl_msg_downloaded)
+                        refreshSavedTimelapses()
+                    }
+                    is CloudResult.Err -> {
+                        TimelapseDownloadService.clear(context)
+                        _timelapseMessage.value = res.message
+                    }
                 }
-                is CloudResult.Err -> {
-                    _timelapseMessage.value = res.message
-                }
+            } catch (t: Throwable) {
+                TimelapseDownloadService.clear(context)
+                _timelapseBusyId.value = null
+                _timelapseDownloadProgress.value = null
+                throw t
             }
         }
     }

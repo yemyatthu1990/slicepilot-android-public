@@ -176,6 +176,11 @@
             android:foregroundServiceType="dataSync"
             android:stopWithTask="false" />
         <service
+            android:name=".TimelapseDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            android:stopWithTask="false" />
+        <service
             android:name=".SignInForegroundService"
             android:exported="false"
             android:foregroundServiceType="shortService" />

@@ -74,6 +74,7 @@ struct PrintMonitorView: View {
     @State private var sendComplete: Bool
     @State private var sendError: String? = nil
     @State private var skipSheetOpen: Bool = false
+    @State private var timelapsesOpen: Bool = false
     @State private var pulse: Bool = false
 
     private let steps = [
@@ -409,6 +410,9 @@ struct PrintMonitorView: View {
             .onDisappear {
                 printerVM.releaseCamera(.printMonitor)
             }
+            .sheet(isPresented: $timelapsesOpen) {
+                TimelapseVideosSheet(vm: printerVM, onDismiss: { timelapsesOpen = false })
+            }
         }
     }
 
@@ -473,6 +477,17 @@ struct PrintMonitorView: View {
 
                 if status.printing {
                     PrinterJobActions(vm: printerVM, status: status)
+                }
+
+                if status.state == .completed && printerVM.timelapseCapabilities.canList {
+                    BrandButton(
+                        text: String(localized: "View time-lapses"),
+                        onClick: { timelapsesOpen = true },
+                        role: .Secondary,
+                        icon: "film.stack",
+                        height: ButtonSize.Small,
+                        fullWidth: true
+                    )
                 }
 
                 if status.canExcludeObjects {

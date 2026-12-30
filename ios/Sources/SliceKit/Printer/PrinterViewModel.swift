@@ -128,6 +128,7 @@ public final class PrinterViewModel: ObservableObject {
     private var moonrakerTimelapseSupported: Bool = false
     private var anycubicTimelapseSupported: Bool? = nil
     private var timelapsePrinterId: String? = nil
+    private var timelapseBgTask: UIBackgroundTaskIdentifier = .invalid
 
     public init(cloudClient: ElegooCloudClient = .shared, bambuCloud: BambuCloudClient = .shared) {
         self.cloudClient = cloudClient
@@ -227,8 +228,19 @@ public final class PrinterViewModel: ObservableObject {
             isLocal: printer.isLocal,
             model: printer.model,
             moonrakerTimelapseSupported: moonrakerTimelapseSupported,
-            anycubicTimelapseSupported: anycubicTimelapseSupported
+            anycubicTimelapseSupported: anycubicTimelapseSupported,
+            isCloudPrinter: !printer.isLocal
         )
+    }
+
+    public func timelapseThumbnailApiKey() -> String {
+        guard let printer = selectedPrinter, printer.isLocal else { return "" }
+        switch printer.localProtocol {
+        case .moonraker, .octoprint:
+            return printer.apiKey
+        default:
+            return ""
+        }
     }
 
     public static func timelapseStorageRoot() -> URL {
@@ -326,13 +338,27 @@ public final class PrinterViewModel: ObservableObject {
         }
     }
 
+    private func endTimelapseBackgroundTask() {
+        if timelapseBgTask != .invalid {
+            UIApplication.shared.endBackgroundTask(timelapseBgTask)
+            timelapseBgTask = .invalid
+        }
+    }
+
     public func downloadTimelapseVideo(_ video: TimelapseVideo) {
         guard let printer = selectedPrinter, printer.isLocal, timelapseBusyId == nil else { return }
         let dest = timelapseCacheURL(printerId: printer.id, video: video)
         timelapseBusyId = video.id
         timelapseDownloadProgress = 0
         timelapseMessage = nil
+        endTimelapseBackgroundTask()
+        timelapseBgTask = UIApplication.shared.beginBackgroundTask(withName: "TimelapseDownload") { [weak self] in
+            Task { @MainActor in
+                self?.endTimelapseBackgroundTask()
+            }
+        }
         Task { [weak self] in
+            defer { self?.endTimelapseBackgroundTask() }
             do {
                 let savedURL = try await LanTimelapse.downloadVideo(
                     printer: printer,

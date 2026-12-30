@@ -1,9 +1,114 @@
+import AVFoundation
 import AVKit
 import SliceKit
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
 #endif
+
+@MainActor
+private enum TimelapseThumbCache {
+    static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 24
+        return c
+    }()
+
+    static func load(localURL: URL?, remoteURL: String?, apiKey: String) async -> UIImage? {
+        let key = ((localURL?.path ?? "") + "|" + (remoteURL ?? "")) as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        let image: UIImage? = await Task.detached(priority: .utility) {
+            if let localURL, FileManager.default.fileExists(atPath: localURL.path),
+               let img = Self.extractLocalFrame(localURL)
+            {
+                return img
+            }
+            if let remoteURL, !remoteURL.isEmpty, let url = URL(string: remoteURL),
+               let img = await Self.fetchRemoteImage(url: url, apiKey: apiKey)
+            {
+                return img
+            }
+            return nil
+        }.value
+        if let image {
+            cache.setObject(image, forKey: key)
+        }
+        return image
+    }
+
+    private nonisolated static func extractLocalFrame(_ url: URL) -> UIImage? {
+        let asset = AVURLAsset(url: url)
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 240, height: 240)
+        let times = [CMTime(seconds: 0.5, preferredTimescale: 600), .zero]
+        for t in times {
+            if let cg = try? gen.copyCGImage(at: t, actualTime: nil) {
+                return UIImage(cgImage: cg)
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func fetchRemoteImage(url: URL, apiKey: String) async -> UIImage? {
+        var req = URLRequest(url: url, timeoutInterval: 8)
+        if !apiKey.isEmpty {
+            req.setValue(apiKey, forHTTPHeaderField: "X-Api-Key")
+        }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let img = UIImage(data: data)
+        else { return nil }
+        return img
+    }
+}
+
+struct VideoThumbnailTile: View {
+    var localURL: URL? = nil
+    var remoteURL: String? = nil
+    var apiKey: String = ""
+    var size: CGFloat = 52
+    var showPlayOverlay: Bool = false
+    var accentTint: Color? = nil
+
+    @Environment(\.appColorScheme) private var colors
+    @State private var image: UIImage? = nil
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.sm, style: .circular)
+        ZStack {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipped()
+                if showPlayOverlay {
+                    Circle()
+                        .fill(Color.black.opacity(0.5))
+                        .frame(width: 24, height: 24)
+                        .overlay(
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white)
+                                .offset(x: 1)
+                        )
+                }
+            } else {
+                Image(systemName: showPlayOverlay ? "play.fill" : "film")
+                    .font(.system(size: size >= 58 ? 22 : 18))
+                    .foregroundStyle(accentTint ?? colors.primary)
+            }
+        }
+        .frame(width: size, height: size)
+        .background(colors.surfaceVariant)
+        .clipShape(shape)
+        .task(id: "\(localURL?.path ?? "")|\(remoteURL ?? "")") {
+            image = await TimelapseThumbCache.load(localURL: localURL, remoteURL: remoteURL, apiKey: apiKey)
+        }
+    }
+}
 
 struct TimelapseVideosSheet: View {
     @ObservedObject var vm: PrinterViewModel
@@ -53,7 +158,24 @@ struct TimelapseVideosSheet: View {
                         )
                     }
 
-                    if vm.timelapseLoading && vm.timelapseVideos.isEmpty {
+                    if vm.timelapseCapabilities.cloudModeOnly || vm.selectedPrinter?.isLocal == false {
+                        BrandCard {
+                            VStack(spacing: 8) {
+                                Image(systemName: "wifi")
+                                    .font(.system(size: 24))
+                                    .foregroundStyle(colors.primary)
+                                Text("Time-lapses require Wi-Fi (LAN) mode")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .multilineTextAlignment(.center)
+                                Text("Cloud connections do not expose time-lapse recordings. Connect your printer on local Wi-Fi (LAN) in Manage to record, browse, and download time-lapse videos.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(colors.onSurfaceVariant)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                        }
+                    } else if vm.timelapseLoading && vm.timelapseVideos.isEmpty {
                         VStack(spacing: 10) {
                             ProgressView()
                             Text("Loading time-lapse videos…")
@@ -104,13 +226,15 @@ struct TimelapseVideosSheet: View {
             .navigationTitle("Time-lapses")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        vm.refreshTimelapseVideos()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
+                if !vm.timelapseCapabilities.cloudModeOnly {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            vm.refreshTimelapseVideos()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .disabled(vm.timelapseLoading || vm.timelapseBusyId != nil)
                     }
-                    .disabled(vm.timelapseLoading || vm.timelapseBusyId != nil)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { onDismiss() }
@@ -119,7 +243,9 @@ struct TimelapseVideosSheet: View {
         }
         .task {
             vm.clearTimelapseMessage()
-            vm.refreshTimelapseVideos()
+            if vm.selectedPrinter?.isLocal == true {
+                vm.refreshTimelapseVideos()
+            }
         }
         .alert(
             "Delete time-lapse?",
@@ -172,18 +298,30 @@ struct TimelapseVideosSheet: View {
         let anyBusy = vm.timelapseBusyId != nil
         let localURL = vm.timelapseLocalFiles[video.id]
         let isDownloaded = localURL != nil
+        let thumbApiKey = vm.timelapseThumbnailApiKey()
 
         return BrandCard {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
-                    Image(systemName: "film")
-                        .font(.system(size: 18))
-                        .foregroundStyle(isDownloaded ? Color.MossGreen : colors.primary)
+                    VideoThumbnailTile(
+                        localURL: localURL,
+                        remoteURL: video.thumbnailUrl,
+                        apiKey: thumbApiKey,
+                        size: 52,
+                        showPlayOverlay: isDownloaded,
+                        accentTint: isDownloaded ? Color.MossGreen : colors.primary
+                    )
                     VStack(alignment: .leading, spacing: 2) {
                         Text(video.title)
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(colors.onSurface)
                             .lineLimit(1)
+                        if let dateText = formatTimestamp(video.timestampSec) {
+                            Text(dateText)
+                                .font(.system(size: 11))
+                                .foregroundStyle(colors.onSurfaceVariant)
+                                .lineLimit(1)
+                        }
                         let meta = metadataLine(video: video, isDownloaded: isDownloaded)
                         if !meta.isEmpty {
                             Text(meta)
@@ -304,6 +442,10 @@ struct TimelapseVideosSheet: View {
         if let dur = video.durationSec {
             parts.append(String(format: "%d:%02d", dur / 60, dur % 60))
         }
+        if let printDur = video.printDurationSec, printDur > 0 {
+            let formatted = formatPrintDuration(printDur)
+            parts.append(String(format: String(localized: "Print %@"), formatted))
+        }
         if isDownloaded {
             parts.append(String(localized: "Downloaded"))
         } else {
@@ -315,6 +457,22 @@ struct TimelapseVideosSheet: View {
             }
         }
         return parts.joined(separator: " · ")
+    }
+
+    private func formatTimestamp(_ sec: Int64?) -> String? {
+        guard let sec, sec >= 1_000_000_000 else { return nil }
+        let df = DateFormatter()
+        df.dateStyle = .medium
+        df.timeStyle = .short
+        return df.string(from: Date(timeIntervalSince1970: TimeInterval(sec)))
+    }
+
+    private func formatPrintDuration(_ sec: Int) -> String {
+        let h = sec / 3600
+        let m = (sec % 3600) / 60
+        if h > 0 { return "\(h)h \(m)m" }
+        if m > 0 { return "\(m)m" }
+        return "\(sec)s"
     }
 
     private func formatBytes(_ bytes: Int64) -> String {
