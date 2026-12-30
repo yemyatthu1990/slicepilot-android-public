@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Refresh
@@ -1122,17 +1123,28 @@ private fun CameraPhotos(
         )
     }
 
-    val showTimelapseSection = savedTimelapses.isNotEmpty() || canBrowsePrinterTimelapses
+    val hasVideos = savedTimelapses.isNotEmpty()
+    val hasPhotos = photos.isNotEmpty()
 
-    if (photos.isEmpty() && !showTimelapseSection) {
+    if (!hasPhotos && !hasVideos) {
+        // Single symmetrical EmptyShelf matching the Models and G-code tabs.
         EmptyShelf(
-            icon = Icons.Filled.PhotoCamera,
-            title = stringResource(R.string.no_photos_yet),
-            body = stringResource(R.string.take_one_with_the_shutter_on_the_printer_camera),
-            action = null,
+            icon = Icons.Filled.PhotoLibrary,
+            title = stringResource(R.string.tl_no_media_title),
+            body =
+                stringResource(
+                    if (canBrowsePrinterTimelapses) R.string.tl_no_media_body
+                    else R.string.take_one_with_the_shutter_on_the_printer_camera,
+                ),
+            action =
+                if (canBrowsePrinterTimelapses) {
+                    stringResource(R.string.tl_browse_printer) to onBrowsePrinterTimelapses
+                } else {
+                    null
+                },
             compact = compact,
         )
-    } else if (!showTimelapseSection) {
+    } else if (!hasVideos && !canBrowsePrinterTimelapses) {
         PhotosTab(vm = vm, modifier = Modifier.fillMaxSize())
     } else {
         PhotosTab(
@@ -1162,7 +1174,7 @@ private fun CameraPhotos(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
-                        if (canBrowsePrinterTimelapses) {
+                        if (canBrowsePrinterTimelapses && hasVideos) {
                             TextButton(
                                 onClick = onBrowsePrinterTimelapses,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -1176,14 +1188,60 @@ private fun CameraPhotos(
                         }
                     }
                 }
-                if (savedTimelapses.isEmpty()) {
-                    item(key = "timelapses_hint", span = { GridItemSpan(maxLineSpan) }) {
-                        Text(
-                            stringResource(R.string.tl_no_downloaded_hint),
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 4.dp),
-                        )
+                if (!hasVideos) {
+                    item(key = "timelapses_browse_card", span = { GridItemSpan(maxLineSpan) }) {
+                        val shape = RoundedCornerShape(Radius.md)
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(shape)
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                                    .border(BorderStroke(1.dp, LanternGold.copy(alpha = 0.22f)), shape)
+                                    .clickable(onClick = onBrowsePrinterTimelapses)
+                                    .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(60.dp)
+                                        .clip(RoundedCornerShape(Radius.sm))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.VideoLibrary,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(24.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    stringResource(R.string.tl_browse_printer),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    stringResource(R.string.tl_row_subtitle),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 } else {
                     gridItems(
@@ -1217,7 +1275,7 @@ private fun CameraPhotos(
                         )
                     }
                 }
-                if (photos.isNotEmpty()) {
+                if (hasPhotos) {
                     item(key = "photos_header", span = { GridItemSpan(maxLineSpan) }) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -1237,16 +1295,6 @@ private fun CameraPhotos(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
-                    }
-                } else if (savedTimelapses.isEmpty()) {
-                    item(key = "photos_empty", span = { GridItemSpan(maxLineSpan) }) {
-                        EmptyShelf(
-                            icon = Icons.Filled.PhotoCamera,
-                            title = stringResource(R.string.no_photos_yet),
-                            body = stringResource(R.string.take_one_with_the_shutter_on_the_printer_camera),
-                            action = null,
-                            compact = compact,
-                        )
                     }
                 }
             },

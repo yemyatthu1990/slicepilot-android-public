@@ -1267,6 +1267,9 @@
 "Time-lapse removed from printer." = "Таймлапс удалён с принтера.";
 "From printer" = "С принтера";
 "Media" = "Медиа";
+"No media yet" = "Медиафайлов пока нет";
+"Take a photo from the printer camera, or download time-lapses from your Wi-Fi printer." = "Сделайте фото с камеры принтера или скачайте таймлапсы с Wi-Fi-принтера.";
+"Browse printer time-lapses" = "Таймлапсы на принтере";
 "Delete local video?" = "Удалить локальное видео?";
 "Remove \"%@\" from this device? Any copy on the printer is kept." = "Удалить «%@» с этого устройства? Копия на принтере сохранится.";
 "Download time-lapses from your Wi-Fi printer to view and share them here." = "Скачайте таймлапсы с Wi-Fi-принтера, чтобы смотреть и делиться ими здесь.";

@@ -1267,6 +1267,9 @@
 "Time-lapse removed from printer." = "Zeitraffer vom Drucker entfernt.";
 "From printer" = "Vom Drucker";
 "Media" = "Medien";
+"No media yet" = "Noch keine Medien";
+"Take a photo from the printer camera, or download time-lapses from your Wi-Fi printer." = "Mach ein Foto mit der Druckerkamera oder lade Zeitraffer von deinem WLAN-Drucker herunter.";
+"Browse printer time-lapses" = "Zeitraffer vom Drucker";
 "Delete local video?" = "Lokales Video löschen?";
 "Remove \"%@\" from this device? Any copy on the printer is kept." = "„%@“ von diesem Gerät entfernen? Eine Kopie auf dem Drucker bleibt erhalten.";
 "Download time-lapses from your Wi-Fi printer to view and share them here." = "Lade Zeitraffer von deinem WLAN-Drucker herunter, um sie hier anzusehen und zu teilen.";

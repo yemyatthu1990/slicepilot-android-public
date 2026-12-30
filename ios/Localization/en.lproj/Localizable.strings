@@ -1267,6 +1267,9 @@
 "Time-lapse removed from printer." = "Time-lapse removed from printer.";
 "From printer" = "From printer";
 "Media" = "Media";
+"No media yet" = "No media yet";
+"Take a photo from the printer camera, or download time-lapses from your Wi-Fi printer." = "Take a photo from the printer camera, or download time-lapses from your Wi-Fi printer.";
+"Browse printer time-lapses" = "Browse printer time-lapses";
 "Delete local video?" = "Delete local video?";
 "Remove \"%@\" from this device? Any copy on the printer is kept." = "Remove \"%@\" from this device? Any copy on the printer is kept.";
 "Download time-lapses from your Wi-Fi printer to view and share them here." = "Download time-lapses from your Wi-Fi printer to view and share them here.";

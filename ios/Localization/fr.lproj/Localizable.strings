@@ -1277,6 +1277,9 @@
 "Downloaded video was empty." = "La vidéo téléchargée était vide.";
 "From printer" = "Depuis l’imprimante";
 "Media" = "Médias";
+"No media yet" = "Aucun média";
+"Take a photo from the printer camera, or download time-lapses from your Wi-Fi printer." = "Prenez une photo avec la caméra de l’imprimante ou téléchargez des time-lapses depuis votre imprimante Wi-Fi.";
+"Browse printer time-lapses" = "Voir les time-lapses de l’imprimante";
 "Delete local video?" = "Supprimer la vidéo locale ?";
 "Remove \"%@\" from this device? Any copy on the printer is kept." = "Supprimer « %@ » de cet appareil ? La copie sur l’imprimante est conservée.";
 "Download time-lapses from your Wi-Fi printer to view and share them here." = "Téléchargez les time-lapses de votre imprimante Wi-Fi pour les voir et les partager ici.";

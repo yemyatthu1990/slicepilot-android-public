@@ -1403,4 +1403,7 @@
     <string name="tl_delete_local_title">Lokales Video löschen?</string>
     <string name="tl_delete_local_message">„%1$s“ von diesem Gerät entfernen? Eine Kopie auf dem Drucker bleibt erhalten.</string>
     <string name="tl_no_downloaded_hint">Lade Zeitraffer von deinem WLAN-Drucker herunter, um sie hier anzusehen und zu teilen.</string>
+    <string name="tl_no_media_title">Noch keine Medien</string>
+    <string name="tl_no_media_body">Mach ein Foto mit der Druckerkamera oder lade Zeitraffer von deinem WLAN-Drucker herunter.</string>
+    <string name="tl_browse_printer">Zeitraffer vom Drucker</string>
 </resources>

@@ -1435,4 +1435,7 @@
     <string name="tl_delete_local_title">Удалить локальное видео?</string>
     <string name="tl_delete_local_message">Удалить «%1$s» с этого устройства? Копия на принтере сохранится.</string>
     <string name="tl_no_downloaded_hint">Скачайте таймлапсы с Wi-Fi-принтера, чтобы смотреть и делиться ими здесь.</string>
+    <string name="tl_no_media_title">Медиафайлов пока нет</string>
+    <string name="tl_no_media_body">Сделайте фото с камеры принтера или скачайте таймлапсы с Wi-Fi-принтера.</string>
+    <string name="tl_browse_printer">Таймлапсы на принтере</string>
 </resources>
