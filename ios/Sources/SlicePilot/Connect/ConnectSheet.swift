@@ -1120,49 +1120,59 @@ struct ConnectSheet: View {
             if !printerVM.lanPrinters.isEmpty {
                 ForEach(printerVM.lanPrinters) { dp in
                     let isSelected = printerVM.selectedPrinter?.id == dp.id
-                    HStack(spacing: 0) {
-                        Button {
-                            if dp.lanProtocol == .cc2Mqtt && dp.needsAccessCode && dp.apiKey.isEmpty {
-                                accessCodePromptText = ""
-                                pendingAccessCodePrinter = dp
-                            } else {
-                                printerVM.selectPrinter(dp.toConnectedPrinter())
-                                onDismiss()
-                            }
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "wifi")
-                                    .foregroundStyle(colors.primary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(dp.name.isEmpty ? dp.model : dp.name)
-                                        .font(.system(size: 15, weight: .semibold))
-                                        .foregroundStyle(colors.onSurface)
-                                    Text("\(dp.model) · \(dp.ip)\(dp.port != 80 ? ":\(dp.port)" : "")")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(colors.onSurfaceVariant)
-                                }
-                                Spacer()
-                                if isSelected {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(colors.primary)
-                                }
-                            }
-                            .padding(12)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        if printerVM.savedLanPrinterIds.contains(dp.id) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 0) {
                             Button {
-                                printerVM.forgetLanPrinter(id: dp.id)
+                                if dp.lanProtocol == .cc2Mqtt && dp.needsAccessCode && dp.apiKey.isEmpty {
+                                    accessCodePromptText = ""
+                                    pendingAccessCodePrinter = dp
+                                } else {
+                                    printerVM.selectPrinter(dp.toConnectedPrinter())
+                                    onDismiss()
+                                }
                             } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(colors.onSurfaceVariant)
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
+                                HStack(spacing: 12) {
+                                    Image(systemName: "wifi")
+                                        .foregroundStyle(colors.primary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(dp.name.isEmpty ? dp.model : dp.name)
+                                            .font(.system(size: 15, weight: .semibold))
+                                            .foregroundStyle(colors.onSurface)
+                                        Text("\(dp.model) · \(dp.ip)\(dp.port != 80 ? ":\(dp.port)" : "")")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(colors.onSurfaceVariant)
+                                    }
+                                    Spacer()
+                                    if isSelected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(colors.primary)
+                                    }
+                                }
+                                .padding(12)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Forget printer")
+                            .disabled(!dp.lanMode)
+                            if printerVM.savedLanPrinterIds.contains(dp.id) {
+                                Button {
+                                    printerVM.forgetLanPrinter(id: dp.id)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(colors.onSurfaceVariant)
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Forget printer")
+                            }
+                        }
+                        if !dp.lanMode {
+                            Text("Cloud mode — switch the printer to LAN-only mode to connect")
+                                .font(.system(size: 12))
+                                .foregroundStyle(colors.error)
+                                .padding(.leading, 47)  // in line with the name
+                                .padding([.trailing, .bottom], 12)
                         }
                     }
                     .background(
@@ -1170,17 +1180,32 @@ struct ConnectSheet: View {
                         in: RoundedRectangle(cornerRadius: Radius.sm, style: .circular)
                     )
                 }
-            } else {
+            }
+            if !printerVM.scanningLan && (printerVM.lanPrinters.isEmpty || printerVM.lanAccessDenied) {
                 HStack(alignment: .center, spacing: 10) {
                     Image(systemName: "info.circle")
                         .foregroundStyle(colors.onSurfaceVariant)
-                    Text(
-                        lanHasScanned
-                            ? "No local printers answered the Wi-Fi broadcast. You can enter your COSMOS or Moonraker IP address directly below."
-                            : "No local printers detected yet. Make sure your printer and phone are connected to the same Wi-Fi, then tap Scan."
-                    )
-                    .font(.system(size: 13))
-                    .foregroundStyle(colors.onSurfaceVariant)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(
+                            printerVM.lanAccessDenied
+                                ? "SlicePilot isn't allowed to use your local network, so it can't find printers. Turn on Local Network in Settings, then scan again."
+                                : lanHasScanned
+                                    ? "No local printers answered the Wi-Fi broadcast. You can enter your COSMOS or Moonraker IP address directly below."
+                                    : "No local printers detected yet. Make sure your printer and phone are connected to the same Wi-Fi, then tap Scan."
+                        )
+                        .font(.system(size: 13))
+                        .foregroundStyle(colors.onSurfaceVariant)
+                        if printerVM.lanAccessDenied {
+                            Button("Open Settings") {
+                                if let url = URL(string: UIApplication.openSettingsURLString) {
+                                    UIApplication.shared.open(url)
+                                }
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(colors.primary)
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)

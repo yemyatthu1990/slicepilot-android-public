@@ -683,6 +683,7 @@
 "Open Discord invite" = "Ouvrir l'invitation Discord";
 "Open MakerWorld Customizer" = "Ouvrir le Customizer MakerWorld";
 "Open MakerWorld editor" = "Ouvrir l'éditeur MakerWorld";
+"Open Settings" = "Ouvrir Réglages";
 "Open in MakerWorld editor" = "Ouvrir dans l'éditeur MakerWorld";
 "Open in MakerWorld web editor" = "Ouvrir dans l'éditeur web MakerWorld";
 "OpenCentauri COSMOS, Snapmaker U1, or any Klipper / Moonraker printer (ports 80 or 7125)." = "OpenCentauri COSMOS, Snapmaker U1 ou toute imprimante Klipper / Moonraker (ports 80 ou 7125).";
@@ -947,6 +948,7 @@
 "Slice again" = "Trancher à nouveau";
 "Slice anyway" = "Trancher quand même";
 "Slice cancelled" = "Tranchage annulé";
+"SlicePilot isn't allowed to use your local network, so it can't find printers. Turn on Local Network in Settings, then scan again." = "SlicePilot n'est pas autorisé à utiliser votre réseau local et ne trouve donc aucune imprimante. Activez « Réseau local » dans Réglages, puis relancez la recherche.";
 "SlicePilot needs the camera to read the printer's QR code." = "SlicePilot a besoin de la caméra pour lire le code QR de l'imprimante.";
 "Sliced G-code file is empty — please slice again." = "Le fichier G-code tranché est vide — veuillez trancher à nouveau.";
 "Sliced G-code file is empty." = "Le fichier G-code tranché est vide.";

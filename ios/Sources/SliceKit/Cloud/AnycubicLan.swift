@@ -358,69 +358,19 @@ public enum AnycubicLan {
 
     /// Hosts of this device's own /24 (Wi-Fi/Ethernet IPv4 only) with port 18910 open.
     static func sweepCandidates(timeoutSeconds: TimeInterval) async -> [String] {
-        let hosts = localSubnetHosts()
-        guard !hosts.isEmpty else { return [] }
+        let hosts = LanDiscovery.localSubnetHosts()
+        guard !hosts.isEmpty, let port = NWEndpoint.Port(rawValue: UInt16(infoPort)) else { return [] }
         return await withTaskGroup(of: String?.self) { group in
-            for host in hosts {
-                group.addTask { await tcpPortOpen(host: host, port: UInt16(infoPort), timeout: timeoutSeconds) ? host : nil }
+            for (i, host) in hosts.enumerated() {
+                group.addTask {
+                    try? await Task.sleep(for: .milliseconds(4 * i))  // in step with `LanPrinterClient.discoverAll`
+                    let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: port)
+                    return await LanDiscovery.connect(to: endpoint, timeout: timeoutSeconds) == nil ? nil : host
+                }
             }
             var out: [String] = []
             for await h in group { if let h { out.append(h) } }
             return out
-        }
-    }
-
-    static func localSubnetHosts() -> [String] {
-        var ifaddrPtr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddrPtr) == 0, let first = ifaddrPtr else { return [] }
-        defer { freeifaddrs(ifaddrPtr) }
-        var hosts: [String] = []
-        var seen = Set<UInt32>()
-        for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
-            let ifa = ptr.pointee
-            guard let addr = ifa.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET),
-                  ifa.ifa_flags & UInt32(IFF_UP) != 0, ifa.ifa_flags & UInt32(IFF_LOOPBACK) == 0
-            else { continue }
-            let name = String(cString: ifa.ifa_name)
-            guard name.hasPrefix("en") || name.hasPrefix("eth") || name.hasPrefix("wlan") else { continue }
-            let ip = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
-            // Private ranges only.
-            let a = ip >> 24, b = (ip >> 16) & 0xFF
-            guard a == 10 || (a == 172 && (16...31).contains(b)) || (a == 192 && b == 168) else { continue }
-            let net = ip & 0xFFFF_FF00
-            guard seen.insert(net).inserted else { continue }
-            for h in UInt32(1)...254 where net | h != ip {
-                let v = net | h
-                hosts.append("\(v >> 24).\((v >> 16) & 0xFF).\((v >> 8) & 0xFF).\(v & 0xFF)")
-            }
-        }
-        return hosts
-    }
-
-    static func tcpPortOpen(host: String, port: UInt16, timeout: TimeInterval) async -> Bool {
-        guard let nwPort = NWEndpoint.Port(rawValue: port) else { return false }
-        let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
-        let result = LockedBox<Bool?>(nil)
-        return await withCheckedContinuation { cont in
-            let finish: @Sendable (Bool) -> Void = { ok in
-                if result.get() != nil { return }
-                result.set(ok)
-                conn.cancel()
-                cont.resume(returning: ok)
-            }
-            let q = DispatchQueue(label: "slicepilot.anycubic.sweep")
-            conn.stateUpdateHandler = { state in
-                q.async {
-                    switch state {
-                    case .ready: finish(true)
-                    case .failed, .cancelled: finish(false)
-                    case .waiting: finish(false)
-                    default: break
-                    }
-                }
-            }
-            conn.start(queue: q)
-            q.asyncAfter(deadline: .now() + timeout) { finish(false) }
         }
     }
 

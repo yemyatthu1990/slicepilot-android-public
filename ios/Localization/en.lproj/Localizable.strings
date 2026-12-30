@@ -683,6 +683,7 @@
 "Open Discord invite" = "Open Discord invite";
 "Open MakerWorld Customizer" = "Open MakerWorld Customizer";
 "Open MakerWorld editor" = "Open MakerWorld editor";
+"Open Settings" = "Open Settings";
 "Open in MakerWorld editor" = "Open in MakerWorld editor";
 "Open in MakerWorld web editor" = "Open in MakerWorld web editor";
 "OpenCentauri COSMOS, Snapmaker U1, or any Klipper / Moonraker printer (ports 80 or 7125)." = "OpenCentauri COSMOS, Snapmaker U1, or any Klipper / Moonraker printer (ports 80 or 7125).";
@@ -947,6 +948,7 @@
 "Slice again" = "Slice again";
 "Slice anyway" = "Slice anyway";
 "Slice cancelled" = "Slice cancelled";
+"SlicePilot isn't allowed to use your local network, so it can't find printers. Turn on Local Network in Settings, then scan again." = "SlicePilot isn't allowed to use your local network, so it can't find printers. Turn on Local Network in Settings, then scan again.";
 "SlicePilot needs the camera to read the printer's QR code." = "SlicePilot needs the camera to read the printer's QR code.";
 "Sliced G-code file is empty — please slice again." = "Sliced G-code file is empty — please slice again.";
 "Sliced G-code file is empty." = "Sliced G-code file is empty.";

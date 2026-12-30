@@ -683,6 +683,7 @@
 "Open Discord invite" = "Открыть приглашение Discord";
 "Open MakerWorld Customizer" = "Открыть Customizer MakerWorld";
 "Open MakerWorld editor" = "Открыть редактор MakerWorld";
+"Open Settings" = "Открыть Настройки";
 "Open in MakerWorld editor" = "Открыть в редакторе MakerWorld";
 "Open in MakerWorld web editor" = "Открыть в веб-редакторе MakerWorld";
 "OpenCentauri COSMOS, Snapmaker U1, or any Klipper / Moonraker printer (ports 80 or 7125)." = "OpenCentauri COSMOS, Snapmaker U1 или любой принтер на Klipper / Moonraker (порты 80 или 7125).";
@@ -947,6 +948,7 @@
 "Slice again" = "Нарезать заново";
 "Slice anyway" = "Всё равно нарезать";
 "Slice cancelled" = "Нарезка отменена";
+"SlicePilot isn't allowed to use your local network, so it can't find printers. Turn on Local Network in Settings, then scan again." = "У SlicePilot нет доступа к локальной сети, поэтому принтеры не находятся. Включите «Локальная сеть» в Настройках и повторите поиск.";
 "SlicePilot needs the camera to read the printer's QR code." = "SlicePilot нужна камера для сканирования QR-кода принтера.";
 "Sliced G-code file is empty — please slice again." = "Нарезанный файл G-code пуст — нарежьте модель заново.";
 "Sliced G-code file is empty." = "Нарезанный файл G-code пуст.";

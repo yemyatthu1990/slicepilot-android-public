@@ -91,6 +91,8 @@ public final class PrinterViewModel: ObservableObject {
 
     @Published public var lanPrinters: [DiscoveredPrinter] = []
     @Published public var scanningLan: Bool = false
+    /// The last scan found nothing because iOS does not let the app use the local network.
+    @Published public private(set) var lanAccessDenied: Bool = false
 
     private var pendingLight: (state: Bool, until: ContinuousClock.Instant)?
     private var pendingSpeed: (mode: Int, percent: Int?, until: ContinuousClock.Instant)?
@@ -943,17 +945,35 @@ public final class PrinterViewModel: ObservableObject {
         guard !scanningLan else { return }
         scanningLan = true
         defer { scanningLan = false }
-        async let elegoo = LanPrinterClient.discoverAll(timeoutSeconds: 2.5)
-        async let anycubic = AnycubicLan.discover(timeoutSeconds: 2.5)
-        let found = await elegoo + anycubic
+        let scan = await uninterruptedLanScan()
+        let found = scan.printers
+        lanAccessDenied = found.isEmpty && scan.accessDenied
         let foundIds = Set(found.map(\.id))
         lanPrinters = mergeSavedLanPrinters(into: found)
-        for dp in lanPrinters where foundIds.contains(dp.id) {
+        for dp in lanPrinters where foundIds.contains(dp.id) && dp.lanMode {
             let connected = dp.toConnectedPrinter()
             if let idx = availablePrinters.firstIndex(where: { $0.id == connected.id }) {
                 availablePrinters[idx] = connected
             } else {
                 availablePrinters.append(connected)
+            }
+        }
+    }
+
+    /// The first scan makes iOS ask whether the app may use the local network, and nothing gets through before
+    /// the answer. The question takes the focus away from the app: a scan that lost it and found nothing starts
+    /// over once the app has it back.
+    private func uninterruptedLanScan() async -> LanScan {
+        while true {
+            let interrupted = LockedBox(false)
+            let observer = NotificationCenter.default.addObserver(
+                forName: UIApplication.willResignActiveNotification, object: nil, queue: nil
+            ) { _ in interrupted.set(true) }
+            let scan = await LanDiscovery.scan()
+            NotificationCenter.default.removeObserver(observer)
+            guard scan.printers.isEmpty, interrupted.get() else { return scan }
+            while UIApplication.shared.applicationState != .active {
+                guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return scan }
             }
         }
     }

@@ -2,7 +2,7 @@
 //  LanPrinterClient.swift
 //
 //  Phase 5.2 port of `LanPrintManager.kt`, `LanPrintMonitor.kt`, and `LanPrintMonitorMoonraker.kt`:
-//  - UDP broadcast discovery for Elegoo CC2 (UDP 52700) and CC1 SDCP (UDP 3000)
+//  - UDP discovery for Elegoo CC2 (UDP 52700) and CC1 SDCP (UDP 3000)
 //  - HTTP probe, live status polling, job/temperature/fan/light controls, and multipart G-code
 //    upload + print for OpenCentauri COSMOS and Klipper/Moonraker printers
 //  - Shared CC2 & Moonraker PrintStatus mergers
@@ -866,8 +866,10 @@ public enum LanPrinterClient {
         throw LanPrinterError.message(lastError)
     }
 
-    /// Broadcasts UDP discovery probes for Elegoo CC2 (UDP 52700) and CC1 SDCP (UDP 3000) (`LanPrintManager.kt:472`).
-    public static func discoverAll(timeoutSeconds: TimeInterval = 2.5) async -> [DiscoveredPrinter] {
+    /// Asks for Elegoo CC2 (UDP 52700) and CC1 SDCP (UDP 3000) printers (`LanPrintManager.kt` `discoverAll`).
+    /// Android broadcasts the question. iOS drops that broadcast (see `LanDiscovery`), so every address of the
+    /// network gets it directly too, which the printers answer just the same.
+    public static func discoverAll() async -> [DiscoveredPrinter] {
         await Task.detached(priority: .userInitiated) {
             var found: [String: DiscoveredPrinter] = [:]
             let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
@@ -876,20 +878,28 @@ public enum LanPrinterClient {
 
             var yes: Int32 = 1
             setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &yes, socklen_t(MemoryLayout<Int32>.size))
-            var tv = timeval(tv_sec: 0, tv_usec: 350_000)
+            var tv = timeval(tv_sec: 0, tv_usec: 20_000)
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
             let cc2Payload = Array(#"{"id":0,"method":7000}"#.utf8)
             let cc1Payload = Array("M99999".utf8)
-            let deadline = Date().addingTimeInterval(timeoutSeconds)
-            var lastSend = Date.distantPast
+            // Every address the phone does not know yet costs an ARP broadcast, and a router may drop many of them
+            // when they come in one burst. So each pass over the network takes its time, and there is more than one.
+            let hosts = LanDiscovery.localSubnetHosts(widest: 22).map { inet_addr($0) }
+            let (passes, passSeconds) = hosts.count > 300 ? (2, 2.0) : (3, 1.0)
+            let targets = (0..<passes).flatMap { _ in [INADDR_BROADCAST] + hosts }
+            let perSecond = Double(hosts.count + 1) / passSeconds
+            let started = Date()
+            let deadline = started.addingTimeInterval(Double(passes) * passSeconds + 0.5)
+            var sent = 0
 
             var buf = [UInt8](repeating: 0, count: 8192)
             while Date() < deadline {
-                if Date().timeIntervalSince(lastSend) > 0.7 {
-                    sendBroadcast(fd: fd, payload: cc2Payload, port: cc2DiscoveryPort)
-                    sendBroadcast(fd: fd, payload: cc1Payload, port: cc1DiscoveryPort)
-                    lastSend = Date()
+                let due = min(targets.count, Int(Date().timeIntervalSince(started) * perSecond) + 1)
+                while sent < due, Date() < deadline {
+                    sendProbe(fd: fd, payload: cc2Payload, to: targets[sent], port: cc2DiscoveryPort)
+                    sendProbe(fd: fd, payload: cc1Payload, to: targets[sent], port: cc1DiscoveryPort)
+                    sent += 1
                 }
                 var sender = sockaddr_in()
                 var senderLen = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -945,12 +955,12 @@ public enum LanPrinterClient {
         }.value
     }
 
-    private static func sendBroadcast(fd: Int32, payload: [UInt8], port: UInt16) {
+    private static func sendProbe(fd: Int32, payload: [UInt8], to address: in_addr_t, port: UInt16) {
         var dst = sockaddr_in()
         dst.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         dst.sin_family = sa_family_t(AF_INET)
         dst.sin_port = port.bigEndian
-        dst.sin_addr.s_addr = INADDR_BROADCAST
+        dst.sin_addr.s_addr = address
         _ = withUnsafePointer(to: &dst) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
                 sendto(fd, payload, payload.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
