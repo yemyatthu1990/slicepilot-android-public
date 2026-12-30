@@ -1354,4 +1354,7 @@
     <string name="skip_part_test_title">Skipping is a test feature</string>
     <string name="skip_part_test_text">Skipping a part is new on this printer and still being tested. The print could come out damaged or fail. Stay near the printer until the part is skipped.</string>
     <string name="dont_show_again">Don\'t show again</string>
+    <string name="ps_save_model_file">Save model file</string>
+    <string name="vm_model_file_saved">Saved %1$s</string>
+    <string name="vm_couldnt_save_model_file">Couldn\'t save the model file</string>
 </resources>

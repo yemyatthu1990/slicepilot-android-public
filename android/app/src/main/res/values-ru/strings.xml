@@ -1386,4 +1386,7 @@
     <string name="skip_part_test_title">Пропуск детали — тестовая функция</string>
     <string name="skip_part_test_text">Пропуск деталей на этом принтере появился недавно и ещё проверяется. Печать может получиться с дефектами или сорваться. Оставайтесь рядом с принтером, пока деталь не будет пропущена.</string>
     <string name="dont_show_again">Больше не показывать</string>
+    <string name="ps_save_model_file">Сохранить файл модели</string>
+    <string name="vm_model_file_saved">Файл %1$s сохранён</string>
+    <string name="vm_couldnt_save_model_file">Не удалось сохранить файл модели</string>
 </resources>

@@ -1237,3 +1237,5 @@
 "Loading saved models…" = "Gespeicherte Modelle werden geladen…";
 "No saved or liked models on %@ yet." = "Noch keine gespeicherten oder gelikten Modelle auf %@.";
 "Retry" = "Erneut versuchen";
+"Save model file" = "Modelldatei speichern";
+"Couldn't save the model file" = "Modelldatei konnte nicht gespeichert werden";

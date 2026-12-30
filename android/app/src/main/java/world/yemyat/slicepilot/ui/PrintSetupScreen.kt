@@ -1,7 +1,11 @@
 package world.yemyat.slicepilot.ui
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -38,6 +42,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Fullscreen
@@ -60,6 +65,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -419,7 +425,8 @@ fun PrintSetupScreen(vm: AppViewModel) {
                         )
                     }
                     if (mesh != null && !fullscreen) {
-                        Spacer(Modifier.width(Space.sm))
+                        SaveModelButton(files = plateFiles, onSave = vm::saveModelFile, onNoSaveDialog = vm::modelFileNotSaved)
+                        Spacer(Modifier.width(Space.xs))
                         Surface(
                             onClick = { fullscreenTool = FullscreenTool.TEXT },
                             shape = RoundedCornerShape(999.dp),
@@ -3459,6 +3466,63 @@ private fun RotateButton(
                     close()
                 }
             drawPath(path, Color.Black)
+        }
+    }
+}
+
+/**
+ * Saves a model on the plate to the phone as the file it came from: moves, scaling and text made in
+ * the app are not in it. With several models on the plate a menu asks which one.
+ */
+@Composable
+private fun SaveModelButton(
+    files: List<PlateFile>,
+    onSave: (path: String, target: Uri) -> Unit,
+    onNoSaveDialog: (Exception) -> Unit,
+) {
+    if (files.isEmpty()) return
+    var choosing by remember { mutableStateOf(false) }
+    // Survives the activity being recreated while the system's save dialog is open.
+    var saving by rememberSaveable { mutableStateOf<String?>(null) }
+    // A generic type on purpose: given "model/stl", Android may add an ending of its own to the name.
+    val saver =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { target ->
+            val path = saving
+            saving = null
+            if (target != null && path != null) onSave(path, target)
+        }
+    val save: (PlateFile) -> Unit = { file ->
+        saving = file.path
+        try {
+            saver.launch(file.name)
+        } catch (e: ActivityNotFoundException) {
+            saving = null
+            onNoSaveDialog(e)
+        }
+    }
+    Box {
+        Surface(
+            onClick = { if (files.size == 1) save(files.first()) else choosing = true },
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ) {
+            Icon(
+                Icons.Filled.Download,
+                contentDescription = stringResource(R.string.ps_save_model_file),
+                modifier = Modifier.padding(8.dp).size(17.dp),
+            )
+        }
+        DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+            files.forEach { file ->
+                DropdownMenuItem(
+                    text = { Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    onClick = {
+                        choosing = false
+                        save(file)
+                    },
+                )
+            }
         }
     }
 }

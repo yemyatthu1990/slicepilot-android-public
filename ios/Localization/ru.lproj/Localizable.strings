@@ -1237,3 +1237,5 @@
 "Loading saved models…" = "Загрузка сохранённых моделей…";
 "No saved or liked models on %@ yet." = "На %@ пока нет сохранённых или понравившихся моделей.";
 "Retry" = "Повторить";
+"Save model file" = "Сохранить файл модели";
+"Couldn't save the model file" = "Не удалось сохранить файл модели";

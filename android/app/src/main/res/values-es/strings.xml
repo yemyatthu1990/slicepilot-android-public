@@ -1354,4 +1354,7 @@
     <string name="skip_part_test_title">Omitir piezas es una función de prueba</string>
     <string name="skip_part_test_text">Omitir una pieza es algo nuevo en esta impresora y aún se está probando. La impresión podría salir dañada o fallar. Quédate cerca de la impresora hasta que se omita la pieza.</string>
     <string name="dont_show_again">No volver a mostrar</string>
+    <string name="ps_save_model_file">Guardar el archivo del modelo</string>
+    <string name="vm_model_file_saved">%1$s guardado</string>
+    <string name="vm_couldnt_save_model_file">No se pudo guardar el archivo del modelo</string>
 </resources>

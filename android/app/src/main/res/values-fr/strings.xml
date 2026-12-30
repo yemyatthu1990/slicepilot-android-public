@@ -1354,4 +1354,7 @@
     <string name="skip_part_test_title">Ignorer une pièce est une fonction de test</string>
     <string name="skip_part_test_text">Ignorer une pièce est nouveau sur cette imprimante et encore en cours de test. L\'impression pourrait être abîmée ou échouer. Restez près de l\'imprimante jusqu\'à ce que la pièce soit ignorée.</string>
     <string name="dont_show_again">Ne plus afficher</string>
+    <string name="ps_save_model_file">Enregistrer le fichier du modèle</string>
+    <string name="vm_model_file_saved">%1$s enregistré</string>
+    <string name="vm_couldnt_save_model_file">Impossible d\'enregistrer le fichier du modèle</string>
 </resources>

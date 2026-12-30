@@ -6631,6 +6631,49 @@ class AppViewModel(
         return if (file.renameTo(target)) target else file
     }
 
+    /** Copies the model file at [path], as it was imported or downloaded, to where the user chose to save it. */
+    fun saveModelFile(
+        path: String,
+        target: android.net.Uri,
+    ) {
+        val file = File(path)
+        viewModelScope.launch {
+            var createdForThis = false
+            try {
+                withContext(Dispatchers.IO) {
+                    // The save dialog creates an empty file, unless the user picked one of their own to replace.
+                    createdForThis =
+                        runCatching { context.contentResolver.openFileDescriptor(target, "r")?.use { it.statSize } }.getOrNull() == 0L
+                    file.inputStream().use { input ->
+                        // "wt": saving over a longer file must not leave its end behind.
+                        val out = context.contentResolver.openOutputStream(target, "wt") ?: throw java.io.IOException("No output stream")
+                        out.use { input.copyTo(it) }
+                    }
+                }
+                EventNotifier.trackEvent(
+                    "model_file_saved",
+                    mapOf("format" to file.extension.lowercase(), "size_kb" to (file.length() / 1024L).toString()),
+                )
+                _cloudMessage.value = AppStrings.get(R.string.vm_model_file_saved, file.name)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (createdForThis) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, target) }
+                    }
+                }
+                modelFileNotSaved(e)
+            }
+        }
+    }
+
+    fun modelFileNotSaved(e: Exception) {
+        android.util.Log.e("AppViewModel", "Failed to save the model file", e)
+        EventNotifier.trackError("model_file_save_failed", e)
+        _cloudMessage.value = AppStrings.get(R.string.vm_couldnt_save_model_file)
+    }
+
     /** The library is about to delete the model at [path]. One that is on the plate moves out first and stays there. */
     fun keepWhatLibraryDeletes(path: String) {
         if (path != modelPath && _plateFiles.value.none { it.path == path }) return

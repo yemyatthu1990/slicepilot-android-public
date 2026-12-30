@@ -1354,4 +1354,7 @@
     <string name="skip_part_test_title">Überspringen ist eine Testfunktion</string>
     <string name="skip_part_test_text">Das Überspringen von Teilen ist auf diesem Drucker neu und wird noch getestet. Der Druck könnte beschädigt werden oder fehlschlagen. Bleib in der Nähe des Druckers, bis das Teil übersprungen ist.</string>
     <string name="dont_show_again">Nicht mehr anzeigen</string>
+    <string name="ps_save_model_file">Modelldatei speichern</string>
+    <string name="vm_model_file_saved">%1$s gespeichert</string>
+    <string name="vm_couldnt_save_model_file">Modelldatei konnte nicht gespeichert werden</string>
 </resources>

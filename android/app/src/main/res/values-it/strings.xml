@@ -1354,4 +1354,7 @@
     <string name="skip_part_test_title">Saltare una parte è una funzione di prova</string>
     <string name="skip_part_test_text">Saltare una parte è una novità su questa stampante ed è ancora in prova. La stampa potrebbe rovinarsi o non riuscire. Resta vicino alla stampante finché la parte non è stata saltata.</string>
     <string name="dont_show_again">Non mostrare più</string>
+    <string name="ps_save_model_file">Salva il file del modello</string>
+    <string name="vm_model_file_saved">%1$s salvato</string>
+    <string name="vm_couldnt_save_model_file">Impossibile salvare il file del modello</string>
 </resources>

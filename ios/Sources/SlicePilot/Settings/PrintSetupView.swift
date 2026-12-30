@@ -16,6 +16,7 @@
 
 import SliceKit
 import SwiftUI
+import UIKit
 
 struct PrintMonitorJob: Identifiable {
     let id = UUID()
@@ -54,6 +55,9 @@ struct PrintSetupView: View {
     @State private var textFitGateMessages: [String]?
     @State private var towerFit: SliceEngine.PrimeTowerFit?
     @State private var askDiscard = false
+    /// The model files the system's save dialog is open for.
+    @State private var savingModels: ModelFilesToSave?
+    @State private var saveModelFailed = false
 
     private let plates = ["Textured", "Smooth"]
     private let qualities = ["Draft", "Standard", "Quality"]
@@ -294,6 +298,15 @@ struct PrintSetupView: View {
                 }
             )
         }
+        .sheet(item: $savingModels) { models in
+            ModelFileSaver(urls: models.urls) {
+                FirebaseTelemetry.logEvent("model_file_saved", parameters: ["models": String(models.urls.count), "platform": "ios"])
+            }
+            .ignoresSafeArea()
+        }
+        .alert("Couldn't save the model file", isPresented: $saveModelFailed) {
+            Button("OK", role: .cancel) {}
+        }
         .sheet(isPresented: $showConnect) {
             ConnectSheet(home: vm.home, onDismiss: { showConnect = false })
         }
@@ -497,6 +510,36 @@ struct PrintSetupView: View {
         return indices.compactMap { $0 < assignments.count ? assignments[$0].spoolColorHex : nil }
     }
 
+    /// Saves the models on the plate as the files they came from: moves, scaling and text made in the app
+    /// are not in them.
+    private func saveModelFiles() {
+        do {
+            savingModels = ModelFilesToSave(urls: try modelFilesToSave())
+        } catch {
+            FirebaseTelemetry.recordError("model_file_save_failed", message: error.localizedDescription, properties: ["platform": "ios"])
+            saveModelFailed = true
+        }
+    }
+
+    /// The files on the plate. They all go to one folder, so the second "cube.stl" is saved as "cube 2.stl".
+    private func modelFilesToSave() throws -> [URL] {
+        let fm = FileManager.default
+        var names = Set<String>()
+        return try vm.plateFiles.map { file in
+            let url = URL(fileURLWithPath: file.path)
+            guard fm.fileExists(atPath: file.path) else { throw CocoaError(.fileNoSuchFile) }
+            if names.insert(url.lastPathComponent.lowercased()).inserted { return url }
+            var number = 2
+            while !names.insert("\(file.title) \(number).\(url.pathExtension)".lowercased()).inserted { number += 1 }
+            let folder = fm.temporaryDirectory.appendingPathComponent("saving", isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let copy = folder.appendingPathComponent("\(file.title) \(number).\(url.pathExtension)")
+            try? fm.removeItem(at: copy)
+            try fm.copyItem(at: url, to: copy)
+            return copy
+        }
+    }
+
     // MARK: - Card 1: Model & build plate (`PrintSetupScreen.kt:318`)
 
     private func modelCard(
@@ -541,6 +584,20 @@ struct PrintSetupView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     if meshData != nil && !fullscreen {
+                        Button(action: saveModelFiles) {
+                            Image(systemName: "arrow.down.to.line")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(colors.onSecondaryContainer)
+                                .frame(width: 30, height: 30)
+                                .background(colors.secondaryContainer, in: Circle())
+                                .overlay(Circle().strokeBorder(Color.LanternGold.opacity(0.35), lineWidth: 1))
+                                .padding(.vertical, 7)
+                                .padding(.leading, 7)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Save model file")
+
                         Button {
                             initialPoseTool = .scale
                             fullscreen = true
@@ -2517,5 +2574,36 @@ func qualityTierLabel(_ tier: String) -> String {
     case "Standard": return String(localized: "Standard")
     case "Quality": return String(localized: "Quality tier: fine")
     default: return tier
+    }
+}
+
+struct ModelFilesToSave: Identifiable {
+    let id = UUID()
+    let urls: [URL]
+}
+
+/// The system's dialog for saving copies of files to a folder in Files.
+struct ModelFileSaver: UIViewControllerRepresentable {
+    let urls: [URL]
+    let onSaved: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onSaved: onSaved) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forExporting: urls, asCopy: true)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onSaved: () -> Void
+
+        init(onSaved: @escaping () -> Void) { self.onSaved = onSaved }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            onSaved()
+        }
     }
 }
