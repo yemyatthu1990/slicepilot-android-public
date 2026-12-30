@@ -1097,15 +1097,83 @@ public enum LanPrinterClient {
 
     // MARK: - Moonraker Status, Controls, and G-code Upload
 
+    /// The Klipper objects `LanStatusMerger.mergeMoonrakerStatus` reads, with the fields worth a live update
+    /// (nil: all of them). The tool's position, for one, changes all the time and is not shown.
+    private static let moonrakerStatusFields: [String: [String]?] = [
+        "print_stats": nil,
+        "virtual_sdcard": ["progress"],
+        "display_status": ["progress"],
+        "extruder": ["temperature", "target"],
+        "heater_bed": ["temperature", "target"],
+        "fan": ["speed"],
+        "gcode_move": ["speed_factor"],
+        "fan_generic aux_fan": ["speed"],
+        "fan_generic case_fan": ["speed"],
+        "led case": nil,
+        "temperature_sensor chamber": ["temperature"],
+        "exclude_object": nil,
+    ]
+
+    /// What `MoonrakerLiveFeed` subscribes to on a printer with these objects.
+    static func moonrakerWatchedObjects(available: [String]) -> [String: Any] {
+        var watched: [String: Any] = [:]
+        for (name, fields) in moonrakerStatusFields where available.contains(name) {
+            watched[name] = fields.map { $0 as Any } ?? NSNull()
+        }
+        for name in moonrakerSpoolObjects(available: available) { watched[name] = NSNull() }
+        return watched
+    }
+
+    static func moonrakerSocketRequest(printer: ConnectedPrinter) -> URLRequest? {
+        guard let ip = printer.ip, !ip.isEmpty,
+              let url = URL(string: baseURL(host: ip, port: printer.port).replacingOccurrences(of: "http://", with: "ws://") + "/websocket")
+        else { return nil }
+        var request = URLRequest(url: url)
+        if !printer.apiKey.isEmpty { request.setValue(printer.apiKey, forHTTPHeaderField: "X-Api-Key") }
+        return request
+    }
+
     public static func queryMoonrakerStatus(printer: ConnectedPrinter, base: PrintStatus = PrintStatus()) async -> PrintStatus? {
+        guard let status = await queryMoonrakerObjects(printer: printer) else { return nil }
+        return LanStatusMerger.mergeMoonrakerStatus(base: base, status: status)
+    }
+
+    /// The printer's own words for `LanStatusMerger.mergeMoonrakerStatus`; nil when it does not answer.
+    static func queryMoonrakerObjects(printer: ConnectedPrinter) async -> sending [String: Any]? {
         guard let ip = printer.ip, !ip.isEmpty else { return nil }
         let baseUrl = baseURL(host: ip, port: printer.port)
-        let query = "print_stats&virtual_sdcard&display_status&extruder&heater_bed&fan&gcode_move&fan_generic%20aux_fan&fan_generic%20case_fan&led%20case&temperature_sensor%20chamber&exclude_object"
+        let query = moonrakerStatusFields.keys.sorted()
+            .map { $0.replacingOccurrences(of: " ", with: "%20") }
+            .joined(separator: "&")
         guard let obj = await fetchOptionalJSON("\(baseUrl)/printer/objects/query?\(query)", apiKey: printer.apiKey),
               let result = obj["result"] as? [String: Any],
               let status = result["status"] as? [String: Any]
         else { return nil }
-        return LanStatusMerger.mergeMoonrakerStatus(base: base, status: status)
+        return status
+    }
+
+    private static func moonrakerLanes(available: [String]) -> [String] {
+        available
+            .filter { LanStatusMerger.isAfcLaneObject($0) }
+            .sorted { a, b in
+                let na = Int(a.split(whereSeparator: { !$0.isNumber }).last ?? "") ?? Int.max
+                let nb = Int(b.split(whereSeparator: { !$0.isNumber }).last ?? "") ?? Int.max
+                return na != nb ? na < nb : a < b
+            }
+    }
+
+    /// The Klipper objects that tell which spools are loaded: AFC lanes, or the Snapmaker U1's own object.
+    private static func moonrakerSpoolObjects(available: [String]) -> [String] {
+        let lanes = moonrakerLanes(available: available)
+        if !lanes.isEmpty { return ["AFC"] + lanes }
+        return isSnapmakerU1Objects(available) && available.contains("print_task_config") ? ["print_task_config"] : []
+    }
+
+    static func parseMoonrakerFilament(status: [String: Any], available: [String]) -> FilamentInfo? {
+        let lanes = moonrakerLanes(available: available)
+        return lanes.isEmpty
+            ? parseSnapmakerU1Filament(status: status)
+            : LanStatusMerger.parseMoonrakerAfcFilament(status: status, laneObjects: lanes)
     }
 
     /// Queries COSMOS CANVAS / AFC lanes from Moonraker (`/printer/objects/list` + `/printer/objects/query`).
@@ -1117,31 +1185,16 @@ public enum LanPrinterClient {
               let objects = listResult["objects"] as? [String]
         else { return nil }
 
-        let laneObjects = objects
-            .filter { LanStatusMerger.isAfcLaneObject($0) }
-            .sorted { a, b in
-                let na = Int(a.split(whereSeparator: { !$0.isNumber }).last ?? "") ?? Int.max
-                let nb = Int(b.split(whereSeparator: { !$0.isNumber }).last ?? "") ?? Int.max
-                return na != nb ? na < nb : a < b
-            }
-        if !laneObjects.isEmpty {
-            let queryKeys = (["AFC"] + laneObjects)
-                .map { $0.replacingOccurrences(of: " ", with: "%20") }
-                .joined(separator: "&")
-            guard let qObj = await fetchOptionalJSON("\(baseUrl)/printer/objects/query?\(queryKeys)", apiKey: printer.apiKey),
-                  let qResult = qObj["result"] as? [String: Any],
-                  let status = qResult["status"] as? [String: Any]
-            else { return nil }
-            return LanStatusMerger.parseMoonrakerAfcFilament(status: status, laneObjects: laneObjects)
-        }
-        if isSnapmakerU1Objects(objects), objects.contains("print_task_config") {
-            guard let qObj = await fetchOptionalJSON("\(baseUrl)/printer/objects/query?print_task_config", apiKey: printer.apiKey),
-                  let qResult = qObj["result"] as? [String: Any],
-                  let status = qResult["status"] as? [String: Any]
-            else { return nil }
-            return parseSnapmakerU1Filament(status: status)
-        }
-        return nil
+        let spoolObjects = moonrakerSpoolObjects(available: objects)
+        guard !spoolObjects.isEmpty else { return nil }
+        let queryKeys = spoolObjects
+            .map { $0.replacingOccurrences(of: " ", with: "%20") }
+            .joined(separator: "&")
+        guard let qObj = await fetchOptionalJSON("\(baseUrl)/printer/objects/query?\(queryKeys)", apiKey: printer.apiKey),
+              let qResult = qObj["result"] as? [String: Any],
+              let status = qResult["status"] as? [String: Any]
+        else { return nil }
+        return parseMoonrakerFilament(status: status, available: objects)
     }
 
     public static func parseSnapmakerU1Filament(status: [String: Any]) -> FilamentInfo? {

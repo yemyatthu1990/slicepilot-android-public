@@ -9,7 +9,7 @@ import UIKit
 ///   + Agora RTM commands (`CloudRtmManager`) + Agora RTC live camera (`CloudRtcCamera`)
 /// - **Elegoo CC2 LAN**: UDP 52700 discovery + chunked HTTP PUT `/upload` + TCP MQTT 3.1.1 monitor (`CC2LanMonitor`) + `:8080/?action=stream` MJPEG camera (armed via method 1042)
 /// - **Elegoo CC1 LAN**: UDP 3000 discovery + multipart HTTP POST `/uploadFile/upload` + SDCP WebSocket monitor (`CC1LanMonitor`) + `:3031/video` MJPEG camera
-/// - **OpenCentauri COSMOS / Moonraker**: HTTP probe + status polling + controls + multipart `/server/files/upload` + `/server/webcams/list` MJPEG camera
+/// - **OpenCentauri COSMOS / Moonraker**: HTTP probe + live WebSocket reports (status polling while there is none) + controls + multipart `/server/files/upload` + `/server/webcams/list` MJPEG camera
 /// - **Demo mode**: simulated Centauri Carbon 2 + 4-spool Canvas for offline slicing verification
 /// Inline surfaces that can host the shared live camera view (`cameraRtcView` / `cameraFrameData`).
 /// Agora RTC renders into one shared `UIView`, so only the active owner may attach it at a time.
@@ -1267,24 +1267,7 @@ public final class PrinterViewModel: ObservableObject {
                 watchTask = Task { _ = await monitor.start() }
 
             case .moonraker:
-                watchTask = Task { [weak self] in
-                    var tick = 0
-                    while !Task.isCancelled {
-                        guard let self, let active = self.selectedPrinter, active.id == printer.id else { break }
-                        let base = self.printStatus ?? PrintStatus()
-                        if let status = await LanPrinterClient.queryMoonrakerStatus(printer: active, base: base) {
-                            self.printStatus = self.applyIncomingStatus(status)
-                        }
-                        if tick % 10 == 0,
-                           let afc = await LanPrinterClient.queryMoonrakerAfcFilament(printer: active)
-                        {
-                            self.filaments[active.id] = afc
-                            if let ip = active.ip { self.filaments[ip] = afc }
-                        }
-                        tick += 1
-                        try? await Task.sleep(for: .seconds(2))
-                    }
-                }
+                watchTask = Task { [weak self] in await self?.watchMoonraker(printer) }
 
             case .octoprint:
                 guard let ip = printer.ip, !ip.isEmpty else { return }
@@ -1424,6 +1407,57 @@ public final class PrinterViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Follows a Klipper printer over its live connection, and asks it every 2 s while there is none.
+    private func watchMoonraker(_ printer: ConnectedPrinter) async {
+        let feed = MoonrakerLiveFeed(printer: printer)
+        feed.start()
+        defer { feed.stop() }
+        let clock = ContinuousClock()
+        var shown = -1
+        var shownAt = clock.now
+        var nextAsk = clock.now
+        var asks = 0
+        var unanswered = 0
+        while !Task.isCancelled, let active = selectedPrinter, active.id == printer.id {
+            if let report = feed.report {
+                // Again after 2 s without news: a light or speed command that failed has to be taken back.
+                if report.version != shown || clock.now - shownAt >= .seconds(2) {
+                    shown = report.version
+                    shownAt = clock.now
+                    applyMoonraker(status: report.objects, filament: report.filament, for: active)
+                }
+                asks = 0
+                unanswered = 0
+                nextAsk = clock.now
+            } else if clock.now >= nextAsk {
+                let status = await LanPrinterClient.queryMoonrakerObjects(printer: active)
+                let filament = status != nil && asks % 10 == 0 ? await LanPrinterClient.queryMoonrakerAfcFilament(printer: active) : nil
+                guard !Task.isCancelled, selectedPrinter?.id == printer.id else { return }
+                if let status {
+                    if unanswered > 0 { feed.retryNow() }
+                    asks += 1
+                    unanswered = 0
+                    applyMoonraker(status: status, filament: filament, for: active)
+                } else {
+                    asks = 0
+                    unanswered += 1
+                    // Do not go on showing the last values as if they were current.
+                    if unanswered >= 3, printStatus?.live == true { printStatus?.live = false }
+                }
+                nextAsk = clock.now + .seconds(2)
+            }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
+    private func applyMoonraker(status: [String: Any], filament: FilamentInfo?, for printer: ConnectedPrinter) {
+        let merged = LanStatusMerger.mergeMoonrakerStatus(base: printStatus ?? PrintStatus(), status: status)
+        printStatus = applyIncomingStatus(merged)
+        guard let filament, filaments[printer.id] != filament else { return }
+        filaments[printer.id] = filament
+        if let ip = printer.ip { filaments[ip] = filament }
     }
 
     /// Stops live camera cleanly when the app moves to the background while remembering active surfaces.
