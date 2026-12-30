@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| **App Name** | SlicePilot |
-| **Subtitle** (≤ 30 chars) | 3D Slicer & Printer Control |
+| **App Name** | SlicePilot: 3D Print Slicer |
+| **Subtitle** (≤ 30 chars) | Wi-Fi & Cloud Printer Control |
 | **Privacy Policy URL** | `https://slicepilot.eu/privacy` |
 | **Support URL** | `https://slicepilot.eu` |
 | **Marketing URL** | `https://slicepilot.eu` |
@@ -13,7 +13,7 @@
 Slice STL & 3MF on your iPhone or iPad with OrcaSlicer 2.5.4, preview G-code in Metal 3D, and print to Bambu, Centauri Carbon, or Klipper printers.
 
 ## Keywords (≤ 100 chars)
-3d printer,slicer,3d printing,gcode,stl,3mf,obj,filament,multicolor,klipper,moonraker
+printing,gcode,stl,3mf,obj,filament,multicolor,klipper,moonraker,model,maker,timelapse,preview
 
 ## Description
 SlicePilot brings a full desktop-class 3D slicer (OrcaSlicer 2.5.4 engine), Metal 3D preview, 3D text engraving, MakerWorld parametric customizer, multi-colour AMS/Canvas printing, and cloud/LAN control straight to your iPhone and iPad.
