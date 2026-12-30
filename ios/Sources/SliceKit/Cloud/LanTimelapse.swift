@@ -612,17 +612,13 @@ public enum LanTimelapse {
             let beginTs = int64Positive(item["begin_time"])
             let endTs = int64Positive(item["end_time"])
             let ts = beginTs ?? endTs
-            let printDur: Int? =
-                ModelBrowserHTTP.intValue(item["print_time"]).flatMap { $0 > 0 ? $0 : nil }
-                ?? ModelBrowserHTTP.intValue(item["total_time"]).flatMap { $0 > 0 ? $0 : nil }
-                ?? ModelBrowserHTTP.intValue(item["cost_time"]).flatMap { $0 > 0 ? $0 : nil }
-                ?? ModelBrowserHTTP.intValue(item["duration"]).flatMap { $0 > 0 ? $0 : nil }
-                ?? {
-                    if let b = beginTs, let e = endTs, e > b, (e - b) < 30 * 86400 {
-                        return Int(e - b)
-                    }
-                    return nil
-                }()
+            var printDur: Int?
+            for key in ["print_time", "total_time", "cost_time", "duration"] where printDur == nil {
+                if let v = ModelBrowserHTTP.intValue(item[key]), v > 0 { printDur = v }
+            }
+            if printDur == nil, let b = beginTs, let e = endTs, e > b, e - b < 30 * 86400 {
+                printDur = Int(e - b)
+            }
             let rawThumb = ["thumbnail", "thumbnail_url", "thumb_url", "preview_url", "pic_url", "image_url"]
                 .compactMap { (item[$0] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first { !$0.isEmpty }
@@ -676,15 +672,13 @@ public enum LanTimelapse {
             let beginTs = int64Positive(item["BeginTime"])
             let endTs = int64Positive(item["EndTime"])
             let ts = beginTs ?? endTs
-            let printDur: Int? =
-                ModelBrowserHTTP.intValue(item["TotalTime"]).flatMap { $0 > 0 ? $0 : nil }
-                ?? ModelBrowserHTTP.intValue(item["PrintTime"]).flatMap { $0 > 0 ? $0 : nil }
-                ?? {
-                    if let b = beginTs, let e = endTs, e > b, (e - b) < 30 * 86400 {
-                        return Int(e - b)
-                    }
-                    return nil
-                }()
+            var printDur: Int?
+            for key in ["TotalTime", "PrintTime"] where printDur == nil {
+                if let v = ModelBrowserHTTP.intValue(item[key]), v > 0 { printDur = v }
+            }
+            if printDur == nil, let b = beginTs, let e = endTs, e > b, e - b < 30 * 86400 {
+                printDur = Int(e - b)
+            }
             let rawThumb = ["Thumbnail", "PreviewUrl", "ThumbUrl"]
                 .compactMap { (item[$0] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first { !$0.isEmpty }
