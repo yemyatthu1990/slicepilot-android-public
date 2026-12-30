@@ -460,6 +460,7 @@
     <string name="br_shelf_models">Modelle</string>
     <string name="br_shelf_gcode">G-Code</string>
     <string name="br_shelf_photos">Fotos</string>
+    <string name="br_shelf_media">Medien</string>
     <string name="br_on_device">Auf dem Gerät</string>
     <string name="br_loading_saved_models">Gespeicherte Modelle werden geladen…</string>
     <string name="br_no_saved_on_site">Noch keine gespeicherten oder gelikten Modelle auf %1$s.</string>
@@ -1398,4 +1399,8 @@
     <string name="tl_err_save_failed">Video konnte nicht in der Galerie gespeichert werden.</string>
     <string name="tl_err_no_video_player">Keine App zum Abspielen dieses Videos gefunden.</string>
     <string name="tl_err_share_failed">Video konnte nicht geteilt werden.</string>
+    <string name="tl_from_printer">Vom Drucker</string>
+    <string name="tl_delete_local_title">Lokales Video löschen?</string>
+    <string name="tl_delete_local_message">„%1$s“ von diesem Gerät entfernen? Eine Kopie auf dem Drucker bleibt erhalten.</string>
+    <string name="tl_no_downloaded_hint">Lade Zeitraffer von deinem WLAN-Drucker herunter, um sie hier anzusehen und zu teilen.</string>
 </resources>

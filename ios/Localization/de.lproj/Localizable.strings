@@ -1265,6 +1265,11 @@
 "Time-lapse rendered and ready to download." = "Zeitraffer gerendert und bereit zum Download.";
 "Time-lapse downloaded." = "Zeitraffer heruntergeladen.";
 "Time-lapse removed from printer." = "Zeitraffer vom Drucker entfernt.";
+"From printer" = "Vom Drucker";
+"Media" = "Medien";
+"Delete local video?" = "Lokales Video löschen?";
+"Remove \"%@\" from this device? Any copy on the printer is kept." = "„%@“ von diesem Gerät entfernen? Eine Kopie auf dem Drucker bleibt erhalten.";
+"Download time-lapses from your Wi-Fi printer to view and share them here." = "Lade Zeitraffer von deinem WLAN-Drucker herunter, um sie hier anzusehen und zu teilen.";
 "Rendering is only needed on Elegoo Centauri Carbon 2." = "Rendern ist nur beim Elegoo Centauri Carbon 2 nötig.";
 "This time-lapse has no raw frames to render." = "Für diesen Zeitraffer gibt es keine Rohbilder zum Rendern.";
 "The printer could not start rendering this time-lapse." = "Der Drucker konnte das Rendern dieses Zeitraffers nicht starten.";

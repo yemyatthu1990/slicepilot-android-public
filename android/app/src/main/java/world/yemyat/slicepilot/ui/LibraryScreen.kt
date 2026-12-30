@@ -39,9 +39,11 @@ import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -116,10 +118,13 @@ fun LibraryScreen(
     val entries by favorites.entries.collectAsStateWithLifecycle()
     val gcodes by vm.gcodeHistory.entries.collectAsStateWithLifecycle()
     val photos by vm.photos.collectAsStateWithLifecycle()
+    val savedTimelapses by vm.savedTimelapses.collectAsStateWithLifecycle()
+    val timelapseCapabilities by vm.timelapseCapabilities.collectAsStateWithLifecycle()
     val browse by browser.state.collectAsStateWithLifecycle()
     val bambuCloudLoggedIn by vm.bambuCloudLoggedIn.collectAsStateWithLifecycle()
     val printers by vm.printers.collectAsStateWithLifecycle()
     val cloudMessage by vm.cloudMessage.collectAsStateWithLifecycle()
+    var timelapsesSheetOpen by remember { mutableStateOf(false) }
 
     val signedInSources =
         remember(
@@ -163,7 +168,7 @@ fun LibraryScreen(
             mapOf(
                 LibraryTab.MODELS to (entries.size + remoteCount),
                 LibraryTab.GCODE to gcodes.size,
-                LibraryTab.PHOTOS to photos.size,
+                LibraryTab.PHOTOS to (photos.size + savedTimelapses.size),
             )
 
         Column(
@@ -241,10 +246,26 @@ fun LibraryScreen(
                 }
 
                 LibraryTab.PHOTOS -> {
-                    CameraPhotos(vm = vm, compact = isCompact)
+                    CameraPhotos(
+                        vm = vm,
+                        savedTimelapses = savedTimelapses,
+                        canBrowsePrinterTimelapses = timelapseCapabilities.canList,
+                        onBrowsePrinterTimelapses = { timelapsesSheetOpen = true },
+                        compact = isCompact,
+                    )
                 }
             }
         }
+    }
+
+    if (timelapsesSheetOpen) {
+        TimelapseVideosSheet(
+            vm = vm,
+            onDismiss = {
+                timelapsesSheetOpen = false
+                vm.refreshSavedTimelapses()
+            },
+        )
     }
 }
 
@@ -266,7 +287,7 @@ private fun SegmentedShelf(
                     when (it) {
                         LibraryTab.MODELS -> stringResource(R.string.br_shelf_models)
                         LibraryTab.GCODE -> stringResource(R.string.br_shelf_gcode)
-                        LibraryTab.PHOTOS -> stringResource(R.string.br_shelf_photos)
+                        LibraryTab.PHOTOS -> stringResource(R.string.br_shelf_media)
                     }
                 "$label · ${counts[it] ?: 0}"
             },
@@ -1061,15 +1082,49 @@ private fun FileTile(
     }
 }
 
-/** The "Photos" shelf: the camera grid, or the reason it is empty. */
+/** The "Photos" shelf: downloaded time-lapse videos + printer camera photos. */
 @Composable
 private fun CameraPhotos(
     vm: AppViewModel,
+    savedTimelapses: List<AppViewModel.SavedTimelapse>,
+    canBrowsePrinterTimelapses: Boolean,
+    onBrowsePrinterTimelapses: () -> Unit,
     compact: Boolean = true,
 ) {
     val photos by vm.photos.collectAsStateWithLifecycle()
+    var confirmDeleteVideo by remember { mutableStateOf<AppViewModel.SavedTimelapse?>(null) }
 
-    if (photos.isEmpty()) {
+    LaunchedEffect(Unit) {
+        vm.refreshSavedTimelapses()
+    }
+
+    val pendingVideo = confirmDeleteVideo
+    if (pendingVideo != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteVideo = null },
+            title = { Text(stringResource(R.string.tl_delete_local_title)) },
+            text = { Text(stringResource(R.string.tl_delete_local_message, pendingVideo.title)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        vm.deleteSavedTimelapse(pendingVideo)
+                        confirmDeleteVideo = null
+                    },
+                ) {
+                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteVideo = null }) {
+                    Text(stringResource(R.string.keep))
+                }
+            },
+        )
+    }
+
+    val showTimelapseSection = savedTimelapses.isNotEmpty() || canBrowsePrinterTimelapses
+
+    if (photos.isEmpty() && !showTimelapseSection) {
         EmptyShelf(
             icon = Icons.Filled.PhotoCamera,
             title = stringResource(R.string.no_photos_yet),
@@ -1077,10 +1132,125 @@ private fun CameraPhotos(
             action = null,
             compact = compact,
         )
-    } else {
-        // The grid itself (and the full-size viewer it opens) lives with the print
-        // screens, where the photos come from.
+    } else if (!showTimelapseSection) {
         PhotosTab(vm = vm, modifier = Modifier.fillMaxSize())
+    } else {
+        PhotosTab(
+            vm = vm,
+            modifier = Modifier.fillMaxSize(),
+            headerContent = {
+                item(key = "timelapses_header", span = { GridItemSpan(maxLineSpan) }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.VideoLibrary,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                stringResource(R.string.tl_sheet_title),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        if (canBrowsePrinterTimelapses) {
+                            TextButton(
+                                onClick = onBrowsePrinterTimelapses,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    stringResource(R.string.tl_from_printer),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (savedTimelapses.isEmpty()) {
+                    item(key = "timelapses_hint", span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            stringResource(R.string.tl_no_downloaded_hint),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                } else {
+                    gridItems(
+                        items = savedTimelapses,
+                        key = { "tl:${it.path}" },
+                        span = { GridItemSpan(maxLineSpan) },
+                    ) { video ->
+                        FileRow(
+                            title = video.title,
+                            detail = "${fileSize(video.sizeBytes)} · ${fileDate(video.savedAt)}",
+                            onClick = { vm.playSavedTimelapse(video) },
+                            onShare = { vm.shareSavedTimelapse(video) },
+                            onDelete = { confirmDeleteVideo = video },
+                            leading = {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .size(60.dp)
+                                            .clip(RoundedCornerShape(Radius.sm))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Filled.PlayArrow,
+                                        contentDescription = stringResource(R.string.tl_play),
+                                        modifier = Modifier.size(28.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
+                if (photos.isNotEmpty()) {
+                    item(key = "photos_header", span = { GridItemSpan(maxLineSpan) }) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.PhotoCamera,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                stringResource(R.string.br_shelf_photos),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                } else if (savedTimelapses.isEmpty()) {
+                    item(key = "photos_empty", span = { GridItemSpan(maxLineSpan) }) {
+                        EmptyShelf(
+                            icon = Icons.Filled.PhotoCamera,
+                            title = stringResource(R.string.no_photos_yet),
+                            body = stringResource(R.string.take_one_with_the_shutter_on_the_printer_camera),
+                            action = null,
+                            compact = compact,
+                        )
+                    }
+                }
+            },
+        )
     }
 }
 

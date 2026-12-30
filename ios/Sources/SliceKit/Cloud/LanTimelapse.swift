@@ -58,6 +58,25 @@ public struct TimelapseCapabilities: Equatable, Sendable {
     }
 }
 
+/// A downloaded time-lapse video stored locally on this device (shown in Files -> Photos).
+public struct SavedTimelapse: Identifiable, Equatable, Sendable {
+    public let url: URL
+    public let filename: String
+    public let title: String
+    public let sizeBytes: Int64
+    public let savedAt: Int64
+
+    public var id: String { url.path }
+
+    public init(url: URL, filename: String, title: String, sizeBytes: Int64, savedAt: Int64) {
+        self.url = url
+        self.filename = filename
+        self.title = title
+        self.sizeBytes = sizeBytes
+        self.savedAt = savedAt
+    }
+}
+
 /// Wi-Fi / LAN time-lapse video listing, CC2 rendering (`1051`), downloading, and deletion
 /// across all supported local printer protocols (Swift mirror of `LanTimelapse.kt`).
 public enum LanTimelapse {

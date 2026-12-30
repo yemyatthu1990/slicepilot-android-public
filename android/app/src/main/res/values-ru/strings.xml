@@ -460,6 +460,7 @@
     <string name="br_shelf_models">Модели</string>
     <string name="br_shelf_gcode">G-код</string>
     <string name="br_shelf_photos">Фото</string>
+    <string name="br_shelf_media">Медиа</string>
     <string name="br_on_device">На устройстве</string>
     <string name="br_loading_saved_models">Загрузка сохранённых моделей…</string>
     <string name="br_no_saved_on_site">На %1$s пока нет сохранённых или понравившихся моделей.</string>
@@ -1430,4 +1431,8 @@
     <string name="tl_err_save_failed">Не удалось сохранить видео в галерею.</string>
     <string name="tl_err_no_video_player">Не найдено приложение для воспроизведения видео.</string>
     <string name="tl_err_share_failed">Не удалось поделиться видео.</string>
+    <string name="tl_from_printer">С принтера</string>
+    <string name="tl_delete_local_title">Удалить локальное видео?</string>
+    <string name="tl_delete_local_message">Удалить «%1$s» с этого устройства? Копия на принтере сохранится.</string>
+    <string name="tl_no_downloaded_hint">Скачайте таймлапсы с Wi-Fi-принтера, чтобы смотреть и делиться ими здесь.</string>
 </resources>

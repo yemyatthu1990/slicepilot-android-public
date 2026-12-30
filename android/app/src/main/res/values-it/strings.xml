@@ -460,6 +460,7 @@
     <string name="br_shelf_models">Modelli</string>
     <string name="br_shelf_gcode">G-code</string>
     <string name="br_shelf_photos">Foto</string>
+    <string name="br_shelf_media">Media</string>
     <string name="br_on_device">Sul dispositivo</string>
     <string name="br_loading_saved_models">Caricamento dei modelli salvati…</string>
     <string name="br_no_saved_on_site">Nessun modello salvato o piaciuto su %1$s.</string>
@@ -1398,4 +1399,8 @@
     <string name="tl_err_save_failed">Impossibile salvare il video nella galleria.</string>
     <string name="tl_err_no_video_player">Nessuna app trovata per riprodurre questo video.</string>
     <string name="tl_err_share_failed">Impossibile condividere il video.</string>
+    <string name="tl_from_printer">Dalla stampante</string>
+    <string name="tl_delete_local_title">Eliminare il video locale?</string>
+    <string name="tl_delete_local_message">Rimuovere \"%1$s\" da questo dispositivo? L’eventuale copia sulla stampante viene mantenuta.</string>
+    <string name="tl_no_downloaded_hint">Scarica i timelapse dalla stampante Wi-Fi per vederli e condividerli qui.</string>
 </resources>

@@ -11,6 +11,7 @@ final class LibraryViewModel: ObservableObject {
 
     @Published public var libraryTab: LibraryTab = .models
     @Published public var photos: [CameraPhoto] = []
+    @Published public var savedTimelapses: [SavedTimelapse] = []
 
     /// Callback invoked when the user opens a saved model so `RootView` switches to Print setup.
     var onOpenModel: ((String) -> Void)?
@@ -49,7 +50,16 @@ final class LibraryViewModel: ObservableObject {
             .dropFirst()
             .sink { [weak self] _ in self?.refreshPhotos() }
             .store(in: &cancellables)
+        home.printer.$savedTimelapseCount
+            .dropFirst()
+            .sink { [weak self] _ in self?.refreshSavedTimelapses() }
+            .store(in: &cancellables)
+        home.printer.$timelapseCapabilities
+            .dropFirst()
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
         refreshPhotos()
+        refreshSavedTimelapses()
         gcodeHistory.renderMissingThumbs()
     }
 
@@ -95,7 +105,10 @@ final class LibraryViewModel: ObservableObject {
     /// `AppViewModel.kt:1247 selectLibraryTab` — "if (tab == LibraryTab.PHOTOS) refreshPhotos()",
     /// then publish the selection.
     func selectLibraryTab(_ tab: LibraryTab) {
-        if tab == .photos { refreshPhotos() }
+        if tab == .photos {
+            refreshPhotos()
+            refreshSavedTimelapses()
+        }
         libraryTab = tab
     }
 
@@ -146,6 +159,54 @@ final class LibraryViewModel: ObservableObject {
         home.printer.refreshPhotoCount()
     }
 
+    /// Scans `Documents/Timelapses` (and legacy `Caches/timelapses`) for downloaded videos, newest first.
+    func refreshSavedTimelapses() {
+        let fm = FileManager.default
+        let videoExts: Set<String> = ["mp4", "avi", "mov", "m4v", "mkv", "webm", "mpg", "mpeg"]
+        var found: [URL] = []
+        var seenNames: Set<String> = []
+        func scan(root: URL) {
+            guard let enumerator = fm.enumerator(
+                at: root,
+                includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
+                options: [.skipsHiddenFiles]
+            ) else { return }
+            for case let url as URL in enumerator {
+                guard videoExts.contains(url.pathExtension.lowercased()) else { continue }
+                let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                guard vals?.isRegularFile == true, (vals?.fileSize ?? 0) > 0 else { continue }
+                if seenNames.insert(url.lastPathComponent).inserted {
+                    found.append(url)
+                }
+            }
+        }
+        scan(root: PrinterViewModel.timelapseStorageRoot())
+        scan(root: PrinterViewModel.legacyTimelapseCacheRoot())
+        savedTimelapses = found
+            .compactMap { url -> SavedTimelapse? in
+                let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                let size = Int64(vals?.fileSize ?? 0)
+                guard size > 0 else { return nil }
+                let savedMs = Int64((vals?.contentModificationDate ?? Date()).timeIntervalSince1970 * 1000)
+                let filename = url.lastPathComponent
+                let stem = url.deletingPathExtension().lastPathComponent
+                return SavedTimelapse(
+                    url: url,
+                    filename: filename,
+                    title: stem.isEmpty ? filename : stem,
+                    sizeBytes: size,
+                    savedAt: savedMs
+                )
+            }
+            .sorted { $0.savedAt > $1.savedAt }
+    }
+
+    func deleteSavedTimelapse(_ item: SavedTimelapse) {
+        try? FileManager.default.removeItem(at: item.url)
+        home.printer.onLocalTimelapseDeleted(url: item.url)
+        refreshSavedTimelapses()
+    }
+
     func openModel(path: String) {
         if let onOpenModel {
             onOpenModel(path)
@@ -185,7 +246,7 @@ final class LibraryViewModel: ObservableObject {
         return [
             .models: favorites.entries.count + remoteCount,
             .gcode: gcodeHistory.entries.count,
-            .photos: photos.count,
+            .photos: photos.count + savedTimelapses.count,
         ]
     }
 }

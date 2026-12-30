@@ -460,6 +460,7 @@
     <string name="br_shelf_models">Modelos</string>
     <string name="br_shelf_gcode">G-code</string>
     <string name="br_shelf_photos">Fotos</string>
+    <string name="br_shelf_media">Medios</string>
     <string name="br_on_device">En el dispositivo</string>
     <string name="br_loading_saved_models">Cargando modelos guardados…</string>
     <string name="br_no_saved_on_site">Aún no hay modelos guardados o con «Me gusta» en %1$s.</string>
@@ -1398,4 +1399,8 @@
     <string name="tl_err_save_failed">No se pudo guardar el vídeo en la galería.</string>
     <string name="tl_err_no_video_player">No se encontró ninguna app para reproducir este vídeo.</string>
     <string name="tl_err_share_failed">No se pudo compartir el vídeo.</string>
+    <string name="tl_from_printer">De la impresora</string>
+    <string name="tl_delete_local_title">¿Eliminar vídeo local?</string>
+    <string name="tl_delete_local_message">¿Eliminar \"%1$s\" de este dispositivo? La copia en la impresora se conserva.</string>
+    <string name="tl_no_downloaded_hint">Descarga timelapses de tu impresora Wi-Fi para verlos y compartirlos aquí.</string>
 </resources>

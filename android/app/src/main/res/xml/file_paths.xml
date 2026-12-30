@@ -9,6 +9,9 @@
     <files-path
         name="gcodes"
         path="gcodes/" />
+    <files-path
+        name="timelapses"
+        path="timelapses/" />
     <external-files-path
         name="pictures"
         path="Pictures/" />

@@ -460,6 +460,7 @@
     <string name="br_shelf_models">Modèles</string>
     <string name="br_shelf_gcode">G-code</string>
     <string name="br_shelf_photos">Photos</string>
+    <string name="br_shelf_media">Médias</string>
     <string name="br_on_device">Sur l\'appareil</string>
     <string name="br_loading_saved_models">Chargement des modèles enregistrés…</string>
     <string name="br_no_saved_on_site">Aucun modèle enregistré ou aimé sur %1$s pour le moment.</string>
@@ -1398,4 +1399,8 @@
     <string name="tl_err_save_failed">Impossible d\'enregistrer la vidéo dans la galerie.</string>
     <string name="tl_err_no_video_player">Aucune application trouvée pour lire cette vidéo.</string>
     <string name="tl_err_share_failed">Impossible de partager la vidéo.</string>
+    <string name="tl_from_printer">Depuis l’imprimante</string>
+    <string name="tl_delete_local_title">Supprimer la vidéo locale ?</string>
+    <string name="tl_delete_local_message">Supprimer « %1$s » de cet appareil ? La copie sur l’imprimante est conservée.</string>
+    <string name="tl_no_downloaded_hint">Téléchargez les time-lapses de votre imprimante Wi-Fi pour les voir et les partager ici.</string>
 </resources>
