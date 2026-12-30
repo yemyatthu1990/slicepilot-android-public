@@ -2130,6 +2130,25 @@ public final class PrinterViewModel: ObservableObject {
             material: trimmed.isEmpty ? "PLA" : trimmed,
             colorHex: colorHex.hasPrefix("#") ? colorHex : "#\(colorHex)"
         )
+        saveManualSpools(spools, for: printer)
+        guard printer.lanProtocol == .moonraker, let entry = spools.first(where: { $0.trayId == trayId }) else { return }
+        // The report kept here can be older than the spools: note what the printer says now, or the
+        // entry is dropped as soon as the printer is heard again.
+        Task { [weak self] in
+            guard let now = await LanPrinterClient.queryMoonrakerAfcFilament(printer: printer), let self else { return }
+            let current = self.manualSpools(for: printer)
+            if current.contains(entry) {
+                self.saveManualSpools(
+                    ManualSpools.put(current, reported: now, trayId: trayId, material: entry.material, colorHex: entry.colorHex),
+                    for: printer
+                )
+            }
+            self.filaments[printer.id] = now
+            if let ip = printer.ip { self.filaments[ip] = now }
+        }
+    }
+
+    private func saveManualSpools(_ spools: [ManualSpool], for printer: ConnectedPrinter) {
         manualSpoolsByPrinter[printer.id] = spools
         if let data = try? JSONEncoder().encode(spools) {
             UserDefaults.standard.set(data, forKey: Self.manualSpoolsKey(printer.id))
