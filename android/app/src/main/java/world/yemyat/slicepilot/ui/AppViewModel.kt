@@ -1209,6 +1209,7 @@ class AppViewModel(
     private var cloudMonitorJob: Job? = null
     private var monitoredCloudSerial: String? = null
     private var monitoredLanId: String? = null
+    private var monitoredLanIp: String? = null
     private var mqttStartJob: Job? = null
     private var checkSessionJob: Job? = null
 
@@ -1236,6 +1237,7 @@ class AppViewModel(
         backgroundShutdownJob = null
         printMonitorJob?.cancel()
         monitoredLanId = sp.id
+        monitoredLanIp = ip
         clearStatusHolds()
         val monitor: world.yemyat.slicepilot.cloud.PrintMonitor =
             when (protocol) {
@@ -1311,18 +1313,26 @@ class AppViewModel(
                     }
                 }
                 var ok = monitor.start(ip, resolvedSerial, accessCode)
+                val isCc2 = monitor === lanPrintMonitor
                 // The CC2 MQTT broker keeps dead sessions (e.g. from a force-killed app)
                 // for tens of seconds and answers "too many clients" meanwhile — back off
                 // long enough (≈20 s total) for the broker to free the slots. The CC1
                 // monitor keeps reconnecting on its own after a failed start.
+                // Never waste 17 s retrying a rejected MQTT password: prompt for the code instead.
                 for (attempt in 0 until 4) {
                     if (ok || isCc1 || !isActive) break
+                    if (isCc2 && lanPrintMonitor.lastAuthFailed) break
                     delay(longArrayOf(1500, 3000, 5000, 8000)[attempt])
                     ok = monitor.start(ip, resolvedSerial, accessCode)
                 }
                 // A cancelled start (user pressed back and reopened) must not clobber the
                 // status of the monitor that replaced it.
                 if (!isActive) return@launch
+                if (!ok && isCc2 && lanPrintMonitor.lastAuthFailed && _accessCodePrompt.value == null &&
+                    selectedPrinter?.isLocal == true && selectedPrinter?.id == sp.id
+                ) {
+                    handleAccessCodeRejection(sp)
+                }
                 if (ok) {
                     monitor.status.collectLatest { incoming ->
                         if (incoming != null) newPrint.await(incoming.state)
@@ -1745,6 +1755,7 @@ class AppViewModel(
         clearStatusHolds()
         monitoredCloudSerial = null
         monitoredLanId = null
+        monitoredLanIp = null
         lanPrintMonitor.shutdown()
         lanPrintMonitorCc1.shutdown()
         lanPrintMonitorMoonraker.shutdown()
@@ -1895,7 +1906,12 @@ class AppViewModel(
             if (_demoMode.value) {
                 _printStatus.value != null
             } else if (sp.isLocal) {
-                printMonitorJob?.isActive == true && monitoredLanId == sp.id && _printStatus.value != null
+                val lp = sp.lanPrinter ?: _selectedLanPrinter.value
+                val expectedIp = sp.ip ?: lp?.ip
+                printMonitorJob?.isActive == true &&
+                    monitoredLanId == sp.id &&
+                    monitoredLanIp == expectedIp &&
+                    _printStatus.value != null
             } else {
                 val serial = sp.cloudPrinter?.id ?: sp.id
                 cloudMonitorJob?.isActive == true && monitoredCloudSerial == serial && _printStatus.value != null
@@ -1931,7 +1947,12 @@ class AppViewModel(
         viewModelScope.launch {
             if (sp.isLocal) {
                 val lp = sp.lanPrinter ?: _selectedLanPrinter.value
-                startPrintMonitoring(sp, lp?.let { storedAccessCode(it) }.orEmpty())
+                val code = lp?.let { storedAccessCode(it) }.orEmpty()
+                if (lp?.needsAccessCode == true && code.isBlank()) {
+                    if (_accessCodePrompt.value == null) _accessCodePrompt.value = lp
+                    return@launch
+                }
+                startPrintMonitoring(sp, code)
             } else {
                 startCloudPrintMonitoring(sp)
             }
@@ -4874,6 +4895,28 @@ class AppViewModel(
         _accessCodePrompt.value = null
         _cloudMessage.value = AppStrings.get(R.string.vm_access_code_saved)
         EventNotifier.trackEvent("lan_access_code_saved")
+
+        // Restart the active LAN monitor immediately with the new access code instead of letting
+        // a failed or empty-code retry loop stay stuck until app restart.
+        val sp = selectedPrinter
+        val matchesSelected =
+            sp != null &&
+                sp.isLocal &&
+                (sp.id == printer.id ||
+                    (printer.serial.isNotBlank() && sp.serial == printer.serial) ||
+                    (printer.ip.isNotBlank() && sp.ip == printer.ip))
+        if (matchesSelected && sp != null) {
+            stopWatchingPrinter()
+            val onLiveScreen =
+                _screen.value == Screen.Printer ||
+                    _screen.value == Screen.DeviceStatus ||
+                    _screen.value == Screen.CameraFull
+            if (onLiveScreen) {
+                watchSelectedPrinter()
+            } else {
+                startPrintMonitoring(sp, trimmed)
+            }
+        }
         refreshLanFilament(printer)
 
         // A print was rejected on the printer's code — retry it right away.
@@ -5077,7 +5120,9 @@ class AppViewModel(
         p: CloudPrinter,
         auto: Boolean = false,
     ) {
-        if (monitoredLanId != null) stopWatchingPrinter()
+        if (monitoredLanId != null || (monitoredCloudSerial != null && monitoredCloudSerial != p.id)) {
+            stopWatchingPrinter()
+        }
         setDisconnectedByUser(false)
         val isBambu = p.provider == world.yemyat.slicepilot.cloud.CloudProvider.BAMBU
         _selectedPrinterId.value = p.id
@@ -8982,7 +9027,15 @@ class AppViewModel(
                 AppStrings.get(R.string.vm_printer_in_cloud_mode)
             return
         }
-        if (monitoredCloudSerial != null || (monitoredLanId != null && monitoredLanId != printer.id)) {
+        val accessCode = storedAccessCode(printer)
+        val alreadyMonitoringSame =
+            monitoredCloudSerial == null &&
+                monitoredLanId == printer.id &&
+                monitoredLanIp == printer.ip &&
+                printMonitorJob?.isActive == true &&
+                (printer.protocol != world.yemyat.slicepilot.cloud.PrinterProtocol.CC2_MQTT ||
+                    lanPrintMonitor.isConnectedTo(printer.ip, printer.serial, accessCode))
+        if (!alreadyMonitoringSame) {
             stopWatchingPrinter()
         }
         _selectedLanPrinter.value = printer
@@ -9006,13 +9059,24 @@ class AppViewModel(
 
         // Check if we have cached filament for this printer or use default
         applyFilament(printer.serial, printer.ip, cachedFilament(printer.serial, printer.ip))
-        refreshLanFilament(printer)
-        // Klipper sends every spool change to a running monitor; the CC2 starts its own while refreshing.
-        if (printer.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.MOONRAKER && printMonitorJob?.isActive != true) {
-            startPrintMonitoring(printer.toConnectedPrinter(), storedAccessCode(printer))
-        }
-        if (printer.needsAccessCode && storedAccessCode(printer).isBlank()) {
+        if (printer.needsAccessCode && accessCode.isBlank()) {
+            // Wait for the user to enter the access code before starting the CC2 MQTT session,
+            // so we don't burn a client slot or leave a failing empty-code retry loop running.
             _accessCodePrompt.value = printer
+        } else {
+            val onLiveScreen =
+                _screen.value == Screen.Printer ||
+                    _screen.value == Screen.DeviceStatus ||
+                    _screen.value == Screen.CameraFull
+            if (onLiveScreen) {
+                watchSelectedPrinter()
+            } else {
+                refreshLanFilament(printer)
+                // Klipper sends every spool change to a running monitor; the CC2 starts its own while refreshing.
+                if (printer.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.MOONRAKER && printMonitorJob?.isActive != true) {
+                    startPrintMonitoring(printer.toConnectedPrinter(), accessCode)
+                }
+            }
         }
         EventNotifier.trackEvent(
             "printer_selected",
@@ -9050,6 +9114,7 @@ class AppViewModel(
     }
 
     fun clearSelectedPrinter() {
+        stopWatchingPrinter()
         setDisconnectedByUser(true)
         val previous = _selectedPrinter.value
         EventNotifier.trackEvent(

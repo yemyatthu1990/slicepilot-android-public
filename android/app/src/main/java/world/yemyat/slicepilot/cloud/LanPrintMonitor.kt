@@ -363,6 +363,9 @@ class LanPrintMonitor(
     @Volatile private var lastConnectError: String? = null
     @Volatile private var lastAuthFailure = false
 
+    /** True when the last MQTT connect failed with bad username/password (wrong CC2 access code). */
+    val lastAuthFailed: Boolean get() = lastAuthFailure
+
     private val _status = MutableStateFlow<PrintStatus?>(null)
     override val status: StateFlow<PrintStatus?> = _status.asStateFlow()
 

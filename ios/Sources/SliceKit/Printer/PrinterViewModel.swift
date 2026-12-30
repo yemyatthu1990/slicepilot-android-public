@@ -169,8 +169,8 @@ public final class PrinterViewModel: ObservableObject {
     // MARK: - Selection & lifecycle
 
     public func selectPrinter(_ printer: ConnectedPrinter) {
-        if let current = selectedPrinter, current.id == printer.id {
-            // Same printer: only go on when its address or access code changed.
+        if let current = selectedPrinter, current.id == printer.id, current.isLocal == printer.isLocal {
+            // Same printer & transport: only go on when its address or access code changed.
             guard printer.isLocal,
                   current.ip != printer.ip || current.port != printer.port || current.apiKey != printer.apiKey
             else { return }
@@ -1386,9 +1386,10 @@ public final class PrinterViewModel: ObservableObject {
             stopActiveMonitor()
             return
         }
-        if watchingPrinterId == printer.id && watchTask != nil { return }
+        let watchKey = "\(printer.id)|\(printer.isLocal)|\(printer.ip ?? "")|\(printer.apiKey)"
+        if watchingPrinterId == watchKey && watchTask != nil { return }
         stopActiveMonitor()
-        watchingPrinterId = printer.id
+        watchingPrinterId = watchKey
 
         if printer.isLocal {
             switch printer.lanProtocol {
