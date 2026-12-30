@@ -979,6 +979,16 @@
     <string name="sys_text_on_plate">Эта грань обращена к столу, и модель встанет на выпуклые буквы. Используйте гравировку или поверните модель.</string>
     <string name="sys_text_overhang">Выпуклый текст на грани, обращённой вниз, печатается с нависаниями. Включите поддержки или используйте гравировку.</string>
     <string name="sys_plate_n">Пластина %1$d</string>
+    <string name="sys_wn_v96_timelapse_title">Видео таймлапсов</string>
+    <string name="sys_wn_v96_timelapse_body">Включите «Таймлапс» перед печатью, и принтер запишет видео. Смотрите, скачивайте и отправляйте видео на вкладке «Принтер» или в «Файлы» > «Медиа». Работает только по Wi-Fi, а некоторые принтеры записывают видео, но не могут его передать.</string>
+    <string name="sys_wn_v96_savedmodels_title">Сохранённые модели в «Файлах»</string>
+    <string name="sys_wn_v96_savedmodels_body">Вошли в MakerWorld, Printables, Nexprint или Cults3D? Модели, которые вы там сохранили или отметили, теперь видны в «Файлах» рядом с моделями на устройстве.</string>
+    <string name="sys_wn_v96_savefile_title">Сохранение файла модели</string>
+    <string name="sys_wn_v96_savefile_body">Новая кнопка рядом с «3D-правка» в разделе «Настройка печати» сохраняет исходный файл модели на устройство. Изменения, сделанные в приложении, в него не входят.</string>
+    <string name="sys_wn_v96_u1spools_title">Цвета катушек Snapmaker U1</string>
+    <string name="sys_wn_v96_u1spools_body">Snapmaker U1 теперь показывает цвета своих катушек. Катушки, введённые вручную, больше не пропадают и остаются, пока принтер не сообщит о новой в этом слоте.</string>
+    <string name="sys_wn_v96_cc2wifi_title">Centauri Carbon 2 по Wi-Fi</string>
+    <string name="sys_wn_v96_cc2wifi_body">Состояние и камера подключаются сразу после перехода принтера на Wi-Fi или ввода кода доступа, без перезапуска приложения.</string>
     <string name="sys_wn_v95_skip_title">Пропуск детали на Centauri Carbon 2</string>
     <string name="sys_wn_v95_skip_body">Деталь отклеилась? Пропустите её, и остальные допечатаются: по Wi-Fi или через Elegoo Cloud, в том числе в многоцветной печати. Нужна печать из 2–10 деталей, нарезанная в этой версии. Пока это тестовая функция.</string>
     <string name="sys_wn_v95_plate_title">Несколько моделей на одном столе</string>

@@ -979,6 +979,16 @@
     <string name="sys_text_on_plate">Diese Fläche zeigt zur Platte, das Modell würde auf den erhabenen Buchstaben stehen. Graviere stattdessen oder dreh das Modell.</string>
     <string name="sys_text_overhang">Erhabener Text auf einer nach unten zeigenden Fläche wird als Überhang gedruckt. Aktiviere Stützen oder graviere stattdessen.</string>
     <string name="sys_plate_n">Platte %1$d</string>
+    <string name="sys_wn_v96_timelapse_title">Zeitraffer-Videos</string>
+    <string name="sys_wn_v96_timelapse_body">Schalte vor dem Druck Zeitraffer ein, und dein Drucker nimmt ein Video auf. Unter Drucker oder Dateien > Medien kannst du die Videos ansehen, herunterladen und teilen. Das geht nur per WLAN, und manche Drucker nehmen zwar auf, senden ihre Videos aber nicht.</string>
+    <string name="sys_wn_v96_savedmodels_title">Gemerkte Modelle in Dateien</string>
+    <string name="sys_wn_v96_savedmodels_body">Bei MakerWorld, Printables, Nexprint oder Cults3D angemeldet? Modelle, die du dort gespeichert oder mit „Gefällt mir“ markiert hast, erscheinen jetzt unter Dateien, neben denen auf deinem Gerät.</string>
+    <string name="sys_wn_v96_savefile_title">Modelldatei speichern</string>
+    <string name="sys_wn_v96_savefile_body">Ein neuer Knopf neben „3D bearbeiten“ in der Druckeinrichtung speichert die originale Modelldatei auf deinem Gerät. Änderungen aus der App sind nicht enthalten.</string>
+    <string name="sys_wn_v96_u1spools_title">Spulenfarben beim Snapmaker U1</string>
+    <string name="sys_wn_v96_u1spools_body">Beim Snapmaker U1 siehst du jetzt die Farben der Spulen. Von Hand eingetragene Spulen verschwinden nicht mehr und bleiben, bis der Drucker auf dem Platz eine neue meldet.</string>
+    <string name="sys_wn_v96_cc2wifi_title">Centauri Carbon 2 per WLAN</string>
+    <string name="sys_wn_v96_cc2wifi_body">Status und Kamera verbinden sich jetzt sofort, wenn du den Drucker auf WLAN umstellst oder seinen Zugangscode eingibst, ohne Neustart der App.</string>
     <string name="sys_wn_v95_skip_title">Teile überspringen auf dem Centauri Carbon 2</string>
     <string name="sys_wn_v95_skip_body">Ein Teil hat sich gelöst? Überspringe es und lass den Rest fertig drucken, per WLAN oder Elegoo Cloud, auch bei mehrfarbigen Drucken. Dafür muss der Druck aus 2 bis 10 Teilen bestehen und mit dieser Version geslict sein. Noch ist es eine Testfunktion.</string>
     <string name="sys_wn_v95_plate_title">Mehrere Modelle auf einer Platte</string>

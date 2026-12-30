@@ -94,6 +94,13 @@ DESKTOP-CLASS ON-DEVICE SLICING ENGINE
 
 SlicePilot is an independent app. SlicePilot is not affiliated with, endorsed by, or sponsored by MakerWorld, Bambu Lab, Printables, Prusa Research, Thingiverse, Nexprint, OpenCentauri, or Elegoo. All trademarks belong to their respective owners.
 
+## What's new (1.24.0)
+• Time-lapse videos: record, browse, download and share them over Wi-Fi
+• Your saved and liked models from MakerWorld, Printables, Nexprint and Cults3D in Files
+• Save the original model file from Print setup
+• Snapmaker U1 shows its spool colours, and spools entered by hand stay
+• Centauri Carbon 2: status and camera connect right after switching to Wi-Fi
+
 ## What's new (1.23.0)
 • Skip a failed part on the Centauri Carbon 2, Wi-Fi or cloud (test feature)
 • Several models on one plate, copies, and a colour for each part

@@ -32,6 +32,48 @@ public enum WhatsNewCatalog {
     /// Newest first.
     public static let entries: [WhatsNewEntry] = [
         WhatsNewEntry(
+            version: "1.24.0",
+            title: String(localized: "Time-lapse Videos"),
+            description: String(localized: "Turn on Time-lapse before you print and your printer records a video. Browse, download and share the videos from the Printer tab or Files > Media. It works over Wi-Fi only, and some printers can record but not send their videos."),
+            symbol: "timelapse",
+            badge: String(localized: "NEW")
+        ),
+        WhatsNewEntry(
+            version: "1.24.0",
+            title: String(localized: "Your Saved Models in Files"),
+            description: String(localized: "Signed in to MakerWorld, Printables, Nexprint or Cults3D? The models you saved or liked there now show up in Files, next to the ones on your device."),
+            symbol: "bookmark",
+            badge: String(localized: "NEW")
+        ),
+        WhatsNewEntry(
+            version: "1.24.0",
+            title: String(localized: "Save the Model File"),
+            description: String(localized: "A new button next to Edit 3D in Print setup saves the original model file to your device. Changes you made in the app are not part of it."),
+            symbol: "square.and.arrow.down",
+            badge: String(localized: "NEW")
+        ),
+        WhatsNewEntry(
+            version: "1.24.0",
+            title: String(localized: "Klipper Printers Update Live"),
+            description: String(localized: "Klipper printers and the Snapmaker U1 now report changes within about a second, and the app reconnects by itself after a dropped connection."),
+            symbol: "bolt.horizontal",
+            badge: String(localized: "IMPROVED")
+        ),
+        WhatsNewEntry(
+            version: "1.24.0",
+            title: String(localized: "Snapmaker U1 Spool Colours"),
+            description: String(localized: "The Snapmaker U1 now shows the colours of its spools. Spools you enter by hand no longer disappear, and stay until the printer reports a new one in that slot."),
+            symbol: "paintpalette",
+            badge: String(localized: "FIXED")
+        ),
+        WhatsNewEntry(
+            version: "1.24.0",
+            title: String(localized: "Centauri Carbon 2 over Wi-Fi"),
+            description: String(localized: "Status and camera now connect as soon as you switch the printer to Wi-Fi or enter its access code, without restarting the app."),
+            symbol: "wifi",
+            badge: String(localized: "FIXED")
+        ),
+        WhatsNewEntry(
             version: "1.23.0",
             title: String(localized: "Skip a Part on the Centauri Carbon 2"),
             description: String(localized: "One part came loose? Skip it and let the rest finish, over Wi-Fi or Elegoo Cloud, in multicolour prints too. It needs a print of 2 to 10 parts sliced with this version, and it is still a test feature."),

@@ -979,6 +979,16 @@
     <string name="sys_text_on_plate">Esta cara apunta a la placa, así que el modelo se apoyaría sobre las letras en relieve. Graba en su lugar o gira el modelo.</string>
     <string name="sys_text_overhang">El texto en relieve en una cara orientada hacia abajo se imprime como voladizo. Activa los soportes o graba en su lugar.</string>
     <string name="sys_plate_n">Placa %1$d</string>
+    <string name="sys_wn_v96_timelapse_title">Vídeos time-lapse</string>
+    <string name="sys_wn_v96_timelapse_body">Activa Time-lapse antes de imprimir y la impresora grabará un vídeo. Mira, descarga y comparte los vídeos desde la pestaña Impresora o en Archivos > Medios. Solo funciona por Wi-Fi, y algunas impresoras graban pero no pueden enviar sus vídeos.</string>
+    <string name="sys_wn_v96_savedmodels_title">Tus modelos guardados en Archivos</string>
+    <string name="sys_wn_v96_savedmodels_body">¿Has iniciado sesión en MakerWorld, Printables, Nexprint o Cults3D? Los modelos que guardaste o marcaste con me gusta aparecen ahora en Archivos, junto a los de tu dispositivo.</string>
+    <string name="sys_wn_v96_savefile_title">Guardar el archivo del modelo</string>
+    <string name="sys_wn_v96_savefile_body">Un nuevo botón junto a Editar 3D, en Configuración, guarda el archivo original del modelo en tu dispositivo. Los cambios hechos en la app no se incluyen.</string>
+    <string name="sys_wn_v96_u1spools_title">Colores de bobinas en la Snapmaker U1</string>
+    <string name="sys_wn_v96_u1spools_body">La Snapmaker U1 muestra ahora los colores de sus bobinas. Las bobinas que introduces a mano ya no desaparecen y se mantienen hasta que la impresora indica una nueva en esa ranura.</string>
+    <string name="sys_wn_v96_cc2wifi_title">Centauri Carbon 2 por Wi-Fi</string>
+    <string name="sys_wn_v96_cc2wifi_body">El estado y la cámara se conectan en cuanto cambias la impresora a Wi-Fi o introduces su código de acceso, sin reiniciar la app.</string>
     <string name="sys_wn_v95_skip_title">Omitir una pieza en la Centauri Carbon 2</string>
     <string name="sys_wn_v95_skip_body">¿Se ha soltado una pieza? Omítela y deja que el resto termine, por Wi-Fi o Elegoo Cloud, también en impresiones multicolor. La impresión debe tener de 2 a 10 piezas y estar laminada con esta versión. Aún es una función de prueba.</string>
     <string name="sys_wn_v95_plate_title">Varios modelos en una placa</string>

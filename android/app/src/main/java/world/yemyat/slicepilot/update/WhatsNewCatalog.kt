@@ -34,6 +34,9 @@ enum class WhatsNewIcon {
     FIXES,
     CLOUD_PRINTING,
     CENTAURI,
+    TIMELAPSE,
+    SAVED_MODELS,
+    SAVE_FILE,
 }
 
 data class WhatsNewEntry(
@@ -71,6 +74,46 @@ object WhatsNewCatalog {
 
     val ENTRIES: List<WhatsNewEntry> =
         listOf(
+            WhatsNewEntry(
+                versionCode = 96,
+                versionLabel = "v1.24.0",
+                titleRes = R.string.sys_wn_v96_timelapse_title,
+                descriptionRes = R.string.sys_wn_v96_timelapse_body,
+                icon = WhatsNewIcon.TIMELAPSE,
+                badgeRes = R.string.sys_wn_badge_new,
+            ),
+            WhatsNewEntry(
+                versionCode = 96,
+                versionLabel = "v1.24.0",
+                titleRes = R.string.sys_wn_v96_savedmodels_title,
+                descriptionRes = R.string.sys_wn_v96_savedmodels_body,
+                icon = WhatsNewIcon.SAVED_MODELS,
+                badgeRes = R.string.sys_wn_badge_new,
+            ),
+            WhatsNewEntry(
+                versionCode = 96,
+                versionLabel = "v1.24.0",
+                titleRes = R.string.sys_wn_v96_savefile_title,
+                descriptionRes = R.string.sys_wn_v96_savefile_body,
+                icon = WhatsNewIcon.SAVE_FILE,
+                badgeRes = R.string.sys_wn_badge_new,
+            ),
+            WhatsNewEntry(
+                versionCode = 96,
+                versionLabel = "v1.24.0",
+                titleRes = R.string.sys_wn_v96_u1spools_title,
+                descriptionRes = R.string.sys_wn_v96_u1spools_body,
+                icon = WhatsNewIcon.FILAMENT_PROFILE,
+                badgeRes = R.string.sys_wn_badge_fixed,
+            ),
+            WhatsNewEntry(
+                versionCode = 96,
+                versionLabel = "v1.24.0",
+                titleRes = R.string.sys_wn_v96_cc2wifi_title,
+                descriptionRes = R.string.sys_wn_v96_cc2wifi_body,
+                icon = WhatsNewIcon.CENTAURI,
+                badgeRes = R.string.sys_wn_badge_fixed,
+            ),
             WhatsNewEntry(
                 versionCode = 95,
                 versionLabel = "v1.23.0",

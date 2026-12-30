@@ -1289,3 +1289,15 @@
 "Cloud connections do not expose time-lapse recordings. Connect your printer on local Wi-Fi (LAN) in Manage to record, browse, and download time-lapse videos." = "Cloud connections do not expose time-lapse recordings. Connect your printer on local Wi-Fi (LAN) in Manage to record, browse, and download time-lapse videos.";
 "Print %@" = "Print %@";
 "View time-lapses" = "View time-lapses";
+"Time-lapse Videos" = "Time-lapse Videos";
+"Turn on Time-lapse before you print and your printer records a video. Browse, download and share the videos from the Printer tab or Files > Media. It works over Wi-Fi only, and some printers can record but not send their videos." = "Turn on Time-lapse before you print and your printer records a video. Browse, download and share the videos from the Printer tab or Files > Media. It works over Wi-Fi only, and some printers can record but not send their videos.";
+"Your Saved Models in Files" = "Your Saved Models in Files";
+"Signed in to MakerWorld, Printables, Nexprint or Cults3D? The models you saved or liked there now show up in Files, next to the ones on your device." = "Signed in to MakerWorld, Printables, Nexprint or Cults3D? The models you saved or liked there now show up in Files, next to the ones on your device.";
+"Save the Model File" = "Save the Model File";
+"A new button next to Edit 3D in Print setup saves the original model file to your device. Changes you made in the app are not part of it." = "A new button next to Edit 3D in Print setup saves the original model file to your device. Changes you made in the app are not part of it.";
+"Klipper Printers Update Live" = "Klipper Printers Update Live";
+"Klipper printers and the Snapmaker U1 now report changes within about a second, and the app reconnects by itself after a dropped connection." = "Klipper printers and the Snapmaker U1 now report changes within about a second, and the app reconnects by itself after a dropped connection.";
+"Snapmaker U1 Spool Colours" = "Snapmaker U1 Spool Colours";
+"The Snapmaker U1 now shows the colours of its spools. Spools you enter by hand no longer disappear, and stay until the printer reports a new one in that slot." = "The Snapmaker U1 now shows the colours of its spools. Spools you enter by hand no longer disappear, and stay until the printer reports a new one in that slot.";
+"Centauri Carbon 2 over Wi-Fi" = "Centauri Carbon 2 over Wi-Fi";
+"Status and camera now connect as soon as you switch the printer to Wi-Fi or enter its access code, without restarting the app." = "Status and camera now connect as soon as you switch the printer to Wi-Fi or enter its access code, without restarting the app.";

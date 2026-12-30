@@ -979,6 +979,16 @@
     <string name="sys_text_on_plate">Questa faccia è rivolta al piatto, quindi il modello poggerebbe sulle lettere in rilievo. Incidi invece, o ruota il modello.</string>
     <string name="sys_text_overhang">Il testo in rilievo su una faccia rivolta verso il basso viene stampato a sbalzo. Attiva i supporti o incidi invece.</string>
     <string name="sys_plate_n">Piatto %1$d</string>
+    <string name="sys_wn_v96_timelapse_title">Video time-lapse</string>
+    <string name="sys_wn_v96_timelapse_body">Attiva Time-lapse prima di stampare e la stampante registra un video. Sfoglia, scarica e condividi i video dalla scheda Stampante o da File > Media. Funziona solo via Wi-Fi, e alcune stampanti registrano ma non possono inviare i video.</string>
+    <string name="sys_wn_v96_savedmodels_title">I tuoi modelli salvati in File</string>
+    <string name="sys_wn_v96_savedmodels_body">Hai effettuato l\'accesso a MakerWorld, Printables, Nexprint o Cults3D? I modelli che hai salvato o a cui hai messo Mi piace ora compaiono in File, accanto a quelli sul dispositivo.</string>
+    <string name="sys_wn_v96_savefile_title">Salva il file del modello</string>
+    <string name="sys_wn_v96_savefile_body">Un nuovo pulsante accanto a Modifica 3D, in Setup stampa, salva il file originale del modello sul dispositivo. Le modifiche fatte nell\'app non sono incluse.</string>
+    <string name="sys_wn_v96_u1spools_title">Colori delle bobine Snapmaker U1</string>
+    <string name="sys_wn_v96_u1spools_body">La Snapmaker U1 ora mostra i colori delle sue bobine. Le bobine inserite a mano non spariscono più e restano finché la stampante non ne segnala una nuova in quello slot.</string>
+    <string name="sys_wn_v96_cc2wifi_title">Centauri Carbon 2 via Wi-Fi</string>
+    <string name="sys_wn_v96_cc2wifi_body">Stato e fotocamera si collegano appena passi la stampante al Wi-Fi o inserisci il suo codice di accesso, senza riavviare l\'app.</string>
     <string name="sys_wn_v95_skip_title">Salta una parte sulla Centauri Carbon 2</string>
     <string name="sys_wn_v95_skip_body">Una parte si è staccata? Saltala e lascia finire il resto, via Wi-Fi o Elegoo Cloud, anche nelle stampe multicolore. La stampa deve avere da 2 a 10 parti ed essere elaborata con questa versione. È ancora una funzione di prova.</string>
     <string name="sys_wn_v95_plate_title">Più modelli su un piatto</string>

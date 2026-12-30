@@ -979,6 +979,16 @@
     <string name="sys_text_on_plate">Cette face est tournée vers le plateau : le modèle reposerait sur les lettres en relief. Gravez plutôt, ou tournez le modèle.</string>
     <string name="sys_text_overhang">Un texte en relief sur une face tournée vers le bas s\'imprime en surplomb. Activez les supports ou gravez plutôt.</string>
     <string name="sys_plate_n">Plateau %1$d</string>
+    <string name="sys_wn_v96_timelapse_title">Vidéos time-lapse</string>
+    <string name="sys_wn_v96_timelapse_body">Activez Time-lapse avant l\'impression et votre imprimante enregistre une vidéo. Parcourez, téléchargez et partagez les vidéos depuis l\'onglet Imprimante ou Fichiers > Médias. Uniquement en Wi-Fi, et certaines imprimantes enregistrent sans pouvoir envoyer leurs vidéos.</string>
+    <string name="sys_wn_v96_savedmodels_title">Vos modèles enregistrés dans Fichiers</string>
+    <string name="sys_wn_v96_savedmodels_body">Connecté à MakerWorld, Printables, Nexprint ou Cults3D ? Les modèles que vous y avez enregistrés ou aimés apparaissent maintenant dans Fichiers, à côté de ceux de votre appareil.</string>
+    <string name="sys_wn_v96_savefile_title">Enregistrer le fichier du modèle</string>
+    <string name="sys_wn_v96_savefile_body">Un nouveau bouton à côté de Modifier 3D, dans Préparation, enregistre le fichier d\'origine du modèle sur votre appareil. Les modifications faites dans l\'app n\'y figurent pas.</string>
+    <string name="sys_wn_v96_u1spools_title">Couleurs des bobines Snapmaker U1</string>
+    <string name="sys_wn_v96_u1spools_body">La Snapmaker U1 affiche maintenant les couleurs de ses bobines. Les bobines saisies à la main ne disparaissent plus et restent jusqu\'à ce que l\'imprimante en signale une nouvelle à cet emplacement.</string>
+    <string name="sys_wn_v96_cc2wifi_title">Centauri Carbon 2 en Wi-Fi</string>
+    <string name="sys_wn_v96_cc2wifi_body">L\'état et la caméra se connectent dès que vous passez l\'imprimante en Wi-Fi ou saisissez son code d\'accès, sans redémarrer l\'app.</string>
     <string name="sys_wn_v95_skip_title">Ignorer une pièce sur la Centauri Carbon 2</string>
     <string name="sys_wn_v95_skip_body">Une pièce s\'est décollée ? Ignorez-la et laissez le reste se terminer, en Wi-Fi ou via Elegoo Cloud, même en multicolore. L\'impression doit compter 2 à 10 pièces et être tranchée avec cette version. C\'est encore une fonction de test.</string>
     <string name="sys_wn_v95_plate_title">Plusieurs modèles sur un plateau</string>

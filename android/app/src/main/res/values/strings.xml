@@ -979,6 +979,16 @@
     <string name="sys_text_on_plate">This face points at the plate, so the model would stand on the raised letters. Engrave instead, or turn the model.</string>
     <string name="sys_text_overhang">Raised text on a face pointing down prints as overhangs. Turn on supports or engrave instead.</string>
     <string name="sys_plate_n">Plate %1$d</string>
+    <string name="sys_wn_v96_timelapse_title">Time-lapse Videos</string>
+    <string name="sys_wn_v96_timelapse_body">Turn on Time-lapse before you print and your printer records a video. Browse, download and share the videos from the Printer tab or Files > Media. It works over Wi-Fi only, and some printers can record but not send their videos.</string>
+    <string name="sys_wn_v96_savedmodels_title">Your Saved Models in Files</string>
+    <string name="sys_wn_v96_savedmodels_body">Signed in to MakerWorld, Printables, Nexprint or Cults3D? The models you saved or liked there now show up in Files, next to the ones on your device.</string>
+    <string name="sys_wn_v96_savefile_title">Save the Model File</string>
+    <string name="sys_wn_v96_savefile_body">A new button next to Edit 3D in Print setup saves the original model file to your device. Changes you made in the app are not part of it.</string>
+    <string name="sys_wn_v96_u1spools_title">Snapmaker U1 Spool Colours</string>
+    <string name="sys_wn_v96_u1spools_body">The Snapmaker U1 now shows the colours of its spools. Spools you enter by hand no longer disappear, and stay until the printer reports a new one in that slot.</string>
+    <string name="sys_wn_v96_cc2wifi_title">Centauri Carbon 2 over Wi-Fi</string>
+    <string name="sys_wn_v96_cc2wifi_body">Status and camera now connect as soon as you switch the printer to Wi-Fi or enter its access code, without restarting the app.</string>
     <string name="sys_wn_v95_skip_title">Skip a Part on the Centauri Carbon 2</string>
     <string name="sys_wn_v95_skip_body">One part came loose? Skip it and let the rest finish, over Wi-Fi or Elegoo Cloud, in multicolour prints too. It needs a print of 2 to 10 parts sliced with this version, and it is still a test feature.</string>
     <string name="sys_wn_v95_plate_title">Several Models on One Plate</string>

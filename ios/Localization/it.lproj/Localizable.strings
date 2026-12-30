@@ -1289,3 +1289,15 @@
 "Cloud connections do not expose time-lapse recordings. Connect your printer on local Wi-Fi (LAN) in Manage to record, browse, and download time-lapse videos." = "Le connessioni cloud non espongono le registrazioni timelapse. Collega la stampante in Wi-Fi locale (LAN) in Gestisci per registrare, sfogliare e scaricare i video timelapse.";
 "Print %@" = "Stampa %@";
 "View time-lapses" = "Visualizza timelapse";
+"Time-lapse Videos" = "Video time-lapse";
+"Turn on Time-lapse before you print and your printer records a video. Browse, download and share the videos from the Printer tab or Files > Media. It works over Wi-Fi only, and some printers can record but not send their videos." = "Attiva Time-lapse prima di stampare e la stampante registra un video. Sfoglia, scarica e condividi i video dalla scheda Stampante o da File > Media. Funziona solo via Wi-Fi, e alcune stampanti registrano ma non possono inviare i video.";
+"Your Saved Models in Files" = "I tuoi modelli salvati in File";
+"Signed in to MakerWorld, Printables, Nexprint or Cults3D? The models you saved or liked there now show up in Files, next to the ones on your device." = "Hai effettuato l'accesso a MakerWorld, Printables, Nexprint o Cults3D? I modelli che hai salvato o a cui hai messo Mi piace ora compaiono in File, accanto a quelli sul dispositivo.";
+"Save the Model File" = "Salva il file del modello";
+"A new button next to Edit 3D in Print setup saves the original model file to your device. Changes you made in the app are not part of it." = "Un nuovo pulsante accanto a Modifica 3D, in Setup stampa, salva il file originale del modello sul dispositivo. Le modifiche fatte nell'app non sono incluse.";
+"Klipper Printers Update Live" = "Stampanti Klipper in tempo reale";
+"Klipper printers and the Snapmaker U1 now report changes within about a second, and the app reconnects by itself after a dropped connection." = "Le stampanti Klipper e la Snapmaker U1 ora segnalano le modifiche in circa un secondo, e l'app si riconnette da sola se cade la connessione.";
+"Snapmaker U1 Spool Colours" = "Colori delle bobine Snapmaker U1";
+"The Snapmaker U1 now shows the colours of its spools. Spools you enter by hand no longer disappear, and stay until the printer reports a new one in that slot." = "La Snapmaker U1 ora mostra i colori delle sue bobine. Le bobine inserite a mano non spariscono più e restano finché la stampante non ne segnala una nuova in quello slot.";
+"Centauri Carbon 2 over Wi-Fi" = "Centauri Carbon 2 via Wi-Fi";
+"Status and camera now connect as soon as you switch the printer to Wi-Fi or enter its access code, without restarting the app." = "Stato e fotocamera si collegano appena passi la stampante al Wi-Fi o inserisci il suo codice di accesso, senza riavviare l'app.";

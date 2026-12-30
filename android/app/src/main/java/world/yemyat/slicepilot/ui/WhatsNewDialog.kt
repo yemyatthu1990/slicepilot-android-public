@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
@@ -32,9 +33,11 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LayersClear
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.TextFields
@@ -407,4 +410,7 @@ private fun WhatsNewIcon.toVector(): ImageVector =
         WhatsNewIcon.FIXES -> Icons.Filled.Build
         WhatsNewIcon.CLOUD_PRINTING -> Icons.Filled.CloudUpload
         WhatsNewIcon.CENTAURI -> Icons.Filled.Print
+        WhatsNewIcon.TIMELAPSE -> Icons.Filled.Movie
+        WhatsNewIcon.SAVED_MODELS -> Icons.Filled.Bookmarks
+        WhatsNewIcon.SAVE_FILE -> Icons.Filled.SaveAlt
     }
