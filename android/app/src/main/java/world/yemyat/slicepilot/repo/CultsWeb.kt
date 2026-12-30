@@ -76,6 +76,17 @@ internal class CultsWeb(
         }
 
     /**
+     * Reads the signed-in user's liked designs and collections from Cults3D using the WebView's
+     * active session cookies. Throws [CultsSignedOut] if the session expired.
+     */
+    suspend fun savedModels(patienceMs: Long): JSONObject =
+        onPage(ORDERS_URL, patienceMs) {
+            val answer = run("$JS_READ $SAVED_MODELS_SCRIPT")
+            if (answer.optBoolean("signedOut")) throw CultsSignedOut()
+            answer
+        }
+
+    /**
      * A short-lived link to the ZIP with all files of a free creation. "Buying" it for nothing is what
      * the site's own download button does, and doing it twice returns the same order.
      */
@@ -433,6 +444,46 @@ internal class CultsWeb(
             const l=[...new Set([...d.querySelectorAll('a[href*="/downloads/"]')].map(a=>a.getAttribute('href')))]
               .filter(h=>/^\/[a-z]{2}\/downloads\/\d+\?/.test(h));
             return{link:l.find(h=>h.includes('creation='))||(l.length===1?l[0]:'')};
+            """.trimIndent()
+
+        /**
+         * Reads the signed-in user's likes and collections from their Cults3D account pages.
+         * Runs on `/en/orders`, discovers the user's `/users/<handle>` path from the signed-in
+         * navigation chrome, then extracts cards (`article.crea`) from likes and collections.
+         */
+        private val SAVED_MODELS_SCRIPT =
+            """
+            if(location.pathname.includes('sign-in')||!location.pathname.endsWith('/orders'))return{signedOut:true};
+            const cardsOf=d=>{
+              if(!d)return[];
+              return[...d.querySelectorAll('article.crea')].map(c=>{
+                const a=c.querySelector('a[href*="/3d-model/"]');
+                return a&&{slug:a.getAttribute('href').split(/[?#]/)[0].split('/').pop(),
+                  name:text(c.querySelector('.tbox-title:not(.crea-price)'))||a.title,
+                  image:pic(c),price:cost(c.querySelector('.crea-price,.crea__discount'))}}).filter(r=>r&&r.slug)};
+            const links=[...document.querySelectorAll('a[href*="/users/"]')].map(a=>a.getAttribute('href')||'');
+            const skip=/^\/(?:[a-z]{2}\/)?users\/(sign-in|sign-up|sign-out|edit|password|confirmation|unlock|new)(?:[/?#]|$)/i;
+            let userBase='';
+            for(const h of links){
+              if(skip.test(h))continue;
+              const m=h.match(/^(\/(?:[a-z]{2}\/)?users\/[^/?#]+)/);
+              if(m&&(h.includes('/likes')||h.includes('/collections')||h.includes('/creations'))){userBase=m[1];break}
+              if(m&&!userBase)userBase=m[1];
+            }
+            const seen=new Set();const rows=[];
+            const add=rs=>{for(const r of rs){if(r&&r.slug&&!seen.has(r.slug)){seen.add(r.slug);rows.push(r)}}};
+            if(userBase){
+              try{
+                const colDoc=await page(userBase+'/collections');
+                if(colDoc){
+                  const cols=[...new Set([...colDoc.querySelectorAll('a[href*="/design-collections/"]')]
+                    .map(a=>a.getAttribute('href')).filter(Boolean))].slice(0,4);
+                  for(const cp of cols){try{add(cardsOf(await page(cp)))}catch(e){}}
+                }
+              }catch(e){}
+              try{add(cardsOf(await page(userBase+'/likes')))}catch(e){}
+            }
+            return{rows};
             """.trimIndent()
     }
 }

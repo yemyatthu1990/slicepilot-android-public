@@ -184,19 +184,53 @@ internal object MakerworldApi {
     }
 
     /** Shared `{total, hits[]}` design-list shape of the Bambu gateway feeds. */
-    private fun parseDesignHits(text: String): List<ModelListing> {
-        val hits = JSONObject(text).optJSONArray("hits") ?: return emptyList()
-        val out = ArrayList<ModelListing>(hits.length())
-        for (i in 0 until hits.length()) {
-            val o = hits.getJSONObject(i)
-            val id = o.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "0" } ?: continue
+    private fun parseDesignHits(text: String): List<ModelListing> = parseDesignList(text)
+
+    /**
+     * Parses MakerWorld design listings from any gateway list response (`hits`, `list`, `designs`,
+     * nested under `data`, or a root JSON array). Used by search/popular and by saved collections/likes.
+     */
+    internal fun parseDesignList(text: String): List<ModelListing> {
+        val trimmed = text.trim()
+        val arr =
+            when {
+                trimmed.startsWith("[") -> org.json.JSONArray(trimmed)
+                trimmed.startsWith("{") -> {
+                    val root = JSONObject(trimmed)
+                    val dataObj = root.optJSONObject("data")
+                    root.optJSONArray("hits")
+                        ?: root.optJSONArray("list")
+                        ?: root.optJSONArray("designs")
+                        ?: root.optJSONArray("data")
+                        ?: dataObj?.optJSONArray("hits")
+                        ?: dataObj?.optJSONArray("list")
+                        ?: dataObj?.optJSONArray("designs")
+                        ?: return emptyList()
+                }
+                else -> return emptyList()
+            }
+        val out = ArrayList<ModelListing>(arr.length())
+        for (i in 0 until arr.length()) {
+            val raw = arr.optJSONObject(i) ?: continue
+            val o = raw.optJSONObject("design") ?: raw
+            val id = o.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "0" && it != "null" } ?: continue
+            val title =
+                o.optString("title", "").ifBlank {
+                    o.optString("name", "")
+                }
+            val cover =
+                o.optString("cover", "").takeIf { it.startsWith("http") }
+                    ?: o.optString("coverUrl", "").takeIf { it.startsWith("http") }
+            val hasDesignShape =
+                title.isNotBlank() && (cover != null || o.has("designCreator") || o.has("downloadCount") || o.has("slug"))
+            if (!hasDesignShape) continue
             out.add(
                 ModelListing(
                     source = ModelSource.MAKERWORLD.id,
                     id = id,
-                    name = o.optString("title", "").ifBlank { AppStrings.get(R.string.cl_untitled_model) },
+                    name = title.ifBlank { AppStrings.get(R.string.cl_untitled_model) },
                     author = o.optJSONObject("designCreator")?.optString("name", "")?.takeIf { it.isNotBlank() },
-                    thumbnailUrl = o.optString("cover", "").takeIf { it.startsWith("http") },
+                    thumbnailUrl = cover,
                     downloads = o.optInt("downloadCount").takeIf { it > 0 },
                     customizable =
                         o.optBoolean("customizedByMakerLab", false) ||
@@ -205,6 +239,140 @@ internal object MakerworldApi {
             )
         }
         return out
+    }
+
+    /** Extracts collection IDs from `/my/favorites/listlite` (handles root array or wrapped arrays). */
+    internal fun parseCollectionIds(text: String): List<String> {
+        val trimmed = text.trim()
+        val arr =
+            when {
+                trimmed.startsWith("[") -> org.json.JSONArray(trimmed)
+                trimmed.startsWith("{") -> {
+                    val root = JSONObject(trimmed)
+                    val dataObj = root.optJSONObject("data")
+                    root.optJSONArray("collections")
+                        ?: root.optJSONArray("favorites")
+                        ?: root.optJSONArray("list")
+                        ?: root.optJSONArray("hits")
+                        ?: root.optJSONArray("data")
+                        ?: dataObj?.optJSONArray("collections")
+                        ?: dataObj?.optJSONArray("favorites")
+                        ?: dataObj?.optJSONArray("list")
+                        ?: return emptyList()
+                }
+                else -> return emptyList()
+            }
+        val ids = LinkedHashSet<String>()
+        for (i in 0 until arr.length()) {
+            val item = arr.opt(i) ?: continue
+            when (item) {
+                is JSONObject -> {
+                    // Skip items that are already design objects rather than collections.
+                    if (item.has("designCreator") || item.has("downloadCount")) continue
+                    val id =
+                        listOf("id", "collectionId", "favoritesId")
+                            .firstNotNullOfOrNull { k ->
+                                item.opt(k)?.toString()?.takeIf { it.isNotBlank() && it != "0" && it != "null" }
+                            }
+                    if (id != null) ids.add(id)
+                }
+                is Number, is String -> {
+                    val s = item.toString().trim()
+                    if (s.isNotBlank() && s != "0") ids.add(s)
+                }
+            }
+        }
+        return ids.toList()
+    }
+
+    /**
+     * Fetches the signed-in user's MakerWorld saved collections/favorites and liked designs via
+     * the Bambu gateway. Requires a valid Bambu bearer token.
+     */
+    fun savedModels(
+        token: String,
+        cachedUid: String = "",
+    ): List<ModelListing> {
+        if (token.isBlank()) return emptyList()
+        val out = LinkedHashMap<String, ModelListing>()
+        var anySucceeded = false
+        var authRejected = false
+        val queriedCollectionIds = HashSet<String>()
+
+        fun getAuthed(url: String): Pair<Int, String?> {
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 20_000
+            conn.setRequestProperty("User-Agent", USER_AGENT)
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("Authorization", "Bearer $token")
+            return try {
+                val code = conn.responseCode
+                if (code !in 200..299) return code to null
+                code to conn.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+        // 1. Collections / lightweight favorites list
+        runCatching {
+            val (code, body) = getAuthed("$GATEWAY/my/favorites/listlite")
+            if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                authRejected = true
+            } else if (body != null) {
+                anySucceeded = true
+                parseDesignList(body).forEach { out.putIfAbsent(it.id, it) }
+                for (cid in parseCollectionIds(body).take(6)) {
+                    queriedCollectionIds.add(cid)
+                    runCatching {
+                        val (_, colBody) = getAuthed("$GATEWAY/favorites/designs/$cid?offset=0&limit=30")
+                        if (colBody != null) parseDesignList(colBody).forEach { out.putIfAbsent(it.id, it) }
+                    }
+                }
+            }
+        }
+
+        // 2. User-level favorites by numeric uid (covers the default favorites bucket)
+        val uid =
+            cachedUid.trim().takeIf { it.isNotBlank() && it != "0" }
+                ?: runCatching {
+                    val (code, body) = getAuthed("https://api.bambulab.com/v1/design-user-service/my/profile")
+                    if (code == HttpURLConnection.HTTP_UNAUTHORIZED) authRejected = true
+                    body?.let {
+                        val o = JSONObject(it)
+                        o.optString("uidStr", "").ifBlank { o.opt("uid")?.toString().orEmpty() }
+                            .takeIf { id -> id.isNotBlank() && id != "0" && id != "null" }
+                    }
+                }.getOrNull().orEmpty()
+        if (uid.isNotBlank() && queriedCollectionIds.add(uid)) {
+            runCatching {
+                val (code, body) = getAuthed("$GATEWAY/favorites/designs/$uid?offset=0&limit=30")
+                if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                    authRejected = true
+                } else if (body != null) {
+                    anySucceeded = true
+                    parseDesignList(body).forEach { out.putIfAbsent(it.id, it) }
+                }
+            }
+        }
+
+        // 3. Liked designs
+        runCatching {
+            val (code, body) = getAuthed("$GATEWAY/my/design/like?offset=0&limit=30")
+            if (code == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                authRejected = true
+            } else if (body != null) {
+                anySucceeded = true
+                parseDesignList(body).forEach { out.putIfAbsent(it.id, it) }
+            }
+        }
+
+        if (!anySucceeded && authRejected) {
+            throw IOException(AppStrings.get(R.string.cl_mw_sign_in_to_download))
+        }
+        return out.values.toList()
     }
 
     /** Design entry as embedded in the search results flight payload. */

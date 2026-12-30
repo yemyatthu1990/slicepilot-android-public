@@ -54,6 +54,8 @@ internal object Cults3dApi {
         listing: ModelListing,
     ): ModelDetail = parseDetail(listing, web.read("model(${JSONObject.quote(listing.id)})", DETAIL_PATIENCE_MS))
 
+    suspend fun savedModels(web: CultsWeb): List<ModelListing> = parseRows(web.savedModels(DETAIL_PATIENCE_MS))
+
     private suspend fun list(
         web: CultsWeb,
         path: String,

@@ -61,7 +61,11 @@ internal object PrintablesApi {
             if (retryWith != token) send(body, retryWith).let { code = it.first; text = it.second }
         }
         if (code !in 200..299 || text == null) throw IOException("Printables returned HTTP $code")
-        val json = JSONObject(text)
+        val trimmed = text.trim()
+        if (trimmed == "user_is_not_authenticated" || !trimmed.startsWith("{")) {
+            throw IOException(AppStrings.get(R.string.cl_printables_sign_in_expired))
+        }
+        val json = JSONObject(trimmed)
         json.optJSONArray("errors")?.takeIf { it.length() > 0 }?.let {
             throw IOException("Printables: ${it.getJSONObject(0).optString("message", "query failed")}")
         }
@@ -213,28 +217,117 @@ internal object PrintablesApi {
         val items = data.getJSONObject("result").getJSONArray("items")
         val out = ArrayList<ModelListing>(items.length())
         for (i in 0 until items.length()) {
-            val o = items.getJSONObject(i)
-            val image =
-                o
-                    .optString("image", "")
-                    .takeIf { it.isNotBlank() && it != "null" }
-                    ?.let { JSONObject(it) }
-                    .let { img ->
-                        val path = img?.optString("filePath")?.takeIf { it.isNotBlank() }
-                        if (path != null) "https://media.printables.com/$path" else null
-                    }
-            out.add(
-                ModelListing(
-                    source = ModelSource.PRINTABLES.id,
-                    id = o.getString("id"),
-                    name = o.optString("name", AppStrings.get(R.string.cl_untitled_model)),
-                    author = o.optJSONObject("user")?.optString("publicUsername", "")?.takeIf { it.isNotBlank() },
-                    thumbnailUrl = image,
-                    downloads = if (o.has("downloadCount")) o.optInt("downloadCount") else null,
-                ),
-            )
+            parsePrintItem(items.getJSONObject(i))?.let(out::add)
         }
         return out
+    }
+
+    internal fun parsePrintItem(o: JSONObject): ModelListing? {
+        val id = o.optString("id", "").takeIf { it.isNotBlank() && it != "null" } ?: return null
+        val image =
+            (
+                o.optJSONObject("image")
+                    ?: o
+                        .optString("image", "")
+                        .takeIf { it.isNotBlank() && it != "null" && it.trimStart().startsWith("{") }
+                        ?.let { runCatching { JSONObject(it) }.getOrNull() }
+            )?.optString("filePath")?.takeIf { it.isNotBlank() }?.let { mediaUrl(it) }
+        return ModelListing(
+            source = ModelSource.PRINTABLES.id,
+            id = id,
+            name = o.optString("name", "").ifBlank { AppStrings.get(R.string.cl_untitled_model) },
+            author = o.optJSONObject("user")?.optString("publicUsername", "")?.takeIf { it.isNotBlank() },
+            thumbnailUrl = image,
+            downloads = if (o.has("downloadCount") && !o.isNull("downloadCount")) o.optInt("downloadCount") else null,
+        )
+    }
+
+    /**
+     * Fetches the signed-in Prusa/Printables user's collections and liked models.
+     * Requires a valid Prusa Account bearer in [accessToken].
+     */
+    fun savedModels(): List<ModelListing> {
+        if (accessToken.isBlank()) return emptyList()
+        val meData = post("Me", "query Me { me { id publicUsername } }", JSONObject())
+        val userId =
+            meData.optJSONObject("me")?.optString("id", "").orEmpty()
+                .takeIf { it.isNotBlank() && it != "null" }
+                ?: throw IOException(AppStrings.get(R.string.cl_printables_sign_in_expired))
+
+        val out = LinkedHashMap<String, ModelListing>()
+
+        // 1. User's collections (including private collections since we send the bearer)
+        runCatching {
+            val colQuery =
+                """
+                query UserCollections(${'$'}userId: ID!) {
+                  userCollections(userId: ${'$'}userId) { id name printsCount }
+                }
+                """.trimIndent()
+            val cols = post("UserCollections", colQuery, JSONObject().put("userId", userId)).optJSONArray("userCollections")
+            if (cols != null) {
+                val colIds = ArrayList<String>()
+                for (i in 0 until cols.length()) {
+                    val c = cols.optJSONObject(i) ?: continue
+                    val cid = c.optString("id", "").takeIf { it.isNotBlank() } ?: continue
+                    if (c.optInt("printsCount", 1) > 0) colIds.add(cid)
+                }
+                val modelsQuery =
+                    """
+                    query CollectionModels(${'$'}id: ID!, ${'$'}limit: Int!) {
+                      moreCollectionModels(collectionId: ${'$'}id, limit: ${'$'}limit, ordering: added_to_collection) {
+                        items {
+                          id
+                          print {
+                            id name slug downloadCount
+                            user { publicUsername }
+                            image { filePath }
+                          }
+                        }
+                      }
+                    }
+                    """.trimIndent()
+                for (cid in colIds.take(8)) {
+                    runCatching {
+                        val items =
+                            post("CollectionModels", modelsQuery, JSONObject().put("id", cid).put("limit", 30))
+                                .optJSONObject("moreCollectionModels")
+                                ?.optJSONArray("items") ?: return@runCatching
+                        for (j in 0 until items.length()) {
+                            val printObj = items.optJSONObject(j)?.optJSONObject("print") ?: continue
+                            parsePrintItem(printObj)?.let { out.putIfAbsent(it.id, it) }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Liked models
+        runCatching {
+            val likedQuery =
+                """
+                query LikedModels(${'$'}limit: Int!) {
+                  morePrints(limit: ${'$'}limit, liked: true) {
+                    items {
+                      id name slug downloadCount
+                      user { publicUsername }
+                      image { filePath }
+                    }
+                  }
+                }
+                """.trimIndent()
+            val items =
+                post("LikedModels", likedQuery, JSONObject().put("limit", 30))
+                    .optJSONObject("morePrints")
+                    ?.optJSONArray("items")
+            if (items != null) {
+                for (i in 0 until items.length()) {
+                    parsePrintItem(items.optJSONObject(i) ?: continue)?.let { out.putIfAbsent(it.id, it) }
+                }
+            }
+        }
+
+        return out.values.toList()
     }
 
     fun detail(listing: ModelListing): ModelDetail {

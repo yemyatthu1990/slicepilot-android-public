@@ -77,43 +77,50 @@ struct LibraryView: View {
 /// delete confirmation in a `remember { mutableStateOf<FavoriteModel?>(null) }`; SwiftUI's
 /// presentation binding is the same piece of local state, and the alert's text is Compose's.
 private struct SavedModels: View {
-    private let vm: LibraryViewModel
+    @ObservedObject private var vm: LibraryViewModel
     private let columns: Int
     private let onFindModels: () -> Void
     @ObservedObject private var favorites: FavoritesStore
     @State private var confirmRemove: FavoriteModel?
+    @State private var selectedFilter: String = "all"
+    @Environment(\.appColorScheme) private var colors
 
     init(vm: LibraryViewModel, columns: Int = 1, onFindModels: @escaping () -> Void) {
-        self.vm = vm
+        self._vm = ObservedObject(wrappedValue: vm)
         self.columns = max(1, columns)
         self.onFindModels = onFindModels
-        self._favorites = ObservedObject(wrappedValue: vm.favorites)   // Compose: `favorites` param
+        self._favorites = ObservedObject(wrappedValue: vm.favorites)
+    }
+
+    private var localKeys: Set<String> {
+        Set(favorites.entries.compactMap { e in
+            e.listingId.isEmpty ? nil : "\(e.source)|\(e.listingId)"
+        })
     }
 
     var body: some View {
+        let signedIn = vm.signedInSources
         let gridCols = Array(repeating: GridItem(.flexible(), spacing: Space.sm), count: columns)
+
         Group {
-            if favorites.entries.isEmpty {
-                EmptyShelf(
-                    icon: "bookmark",                              // Compose: Icons.Filled.CollectionsBookmark
-                    title: String(localized: "Nothing kept yet"),
-                    message: String(localized: "Star a model's download button in the feed to save it here."),
-                    action: (label: String(localized: "Find models"), onClick: onFindModels)
-                )
+            if signedIn.isEmpty {
+                onDeviceList(gridCols: gridCols)
             } else {
-                ScrollView {
-                    LazyVGrid(columns: gridCols, spacing: Space.sm) {
-                        ForEach(favorites.entries) { entry in
-                            ModelRow(
-                                entry: entry,
-                                onOpen: { vm.openModel(path: entry.path) },   // Compose: vm.requestLoadModel
-                                onRemove: { confirmRemove = entry }
-                            )
-                        }
+                VStack(alignment: .leading, spacing: 12) {
+                    filterChips(signedIn: signedIn)
+                    if selectedFilter == "device" {
+                        onDeviceList(gridCols: gridCols)
+                    } else {
+                        combinedList(signedIn: signedIn, gridCols: gridCols)
                     }
-                    .padding(.bottom, Space.lg)
                 }
             }
+        }
+        .task(id: signedIn) {
+            if selectedFilter != "all", selectedFilter != "device", !signedIn.contains(where: { $0.rawValue == selectedFilter }) {
+                selectedFilter = "all"
+            }
+            vm.loadSavedModelsIfNeeded()
         }
         .alert(
             "Remove from My models?",
@@ -128,6 +135,300 @@ private struct SavedModels: View {
         } message: { entry in
             Text("\"\(entry.name)\" will be deleted from the app.")
         }
+    }
+
+    @ViewBuilder
+    private func onDeviceList(gridCols: [GridItem]) -> some View {
+        if favorites.entries.isEmpty {
+            EmptyShelf(
+                icon: "bookmark",
+                title: String(localized: "Nothing kept yet"),
+                message: String(localized: "Star a model's download button in the feed to save it here."),
+                action: (label: String(localized: "Find models"), onClick: onFindModels)
+            )
+        } else {
+            ScrollView {
+                LazyVGrid(columns: gridCols, spacing: Space.sm) {
+                    ForEach(favorites.entries) { entry in
+                        ModelRow(
+                            entry: entry,
+                            onOpen: { vm.openModel(path: entry.path) },
+                            onRemove: { confirmRemove = entry }
+                        )
+                    }
+                }
+                .padding(.bottom, Space.lg)
+            }
+        }
+    }
+
+    private func filterChips(signedIn: [ModelSource]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                filterChip(label: String(localized: "All"), selected: selectedFilter == "all") {
+                    selectedFilter = "all"
+                }
+                let deviceBase = String(localized: "On device")
+                let deviceLabel = favorites.entries.isEmpty ? deviceBase : "\(deviceBase) · \(favorites.entries.count)"
+                filterChip(label: deviceLabel, selected: selectedFilter == "device") {
+                    selectedFilter = selectedFilter == "device" ? "all" : "device"
+                }
+                ForEach(signedIn, id: \.self) { src in
+                    let count = vm.savedModelsBySource[src]?.models.count ?? 0
+                    let label = count > 0 ? "\(src.label) · \(count)" : src.label
+                    filterChip(label: label, selected: selectedFilter == src.rawValue) {
+                        selectedFilter = selectedFilter == src.rawValue ? "all" : src.rawValue
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func filterChip(label: String, selected: Bool, onClick: @escaping () -> Void) -> some View {
+        Button(action: onClick) {
+            Text(label)
+                .font(.system(size: 13, weight: selected ? .bold : .regular))
+                .foregroundStyle(selected ? colors.primary : colors.onSurface)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(
+                    Capsule().fill(selected ? colors.primary.opacity(0.12) : colors.surfaceVariant.opacity(0.5))
+                )
+                .overlay(Capsule().stroke(selected ? colors.primary : .clear, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func combinedList(signedIn: [ModelSource], gridCols: [GridItem]) -> some View {
+        let showDevice = selectedFilter == "all" || selectedFilter == "device"
+        let visibleSources: [ModelSource] = selectedFilter == "all"
+            ? signedIn
+            : signedIn.filter { $0.rawValue == selectedFilter }
+        let anyRemoteBusyOrPopulated = visibleSources.contains { src in
+            guard let st = vm.savedModelsBySource[src] else { return true }
+            return st.loading || !st.models.isEmpty || st.error != nil || st.needsCheck
+        }
+
+        if selectedFilter == "all", favorites.entries.isEmpty, !anyRemoteBusyOrPopulated {
+            EmptyShelf(
+                icon: "bookmark",
+                title: String(localized: "Nothing kept yet"),
+                message: String(localized: "Star a model's download button in the feed to save it here."),
+                action: (label: String(localized: "Find models"), onClick: onFindModels)
+            )
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.md) {
+                    if showDevice, !favorites.entries.isEmpty {
+                        SavedSectionHeader(
+                            title: String(localized: "On device"),
+                            count: favorites.entries.count,
+                            onRefresh: nil
+                        )
+                        LazyVGrid(columns: gridCols, spacing: Space.sm) {
+                            ForEach(favorites.entries) { entry in
+                                ModelRow(
+                                    entry: entry,
+                                    onOpen: { vm.openModel(path: entry.path) },
+                                    onRemove: { confirmRemove = entry }
+                                )
+                            }
+                        }
+                    }
+
+                    ForEach(visibleSources, id: \.self) { src in
+                        let st = vm.savedModelsBySource[src] ?? SavedSourceState(source: src, loading: true)
+                        SavedSectionHeader(
+                            title: src.label,
+                            count: st.loaded ? st.models.count : nil,
+                            onRefresh: st.loading ? nil : { vm.refreshSavedSource(src) }
+                        )
+                        if st.loading, st.models.isEmpty {
+                            SavedSourceLoadingCard()
+                        } else if st.needsCheck {
+                            SavedSourceCheckCard { vm.cultsCheckForSaved() }
+                        } else if let err = st.error, st.models.isEmpty {
+                            SavedSourceErrorCard(message: err) { vm.refreshSavedSource(src) }
+                        } else if st.models.isEmpty {
+                            Text(String(localized: "No saved or liked models on \(src.label) yet."))
+                                .font(.system(size: 13))
+                                .foregroundStyle(colors.onSurfaceVariant)
+                                .padding(.vertical, 4)
+                        } else {
+                            let keys = localKeys
+                            LazyVGrid(columns: gridCols, spacing: Space.sm) {
+                                ForEach(st.models, id: \.key) { listing in
+                                    RemoteModelRow(
+                                        listing: listing,
+                                        sourceLabel: src.label,
+                                        savedLocally: keys.contains(listing.key),
+                                        onOpen: { vm.openRemoteModel(listing) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.bottom, Space.lg)
+            }
+        }
+    }
+}
+
+private struct SavedSectionHeader: View {
+    let title: String
+    let count: Int?
+    let onRefresh: (() -> Void)?
+    @Environment(\.appColorScheme) private var colors
+
+    var body: some View {
+        HStack {
+            Text(count.map { "\(title) · \($0)" } ?? title)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(colors.onBackground)
+            Spacer()
+            if let onRefresh {
+                Button(action: onRefresh) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(colors.onSurfaceVariant)
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Refresh"))
+            }
+        }
+        .padding(.top, 4)
+    }
+}
+
+private struct SavedSourceLoadingCard: View {
+    @Environment(\.appColorScheme) private var colors
+
+    var body: some View {
+        BrandCard(contentPadding: Space.md) {
+            HStack(spacing: Space.sm) {
+                WavyDots(dotSize: 6, waveHeight: 3)
+                Text(String(localized: "Loading saved models…"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(colors.onSurfaceVariant)
+                Spacer()
+            }
+        }
+    }
+}
+
+private struct SavedSourceCheckCard: View {
+    let onCheck: () -> Void
+    @Environment(\.appColorScheme) private var colors
+
+    var body: some View {
+        BrandCard(contentPadding: Space.md) {
+            HStack(spacing: Space.sm) {
+                Text(String(localized: "Cults3D wants to check that you're human. Once that's done, SlicePilot carries on by itself."))
+                    .font(.system(size: 13))
+                    .foregroundStyle(colors.onSurfaceVariant)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                BrandButton(
+                    text: String(localized: "Continue"),
+                    onClick: onCheck,
+                    height: ButtonSize.Small
+                )
+                .frame(width: 110)
+            }
+        }
+    }
+}
+
+private struct SavedSourceErrorCard: View {
+    let message: String
+    let onRetry: () -> Void
+    @Environment(\.appColorScheme) private var colors
+
+    var body: some View {
+        BrandCard(contentPadding: Space.md) {
+            HStack(spacing: Space.sm) {
+                Text(message)
+                    .font(.system(size: 13))
+                    .foregroundStyle(colors.error)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(String(localized: "Retry"), action: onRetry)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(colors.primary)
+            }
+        }
+    }
+}
+
+/// One remote saved / shortlisted / favorited model from a signed-in model site.
+private struct RemoteModelRow: View {
+    let listing: ModelListing
+    let sourceLabel: String
+    let savedLocally: Bool
+    let onOpen: () -> Void
+
+    @Environment(\.appColorScheme) private var colors
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.md, style: .circular)
+        let parts = [
+            sourceLabel,
+            listing.author?.isEmpty == false ? listing.author : nil,
+            listing.price?.isEmpty == false ? listing.price : nil,
+        ].compactMap { $0 }
+
+        Button(action: onOpen) {
+            HStack(spacing: 12) {
+                ZStack(alignment: .topTrailing) {
+                    ZStack {
+                        colors.surfaceVariant
+                        if let thumb = listing.thumbnailUrl, !thumb.isEmpty {
+                            RemoteImage(url: thumb, maxDimPx: 192)
+                        } else {
+                            Image(systemName: "bookmark")
+                                .font(.system(size: 20))
+                                .foregroundStyle(colors.primary)
+                        }
+                    }
+                    .frame(width: 60, height: 60)
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .circular))
+
+                    if savedLocally {
+                        Image(systemName: "bookmark.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(Color.LanternGold)
+                            .frame(width: 18, height: 18)
+                            .background(Circle().fill(colors.surface.opacity(0.9)))
+                            .padding(3)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(listing.name)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(colors.onSurface)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(parts.joined(separator: " · "))
+                        .font(.system(size: 11))
+                        .foregroundStyle(colors.onSurfaceVariant)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(colors.onSurfaceVariant)
+            }
+            .padding(12)
+            .background(colors.surface.opacity(0.92), in: shape)
+            .overlay(shape.strokeBorder(Color.LanternGold.opacity(0.22), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 }
 

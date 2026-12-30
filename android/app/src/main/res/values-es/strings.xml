@@ -460,6 +460,10 @@
     <string name="br_shelf_models">Modelos</string>
     <string name="br_shelf_gcode">G-code</string>
     <string name="br_shelf_photos">Fotos</string>
+    <string name="br_on_device">En el dispositivo</string>
+    <string name="br_loading_saved_models">Cargando modelos guardados…</string>
+    <string name="br_no_saved_on_site">Aún no hay modelos guardados o con «Me gusta» en %1$s.</string>
+    <string name="br_retry">Reintentar</string>
     <string name="br_star_to_save">Marca con una estrella el botón de descarga de un modelo en el feed para guardarlo aquí.</string>
     <string name="br_find_models">Buscar modelos</string>
     <string name="br_file_missing_redownload">Falta el archivo: vuelve a descargarlo</string>

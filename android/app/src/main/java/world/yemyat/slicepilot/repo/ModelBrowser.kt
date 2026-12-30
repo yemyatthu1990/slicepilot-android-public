@@ -8,8 +8,10 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -194,12 +196,24 @@ data class SourceSection(
     val needsCheck: Boolean = false,
 )
 
+/** One signed-in site's remote saved / shortlisted / favorited models shown in the Files tab. */
+data class SavedSourceState(
+    val source: ModelSource,
+    val loading: Boolean = false,
+    val models: List<ModelListing> = emptyList(),
+    val error: String? = null,
+    val needsCheck: Boolean = false,
+    val loaded: Boolean = false,
+)
+
 data class BrowseState(
     val query: String = "",
     /** Recent searches (newest first, up to [SearchHistory.MAX_ENTRIES]), persisted in prefs. */
     val searchHistory: List<String> = emptyList(),
     /** Sections always in the fixed display order of [ModelSource]. */
     val sections: List<SourceSection> = emptyList(),
+    /** Remote saved / shortlisted / favorited models per signed-in site for the Files tab. */
+    val savedModels: Map<ModelSource, SavedSourceState> = emptyMap(),
     /** True while the sections show each site's popular models (empty search bar). */
     val isHomeFeed: Boolean = false,
     val hasSearched: Boolean = false,
@@ -346,8 +360,18 @@ class ModelBrowser(
     /** Cache key for each source's popular-models (home feed) list. */
     private fun homeKey(source: ModelSource) = "${source.id}|@home"
 
+    /** Per-source in-flight jobs for Files -> remote saved models. */
+    private val savedJobs = mutableMapOf<ModelSource, Job>()
+
     val bambuToken: String
         get() = world.yemyat.slicepilot.cloud.auth.SecureTokenStore.getString(prefs, "bambu_token").orEmpty()
+
+    private val bambuUid: String
+        get() = prefs.getString("bambu_uid", "").orEmpty()
+
+    /** True when the Elegoo Cloud account has an active bearer token (used for Nexprint). */
+    val hasNexprintSession: Boolean
+        get() = !cloudTokenProvider().isNullOrBlank()
 
     /**
      * Adopts a sign-in completed inside the in-app MakerWorld WebView so one
@@ -368,16 +392,18 @@ class ModelBrowser(
                 }
                 if (uid.isNotBlank()) putString("bambu_uid", uid)
             }.apply()
-        _state.value =
-            _state.value.copy(
+        _state.update {
+            it.copy(
                 bambuSignedIn = true,
                 bambuSigningIn = false,
                 bambuNeedsCode = false,
                 bambuPendingEmail = "",
                 bambuPendingTfaKey = "",
                 bambuNeedsWebChallenge = false,
+                savedModels = it.savedModels - ModelSource.MAKERWORLD,
                 error = null,
             )
+        }
     }
 
     /** The Prusa Account credential Printables needs, and the source of [printablesToken]. Declared here
@@ -610,12 +636,14 @@ class ModelBrowser(
     private fun printablesAdopt(tokens: PrintablesTokens?) {
         printablesAuth.save(tokens)
         PrintablesApi.accessToken = tokens?.accessToken.orEmpty()
-        _state.value =
-            _state.value.copy(
+        _state.update {
+            it.copy(
                 printablesSignedIn = !tokens?.accessToken.isNullOrBlank(),
                 printablesSigningIn = false,
+                savedModels = it.savedModels - ModelSource.PRINTABLES,
                 error = null,
             )
+        }
     }
 
     /**
@@ -758,7 +786,13 @@ class ModelBrowser(
     /** The cookie store now holds a Cults session, from the form above or a Google sign-in. */
     fun cultsSignedIn(method: String) {
         prefs.edit().putBoolean(KEY_CULTS_SIGNED_IN, true).apply()
-        _state.update { it.copy(cultsSignedIn = true, error = null) }
+        _state.update {
+            it.copy(
+                cultsSignedIn = true,
+                savedModels = it.savedModels - ModelSource.CULTS3D,
+                error = null,
+            )
+        }
         EventNotifier.trackEvent("cults_login_success", mapOf("method" to method))
     }
 
@@ -768,6 +802,11 @@ class ModelBrowser(
     fun cultsCheckForList() {
         val q = _state.value.query.trim().takeIf { !_state.value.isHomeFeed }
         askCultsCheck { loadSection(ModelSource.CULTS3D, q) }
+    }
+
+    /** The user is ready to pass the check Cults3D saved models are waiting for. */
+    fun cultsCheckForSaved() {
+        askCultsCheck { refreshSavedSource(ModelSource.CULTS3D) }
     }
 
     private fun askCultsCheck(retry: () -> Unit) {
@@ -798,7 +837,157 @@ class ModelBrowser(
 
     private fun cultsSignedOut() {
         prefs.edit().putBoolean(KEY_CULTS_SIGNED_IN, false).apply()
-        _state.update { it.copy(cultsSignedIn = false) }
+        _state.update { it.copy(cultsSignedIn = false, savedModels = it.savedModels - ModelSource.CULTS3D) }
+    }
+
+    /**
+     * Loads remote saved / shortlisted / favorited models for each signed-in site in [sources].
+     * Removes cached state for sites that are no longer signed in. Skips already-loaded or
+     * in-flight sources unless [force] is true.
+     */
+    fun loadSavedModels(
+        sources: List<ModelSource>,
+        force: Boolean = false,
+    ) {
+        val active = sources.toSet()
+        savedJobs.keys.filter { it !in active }.forEach { removed ->
+            savedJobs.remove(removed)?.cancel()
+        }
+        _state.update { st ->
+            val kept = st.savedModels.filterKeys { it in active }
+            if (kept.size == st.savedModels.size) st else st.copy(savedModels = kept)
+        }
+        for (source in sources) {
+            val cur = _state.value.savedModels[source]
+            if (force || (cur?.loaded != true && cur?.loading != true)) {
+                refreshSavedSource(source)
+            }
+        }
+    }
+
+    /** Refreshes the remote saved models for a single signed-in [source]. */
+    fun refreshSavedSource(source: ModelSource) {
+        savedJobs.remove(source)?.cancel()
+        _state.update { st ->
+            val prev = st.savedModels[source]
+            st.copy(
+                savedModels =
+                    st.savedModels +
+                        (
+                            source to
+                                SavedSourceState(
+                                    source = source,
+                                    loading = true,
+                                    models = prev?.models.orEmpty(),
+                                    error = null,
+                                    needsCheck = false,
+                                    loaded = prev?.loaded ?: false,
+                                )
+                        ),
+            )
+        }
+        savedJobs[source] =
+            scope.launch {
+                try {
+                    val items =
+                        when (source) {
+                            ModelSource.MAKERWORLD -> {
+                                val tok = bambuToken
+                                if (tok.isBlank()) {
+                                    emptyList()
+                                } else {
+                                    withContext(Dispatchers.IO) { MakerworldApi.savedModels(tok, bambuUid) }
+                                }
+                            }
+
+                            ModelSource.PRINTABLES -> {
+                                withContext(Dispatchers.IO) {
+                                    printablesEnsureFreshToken()
+                                    PrintablesApi.savedModels()
+                                }
+                            }
+
+                            ModelSource.NEXPRINT -> {
+                                val tok = cloudTokenProvider()
+                                if (tok.isNullOrBlank()) {
+                                    emptyList()
+                                } else {
+                                    withContext(Dispatchers.IO) { NexprintApi.savedModels(tok) }
+                                }
+                            }
+
+                            ModelSource.CULTS3D -> {
+                                onCults { Cults3dApi.savedModels(it) }
+                            }
+
+                            else -> {
+                                emptyList()
+                            }
+                        }
+                    _state.update { st ->
+                        st.copy(
+                            savedModels =
+                                st.savedModels +
+                                    (
+                                        source to
+                                            SavedSourceState(
+                                                source = source,
+                                                loading = false,
+                                                models = items,
+                                                error = null,
+                                                needsCheck = false,
+                                                loaded = true,
+                                            )
+                                    ),
+                        )
+                    }
+                } catch (_: CancellationException) {
+                    return@launch
+                } catch (_: CultsCheckNeeded) {
+                    _state.update { st ->
+                        val prev = st.savedModels[source]
+                        st.copy(
+                            savedModels =
+                                st.savedModels +
+                                    (
+                                        source to
+                                            SavedSourceState(
+                                                source = source,
+                                                loading = false,
+                                                models = prev?.models.orEmpty(),
+                                                error = null,
+                                                needsCheck = true,
+                                                loaded = prev?.loaded ?: false,
+                                            )
+                                    ),
+                        )
+                    }
+                } catch (e: Exception) {
+                    if (e is CultsSignedOut) {
+                        cultsSignedOut()
+                        return@launch
+                    }
+                    android.util.Log.w("ModelBrowser", "saved models failed for ${source.id}: ${e.message}", e)
+                    _state.update { st ->
+                        val prev = st.savedModels[source]
+                        st.copy(
+                            savedModels =
+                                st.savedModels +
+                                    (
+                                        source to
+                                            SavedSourceState(
+                                                source = source,
+                                                loading = false,
+                                                models = prev?.models.orEmpty(),
+                                                error = readable(e),
+                                                needsCheck = false,
+                                                loaded = prev?.loaded ?: false,
+                                            )
+                                    ),
+                        )
+                    }
+                }
+            }
     }
 
     /** Fetches the creation's ZIP and returns the picked file from it. */

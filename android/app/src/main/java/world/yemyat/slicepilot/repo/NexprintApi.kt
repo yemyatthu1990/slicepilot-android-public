@@ -57,18 +57,30 @@ internal object NexprintApi {
     }
 
     private fun parseList(data: JSONObject): List<ModelListing> {
-        val list = data.getJSONObject("pageResult").getJSONArray("list")
+        val arr =
+            data.optJSONObject("pageResult")?.optJSONArray("list")
+                ?: data.optJSONArray("list")
+                ?: data.optJSONArray("records")
+        return parseModelArray(arr)
+    }
+
+    internal fun parseModelArray(list: org.json.JSONArray?): List<ModelListing> {
+        if (list == null) return emptyList()
         val out = ArrayList<ModelListing>(list.length())
         for (i in 0 until list.length()) {
-            val o = list.getJSONObject(i)
-            if (!o.has("id")) continue
+            val raw = list.optJSONObject(i) ?: continue
+            val o = raw.optJSONObject("modelBaseInfo") ?: raw.optJSONObject("model") ?: raw
+            val id = o.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "0" && it != "null" } ?: continue
+            val name = o.optString("modelName", "").ifBlank { o.optString("name", "") }
             out.add(
                 ModelListing(
                     source = ModelSource.NEXPRINT.id,
-                    id = o.getString("id"),
-                    name = o.optString("modelName", AppStrings.get(R.string.cl_untitled_model)),
-                    author = o.optString("authorName", "").takeIf { it.isNotBlank() },
-                    thumbnailUrl = o.optString("coverImgUrl", "").takeIf { it.isNotBlank() },
+                    id = id,
+                    name = name.ifBlank { AppStrings.get(R.string.cl_untitled_model) },
+                    author =
+                        o.optString("authorName", "").takeIf { it.isNotBlank() }
+                            ?: o.optJSONObject("author")?.optString("nickname", "")?.takeIf { it.isNotBlank() },
+                    thumbnailUrl = o.optString("coverImgUrl", "").takeIf { it.startsWith("http") },
                     downloads =
                         o
                             .optJSONObject("statistics")
@@ -78,6 +90,61 @@ internal object NexprintApi {
             )
         }
         return out
+    }
+
+    internal fun parseCollectionIds(data: JSONObject): List<String> {
+        val arr =
+            data.optJSONObject("pageResult")?.optJSONArray("list")
+                ?: data.optJSONArray("list")
+                ?: data.optJSONArray("records")
+                ?: return emptyList()
+        val ids = LinkedHashSet<String>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "0" && it != "null" }
+            if (id != null) ids.add(id)
+        }
+        return ids.toList()
+    }
+
+    /**
+     * Fetches the signed-in Elegoo/Nexprint user's collected & favorited models (recently collected
+     * models plus models from their own and favorited collections).
+     */
+    fun savedModels(token: String?): List<ModelListing> {
+        if (token.isNullOrBlank()) return emptyList()
+        val out = LinkedHashMap<String, ModelListing>()
+        var anySucceeded = false
+        var lastError: Exception? = null
+
+        // 1. Recently collected models
+        runCatching {
+            val data = getData("$BASE/model-base-info/recent_collect?time=${System.currentTimeMillis()}", token)
+            anySucceeded = true
+            parseList(data).forEach { out.putIfAbsent(it.id, it) }
+        }.onFailure { if (it is Exception) lastError = it }
+
+        // 2. Own collections & favorited collections
+        val collectionIds = LinkedHashSet<String>()
+        for (endpoint in listOf("$BASE/model-collection/list", "$BASE/model-collection/list/favorite")) {
+            runCatching {
+                val data = getData(endpoint, token)
+                anySucceeded = true
+                collectionIds.addAll(parseCollectionIds(data))
+            }.onFailure { if (it is Exception) lastError = it }
+        }
+
+        // 3. Models inside each collection (cap at 8 to keep Files snappy)
+        for (cid in collectionIds.take(8)) {
+            runCatching {
+                val data = getData("$BASE/model-collection/$cid/model/page?pageNo=1&pageSize=30", token)
+                anySucceeded = true
+                parseList(data).forEach { out.putIfAbsent(it.id, it) }
+            }
+        }
+
+        if (!anySucceeded && lastError != null) throw lastError!!
+        return out.values.toList()
     }
 
     fun detail(

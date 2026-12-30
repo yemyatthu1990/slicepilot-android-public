@@ -365,6 +365,32 @@ public struct SourceSection: Hashable, Sendable {
     }
 }
 
+/// One signed-in site's remote saved / shortlisted / favorited models shown in the Files tab.
+public struct SavedSourceState: Hashable, Sendable {
+    public let source: ModelSource
+    public var loading: Bool = false
+    public var models: [ModelListing] = []
+    public var error: String? = nil
+    public var needsCheck: Bool = false
+    public var loaded: Bool = false
+
+    public init(
+        source: ModelSource,
+        loading: Bool = false,
+        models: [ModelListing] = [],
+        error: String? = nil,
+        needsCheck: Bool = false,
+        loaded: Bool = false
+    ) {
+        self.source = source
+        self.loading = loading
+        self.models = models
+        self.error = error
+        self.needsCheck = needsCheck
+        self.loaded = loaded
+    }
+}
+
 /// `repo/ModelBrowser.kt:103 BrowseState` — everything the browse UI renders, in one value.
 /// Ported whole (not just the fields Home reads) so the Browse screen does not have to reshape
 /// it later.
@@ -373,6 +399,9 @@ public struct BrowseState: Hashable, Sendable {
 
     /// Sections always in the fixed display order of `ModelSource`.
     public var sections: [SourceSection] = []
+
+    /// Remote saved / shortlisted / favorited models per signed-in site for the Files tab.
+    public var savedModels: [ModelSource: SavedSourceState] = [:]
 
     /// True while the sections show each site's popular models (empty search bar).
     public var isHomeFeed: Bool = false
@@ -549,6 +578,22 @@ public final class ModelBrowser: ObservableObject {
     private var searchGeneration = 0
     private var detailGeneration = 0
     private var activeTasks: [Task<Void, Never>] = []
+    private var savedTasks: [ModelSource: Task<Void, Never>] = [:]
+
+    /// True when the Elegoo Cloud account has an active bearer token (used for Nexprint).
+    public var hasNexprintSession: Bool {
+        !(cloudTokenProvider()?.isEmpty ?? true)
+    }
+
+    /// Current Bambu Lab / MakerWorld bearer token (also reflects tokens saved by `BambuCloudClient`).
+    public var currentBambuToken: String {
+        if !bambuToken.isEmpty { return bambuToken }
+        return defaults.string(forKey: Self.bambuTokenKey) ?? ""
+    }
+
+    private var currentBambuUid: String {
+        defaults.string(forKey: "slicepilot.bambu_uid") ?? ""
+    }
 
     private static let thingiverseTokenKey = "slicepilot.thingiverse_token"
     private static let bambuTokenKey = "slicepilot.bambu_access_token"
@@ -1188,6 +1233,7 @@ public final class ModelBrowser: ObservableObject {
     public func cultsSignedIn(method: String) {
         defaults.set(true, forKey: Self.cultsSignedInKey)
         state.cultsSignedIn = true
+        state.savedModels.removeValue(forKey: .cults3d)
         state.error = nil
         FirebaseTelemetry.logEvent("cults_login_success", parameters: ["method": method])
     }
@@ -1195,12 +1241,119 @@ public final class ModelBrowser: ObservableObject {
     private func cultsSignedOut() {
         defaults.set(false, forKey: Self.cultsSignedInKey)
         state.cultsSignedIn = false
+        state.savedModels.removeValue(forKey: .cults3d)
     }
 
     /// The user is ready to pass the check a Cults3D list is waiting for.
     public func cultsCheckForList() {
         let query = state.isHomeFeed ? nil : state.query.trimmingCharacters(in: .whitespacesAndNewlines)
         askCultsCheck { [weak self] in self?.loadSection(.cults3d, query: query) }
+    }
+
+    /// The user is ready to pass the check Cults3D saved models are waiting for.
+    public func cultsCheckForSaved() {
+        askCultsCheck { [weak self] in self?.refreshSavedSource(.cults3d) }
+    }
+
+    /// Loads remote saved / shortlisted / favorited models for each signed-in site in `sources`.
+    /// Removes cached state for sites that are no longer signed in. Skips already-loaded or
+    /// in-flight sources unless `force` is true.
+    public func loadSavedModels(sources: [ModelSource], force: Bool = false) {
+        let active = Set(sources)
+        for removed in savedTasks.keys where !active.contains(removed) {
+            savedTasks.removeValue(forKey: removed)?.cancel()
+        }
+        let staleKeys = state.savedModels.keys.filter { !active.contains($0) }
+        for k in staleKeys {
+            state.savedModels.removeValue(forKey: k)
+        }
+        for source in sources {
+            let cur = state.savedModels[source]
+            if force || (cur?.loaded != true && cur?.loading != true) {
+                refreshSavedSource(source)
+            }
+        }
+    }
+
+    /// Refreshes the remote saved models for a single signed-in `source`.
+    public func refreshSavedSource(_ source: ModelSource) {
+        savedTasks.removeValue(forKey: source)?.cancel()
+        let prev = state.savedModels[source]
+        state.savedModels[source] = SavedSourceState(
+            source: source,
+            loading: true,
+            models: prev?.models ?? [],
+            error: nil,
+            needsCheck: false,
+            loaded: prev?.loaded ?? false
+        )
+        let bambuTok = currentBambuToken
+        let bambuUid = currentBambuUid
+        let cloudTok = cloudTokenProvider()
+        savedTasks[source] = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let items: [ModelListing]
+                switch source {
+                case .makerWorld:
+                    items = bambuTok.isEmpty ? [] : try await MakerworldAPI.savedModels(token: bambuTok, cachedUid: bambuUid)
+                case .printables:
+                    let bearer = try await self.printablesBearerForSaved()
+                    items = bearer.isEmpty ? [] : try await PrintablesAPI.savedModels(token: bearer)
+                case .nexprint:
+                    items = (cloudTok?.isEmpty ?? true) ? [] : try await NexprintAPI.savedModels(token: cloudTok)
+                case .cults3d:
+                    items = try await Cults3dAPI.savedModels()
+                    self.cultsChecks = 0
+                default:
+                    items = []
+                }
+                guard !Task.isCancelled else { return }
+                self.state.savedModels[source] = SavedSourceState(
+                    source: source,
+                    loading: false,
+                    models: items,
+                    error: nil,
+                    needsCheck: false,
+                    loaded: true
+                )
+            } catch is CancellationError {
+                return
+            } catch is CultsCheckNeeded {
+                guard !Task.isCancelled else { return }
+                let existing = self.state.savedModels[source]
+                self.state.savedModels[source] = SavedSourceState(
+                    source: source,
+                    loading: false,
+                    models: existing?.models ?? [],
+                    error: nil,
+                    needsCheck: true,
+                    loaded: existing?.loaded ?? false
+                )
+            } catch is CultsSignedOut {
+                guard !Task.isCancelled else { return }
+                self.cultsSignedOut()
+            } catch {
+                guard !Task.isCancelled else { return }
+                let existing = self.state.savedModels[source]
+                self.state.savedModels[source] = SavedSourceState(
+                    source: source,
+                    loading: false,
+                    models: existing?.models ?? [],
+                    error: ModelBrowserHTTP.readableError(error),
+                    needsCheck: false,
+                    loaded: existing?.loaded ?? false
+                )
+            }
+        }
+    }
+
+    private func printablesBearerForSaved() async throws -> String {
+        guard let stored = printablesAuth.stored else { return "" }
+        if !stored.isExpired(now: Int64(Date().timeIntervalSince1970 * 1000)) { return stored.accessToken }
+        if let fresh = await printablesAuth.refresh() { return fresh.accessToken }
+        printablesAdopt(nil)
+        throw ModelBrowserError.message(String(localized: "Your Printables sign-in expired - sign in again to download."))
     }
 
     private func askCultsCheck(retry: @escaping () -> Void) {
@@ -1251,6 +1404,7 @@ public final class ModelBrowser: ObservableObject {
                     self.defaults.set(session.accessToken, forKey: Self.bambuTokenKey)
                     self.state.bambuSigningIn = false
                     self.state.bambuSignedIn = true
+                    self.state.savedModels.removeValue(forKey: .makerWorld)
                     self.state.bambuNeedsCode = false
                     self.state.bambuPendingEmail = ""
                     self.state.bambuPendingTfaKey = ""
@@ -1318,6 +1472,7 @@ public final class ModelBrowser: ObservableObject {
                     self.defaults.set(session.accessToken, forKey: Self.bambuTokenKey)
                     self.state.bambuSigningIn = false
                     self.state.bambuSignedIn = true
+                    self.state.savedModels.removeValue(forKey: .makerWorld)
                     self.state.bambuNeedsCode = false
                     self.state.bambuPendingEmail = ""
                     self.state.bambuPendingTfaKey = ""
@@ -1367,6 +1522,7 @@ public final class ModelBrowser: ObservableObject {
         printablesAuth.save(tokens)
         state.printablesSignedIn = !(tokens?.accessToken.isEmpty ?? true)
         state.printablesSigningIn = false
+        state.savedModels.removeValue(forKey: .printables)
         state.error = nil
     }
 
@@ -1475,6 +1631,7 @@ public final class ModelBrowser: ObservableObject {
                 defaults.set(uid, forKey: "slicepilot.bambu_uid")
             }
             state.bambuSignedIn = true
+            state.savedModels.removeValue(forKey: .makerWorld)
             state.bambuSigningIn = false
             state.error = nil
             state.bambuNeedsCode = false
@@ -1510,6 +1667,7 @@ public final class ModelBrowser: ObservableObject {
                     self.defaults.set(session.accessToken, forKey: Self.bambuTokenKey)
                     self.state.bambuSigningIn = false
                     self.state.bambuSignedIn = true
+                    self.state.savedModels.removeValue(forKey: .makerWorld)
                     self.state.bambuNeedsCode = false
                     self.state.bambuPendingEmail = ""
                     self.state.error = nil

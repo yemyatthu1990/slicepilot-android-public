@@ -49,6 +49,11 @@ public enum Cults3dAPI {
         try parseDetail(listing, await CultsWeb.read("model", listing.id, patience: detailPatience))
     }
 
+    @MainActor
+    static func savedModels() async throws -> [ModelListing] {
+        try parseRows(await CultsWeb.savedModels(patience: detailPatience))
+    }
+
     static func parseRows(_ answer: [String: Any]) -> [ModelListing] {
         (answer["rows"] as? [Any] ?? []).compactMap { row in
             guard let row = row as? [String: Any], let slug = text(row["slug"]) else { return nil }

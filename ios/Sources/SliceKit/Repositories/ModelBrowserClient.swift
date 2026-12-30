@@ -390,6 +390,10 @@ enum PrintablesAPI {
         guard (200...299).contains(code) else {
             throw ModelBrowserError.message(String(localized: "Printables returned HTTP \(code)"))
         }
+        if let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           raw == "user_is_not_authenticated" || !raw.hasPrefix("{") {
+            throw ModelBrowserError.message(String(localized: "Your Printables sign-in expired - sign in again to download."))
+        }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ModelBrowserError.message(String(localized: "Printables returned invalid JSON."))
         }
@@ -440,20 +444,119 @@ enum PrintablesAPI {
             variables: ["q": q, "off": (page - 1) * 30]
         )
         let items = (data["result"] as? [String: Any])?["items"] as? [[String: Any]] ?? []
-        return items.compactMap { o in
-            guard let id = ModelBrowserHTTP.stringValue(o["id"]) else { return nil }
-            let imgObj = o["image"] as? [String: Any]
-            let imgPath = imgObj?["filePath"] as? String
-            let userObj = o["user"] as? [String: Any]
-            return ModelListing(
-                source: ModelSource.printables.rawValue,
-                id: id,
-                name: ModelBrowserHTTP.stringValue(o["name"]) ?? String(localized: "Untitled"),
-                author: ModelBrowserHTTP.stringValue(userObj?["publicUsername"]),
-                thumbnailUrl: mediaUrl(imgPath),
-                downloads: ModelBrowserHTTP.intValue(o["downloadCount"])
-            )
+        return items.compactMap { parsePrintItem($0) }
+    }
+
+    static func parsePrintItem(_ o: [String: Any]) -> ModelListing? {
+        guard let id = ModelBrowserHTTP.stringValue(o["id"]) else { return nil }
+        let imgObj = o["image"] as? [String: Any]
+        let imgPath = imgObj?["filePath"] as? String
+        let userObj = o["user"] as? [String: Any]
+        return ModelListing(
+            source: ModelSource.printables.rawValue,
+            id: id,
+            name: ModelBrowserHTTP.stringValue(o["name"]) ?? String(localized: "Untitled"),
+            author: ModelBrowserHTTP.stringValue(userObj?["publicUsername"]),
+            thumbnailUrl: mediaUrl(imgPath),
+            downloads: ModelBrowserHTTP.intValue(o["downloadCount"])
+        )
+    }
+
+    /// Fetches the signed-in Prusa/Printables user's collections and liked models.
+    static func savedModels(token: String) async throws -> [ModelListing] {
+        guard !token.isEmpty else { return [] }
+        let meData = try await post(
+            operation: "Me",
+            query: "query Me { me { id publicUsername } }",
+            variables: [:],
+            token: token
+        )
+        guard let meObj = meData["me"] as? [String: Any],
+              let userId = ModelBrowserHTTP.stringValue(meObj["id"])
+        else {
+            throw ModelBrowserError.message(String(localized: "Your Printables sign-in expired - sign in again to download."))
         }
+
+        var ordered: [ModelListing] = []
+        var seen: Set<String> = []
+        func appendUnique(_ item: ModelListing?) {
+            guard let item, seen.insert(item.id).inserted else { return }
+            ordered.append(item)
+        }
+
+        // 1. User's collections (including private collections)
+        let colQuery = """
+        query UserCollections($userId: ID!) {
+          userCollections(userId: $userId) { id name printsCount }
+        }
+        """
+        if let colData = try? await post(
+            operation: "UserCollections",
+            query: colQuery,
+            variables: ["userId": userId],
+            token: token
+        ), let cols = colData["userCollections"] as? [[String: Any]] {
+            let colIds: [String] = cols.compactMap { c in
+                guard let cid = ModelBrowserHTTP.stringValue(c["id"]) else { return nil }
+                let count = ModelBrowserHTTP.intValue(c["printsCount"]) ?? 1
+                return count > 0 ? cid : nil
+            }
+            let modelsQuery = """
+            query CollectionModels($id: ID!, $limit: Int!) {
+              moreCollectionModels(collectionId: $id, limit: $limit, ordering: added_to_collection) {
+                items {
+                  id
+                  print {
+                    id name slug downloadCount
+                    user { publicUsername }
+                    image { filePath }
+                  }
+                }
+              }
+            }
+            """
+            for cid in colIds.prefix(8) {
+                if let mData = try? await post(
+                    operation: "CollectionModels",
+                    query: modelsQuery,
+                    variables: ["id": cid, "limit": 30],
+                    token: token
+                ), let mcm = mData["moreCollectionModels"] as? [String: Any],
+                   let items = mcm["items"] as? [[String: Any]] {
+                    for item in items {
+                        if let printObj = item["print"] as? [String: Any] {
+                            appendUnique(parsePrintItem(printObj))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Liked models
+        let likedQuery = """
+        query LikedModels($limit: Int!) {
+          morePrints(limit: $limit, liked: true) {
+            items {
+              id name slug downloadCount
+              user { publicUsername }
+              image { filePath }
+            }
+          }
+        }
+        """
+        if let likedData = try? await post(
+            operation: "LikedModels",
+            query: likedQuery,
+            variables: ["limit": 30],
+            token: token
+        ), let mp = likedData["morePrints"] as? [String: Any],
+           let items = mp["items"] as? [[String: Any]] {
+            for item in items {
+                appendUnique(parsePrintItem(item))
+            }
+        }
+
+        return ordered
     }
 
     static func detail(_ listing: ModelListing) async throws -> ModelDetail {
@@ -644,21 +747,170 @@ enum MakerworldAPI {
     }
 
     private static func parseDesignHits(_ obj: [String: Any]) -> [ModelListing] {
-        let hits = obj["hits"] as? [[String: Any]] ?? []
-        return hits.compactMap { o in
+        parseDesignObjects(
+            (obj["hits"] as? [[String: Any]])
+                ?? (obj["list"] as? [[String: Any]])
+                ?? (obj["designs"] as? [[String: Any]])
+                ?? (obj["data"] as? [[String: Any]])
+                ?? ((obj["data"] as? [String: Any])?["hits"] as? [[String: Any]])
+                ?? ((obj["data"] as? [String: Any])?["list"] as? [[String: Any]])
+                ?? ((obj["data"] as? [String: Any])?["designs"] as? [[String: Any]])
+                ?? []
+        )
+    }
+
+    static func parseDesignData(_ data: Data) -> [ModelListing] {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) else { return [] }
+        if let arr = obj as? [[String: Any]] { return parseDesignObjects(arr) }
+        if let dict = obj as? [String: Any] { return parseDesignHits(dict) }
+        return []
+    }
+
+    private static func parseDesignObjects(_ arr: [[String: Any]]) -> [ModelListing] {
+        arr.compactMap { raw in
+            let o = (raw["design"] as? [String: Any]) ?? raw
             guard let id = ModelBrowserHTTP.stringValue(o["id"]), id != "0" else { return nil }
-            let creator = o["designCreator"] as? [String: Any]
+            let title = ModelBrowserHTTP.stringValue(o["title"]) ?? ModelBrowserHTTP.stringValue(o["name"]) ?? ""
             let cover = ModelBrowserHTTP.stringValue(o["cover"]).flatMap { $0.hasPrefix("http") ? $0 : nil }
+                ?? ModelBrowserHTTP.stringValue(o["coverUrl"]).flatMap { $0.hasPrefix("http") ? $0 : nil }
+            let hasDesignShape = !title.isEmpty && (cover != nil || o["designCreator"] != nil || o["downloadCount"] != nil || o["slug"] != nil)
+            guard hasDesignShape else { return nil }
+            let creator = o["designCreator"] as? [String: Any]
             let dl = ModelBrowserHTTP.intValue(o["downloadCount"]).flatMap { $0 > 0 ? $0 : nil }
             return ModelListing(
                 source: ModelSource.makerWorld.rawValue,
                 id: id,
-                name: ModelBrowserHTTP.stringValue(o["title"]) ?? String(localized: "Untitled"),
+                name: title.isEmpty ? String(localized: "Untitled") : title,
                 author: ModelBrowserHTTP.stringValue(creator?["name"]),
                 thumbnailUrl: cover,
                 downloads: dl
             )
         }
+    }
+
+    static func parseCollectionIds(_ data: Data) -> [String] {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) else { return [] }
+        let items: [Any]
+        if let arr = obj as? [Any] {
+            items = arr
+        } else if let root = obj as? [String: Any] {
+            let nested = root["data"] as? [String: Any]
+            items = (root["collections"] as? [Any])
+                ?? (root["favorites"] as? [Any])
+                ?? (root["list"] as? [Any])
+                ?? (root["hits"] as? [Any])
+                ?? (root["data"] as? [Any])
+                ?? (nested?["collections"] as? [Any])
+                ?? (nested?["favorites"] as? [Any])
+                ?? (nested?["list"] as? [Any])
+                ?? []
+        } else {
+            return []
+        }
+        var out: [String] = []
+        var seen: Set<String> = []
+        for item in items {
+            if let dict = item as? [String: Any] {
+                if dict["designCreator"] != nil || dict["downloadCount"] != nil { continue }
+                for key in ["id", "collectionId", "favoritesId"] {
+                    if let cid = ModelBrowserHTTP.stringValue(dict[key]), cid != "0", seen.insert(cid).inserted {
+                        out.append(cid)
+                        break
+                    }
+                }
+            } else if let cid = ModelBrowserHTTP.stringValue(item), cid != "0", seen.insert(cid).inserted {
+                out.append(cid)
+            }
+        }
+        return out
+    }
+
+    /// Fetches the signed-in MakerWorld user's saved collections/favorites and liked designs.
+    static func savedModels(token: String, cachedUid: String = "") async throws -> [ModelListing] {
+        guard !token.isEmpty else { return [] }
+        let headers = authHeaders(token)
+        var ordered: [ModelListing] = []
+        var seen: Set<String> = []
+        var anySucceeded = false
+        var authRejected = false
+        var queriedIds: Set<String> = []
+
+        func appendAll(_ items: [ModelListing]) {
+            for item in items where seen.insert(item.id).inserted {
+                ordered.append(item)
+            }
+        }
+
+        // 1. Collections / lightweight favorites list
+        if let (data, code) = try? await ModelBrowserHTTP.getData(
+            urlString: "\(gateway)/my/favorites/listlite",
+            headers: headers
+        ) {
+            if code == 401 {
+                authRejected = true
+            } else if (200...299).contains(code) {
+                anySucceeded = true
+                appendAll(parseDesignData(data))
+                for cid in parseCollectionIds(data).prefix(6) {
+                    queriedIds.insert(cid)
+                    if let (colData, colCode) = try? await ModelBrowserHTTP.getData(
+                        urlString: "\(gateway)/favorites/designs/\(cid)?offset=0&limit=30",
+                        headers: headers
+                    ), (200...299).contains(colCode) {
+                        appendAll(parseDesignData(colData))
+                    }
+                }
+            }
+        }
+
+        // 2. User-level favorites bucket by numeric uid
+        var uid = cachedUid.trimmingCharacters(in: .whitespacesAndNewlines)
+        if uid.isEmpty || uid == "0" {
+            if let (profData, profCode) = try? await ModelBrowserHTTP.getData(
+                urlString: "https://api.bambulab.com/v1/design-user-service/my/profile",
+                headers: headers
+            ) {
+                if profCode == 401 {
+                    authRejected = true
+                } else if (200...299).contains(profCode),
+                          let prof = try? JSONSerialization.jsonObject(with: profData) as? [String: Any] {
+                    uid = ModelBrowserHTTP.stringValue(prof["uidStr"])
+                        ?? ModelBrowserHTTP.stringValue(prof["uid"])
+                        ?? ""
+                }
+            }
+        }
+        if !uid.isEmpty, uid != "0", queriedIds.insert(uid).inserted {
+            if let (favData, favCode) = try? await ModelBrowserHTTP.getData(
+                urlString: "\(gateway)/favorites/designs/\(uid)?offset=0&limit=30",
+                headers: headers
+            ) {
+                if favCode == 401 {
+                    authRejected = true
+                } else if (200...299).contains(favCode) {
+                    anySucceeded = true
+                    appendAll(parseDesignData(favData))
+                }
+            }
+        }
+
+        // 3. Liked designs
+        if let (likeData, likeCode) = try? await ModelBrowserHTTP.getData(
+            urlString: "\(gateway)/my/design/like?offset=0&limit=30",
+            headers: headers
+        ) {
+            if likeCode == 401 {
+                authRejected = true
+            } else if (200...299).contains(likeCode) {
+                anySucceeded = true
+                appendAll(parseDesignData(likeData))
+            }
+        }
+
+        if !anySucceeded && authRejected {
+            throw ModelBrowserError.message(ModelBrowserHTTP.makerWorldSignInRequired)
+        }
+        return ordered
     }
 
     static func detail(_ listing: ModelListing, token: String? = nil) async throws -> ModelDetail {
@@ -1073,19 +1325,100 @@ enum NexprintAPI {
     }
 
     private static func parseList(_ data: [String: Any]) -> [ModelListing] {
-        let list = (data["pageResult"] as? [String: Any])?["list"] as? [[String: Any]] ?? []
-        return list.compactMap { o in
-            guard let id = ModelBrowserHTTP.stringValue(o["id"]) else { return nil }
+        let list = ((data["pageResult"] as? [String: Any])?["list"] as? [[String: Any]])
+            ?? (data["list"] as? [[String: Any]])
+            ?? (data["records"] as? [[String: Any]])
+            ?? []
+        return parseModelArray(list)
+    }
+
+    static func parseModelArray(_ list: [[String: Any]]) -> [ModelListing] {
+        list.compactMap { raw in
+            let o = (raw["modelBaseInfo"] as? [String: Any])
+                ?? (raw["model"] as? [String: Any])
+                ?? raw
+            guard let id = ModelBrowserHTTP.stringValue(o["id"]), id != "0" else { return nil }
             let stats = o["statistics"] as? [String: Any]
+            let authorObj = o["author"] as? [String: Any]
+            let cover = ModelBrowserHTTP.stringValue(o["coverImgUrl"]).flatMap { $0.hasPrefix("http") ? $0 : nil }
             return ModelListing(
                 source: ModelSource.nexprint.rawValue,
                 id: id,
-                name: ModelBrowserHTTP.stringValue(o["modelName"]) ?? String(localized: "Untitled"),
-                author: ModelBrowserHTTP.stringValue(o["authorName"]),
-                thumbnailUrl: ModelBrowserHTTP.stringValue(o["coverImgUrl"]),
+                name: ModelBrowserHTTP.stringValue(o["modelName"])
+                    ?? ModelBrowserHTTP.stringValue(o["name"])
+                    ?? String(localized: "Untitled"),
+                author: ModelBrowserHTTP.stringValue(o["authorName"])
+                    ?? ModelBrowserHTTP.stringValue(authorObj?["nickname"]),
+                thumbnailUrl: cover,
                 downloads: ModelBrowserHTTP.intValue(stats?["staticsModelDownloadCount"])
             )
         }
+    }
+
+    static func parseCollectionIds(_ data: [String: Any]) -> [String] {
+        let list = ((data["pageResult"] as? [String: Any])?["list"] as? [[String: Any]])
+            ?? (data["list"] as? [[String: Any]])
+            ?? (data["records"] as? [[String: Any]])
+            ?? []
+        var ids: [String] = []
+        var seen: Set<String> = []
+        for o in list {
+            if let id = ModelBrowserHTTP.stringValue(o["id"]), id != "0", seen.insert(id).inserted {
+                ids.append(id)
+            }
+        }
+        return ids
+    }
+
+    /// Fetches the signed-in Elegoo/Nexprint user's collected & favorited models.
+    static func savedModels(token: String?) async throws -> [ModelListing] {
+        guard let token, !token.isEmpty else { return [] }
+        var ordered: [ModelListing] = []
+        var seen: Set<String> = []
+        var anySucceeded = false
+        var lastError: Error?
+
+        func appendAll(_ items: [ModelListing]) {
+            for item in items where seen.insert(item.id).inserted {
+                ordered.append(item)
+            }
+        }
+
+        // 1. Recently collected models
+        do {
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            let d = try await getData("\(base)/model-base-info/recent_collect?time=\(nowMs)", token: token)
+            anySucceeded = true
+            appendAll(parseList(d))
+        } catch {
+            lastError = error
+        }
+
+        // 2. Own & favorited collections
+        var colIds: [String] = []
+        var seenCols: Set<String> = []
+        for ep in ["\(base)/model-collection/list", "\(base)/model-collection/list/favorite"] {
+            do {
+                let d = try await getData(ep, token: token)
+                anySucceeded = true
+                for cid in parseCollectionIds(d) where seenCols.insert(cid).inserted {
+                    colIds.append(cid)
+                }
+            } catch {
+                lastError = error
+            }
+        }
+
+        // 3. Models inside each collection (cap at 8)
+        for cid in colIds.prefix(8) {
+            if let d = try? await getData("\(base)/model-collection/\(cid)/model/page?pageNo=1&pageSize=30", token: token) {
+                anySucceeded = true
+                appendAll(parseList(d))
+            }
+        }
+
+        if !anySucceeded, let lastError { throw lastError }
+        return ordered
     }
 
     static func detail(_ listing: ModelListing, token: String? = nil) async throws -> ModelDetail {

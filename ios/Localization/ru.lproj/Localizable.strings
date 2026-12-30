@@ -1232,3 +1232,8 @@
 "The time left no longer jumps, the number of layers shows when you join a running print, and Wi-Fi prints without a Canvas no longer pause before the first layer." = "Оставшееся время больше не скачет, число слоёв видно и при уже идущей печати, а печать по Wi-Fi без Canvas больше не встаёт на паузу перед первым слоем.";
 "G-code Preview & More" = "Просмотр G-code и другое";
 "The preview shows the right layers, speeds and long print times. Models packed in a ZIP open, a Wi-Fi camera left open no longer fills the memory, and signing in through the browser no longer closes the app." = "Просмотр верно показывает слои, скорости и долгое время печати. Модели в ZIP открываются, открытая камера Wi-Fi больше не заполняет память, а вход через браузер больше не закрывает приложение.";
+
+"On device" = "На устройстве";
+"Loading saved models…" = "Загрузка сохранённых моделей…";
+"No saved or liked models on %@ yet." = "На %@ пока нет сохранённых или понравившихся моделей.";
+"Retry" = "Повторить";

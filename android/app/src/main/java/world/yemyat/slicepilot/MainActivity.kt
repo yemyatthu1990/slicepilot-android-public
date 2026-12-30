@@ -705,6 +705,7 @@ class MainActivity : ComponentActivity() {
                                 LibraryScreen(
                                     vm = vm,
                                     favorites = favorites,
+                                    browser = browser,
                                     onFindModels = { vm.openScreen(Screen.Home) },
                                 )
                             }
@@ -766,10 +767,11 @@ class MainActivity : ComponentActivity() {
             }
             }
 
-            // Full-screen pushed browse overlays belong to Home and sit above Scaffold so the
-            // bottom tab bar stays hidden while browsing a source list or viewing a model's
-            // detail page. Gating on Screen.Home ensures PrintSetup is revealed immediately once
-            // a download finishes instead of sitting hidden behind SourceListOverlay / ModelDetail.
+            // Full-screen pushed browse overlays sit above Scaffold so the bottom tab bar stays
+            // hidden while browsing a source list or viewing a model's detail page (from either
+            // Home or Files' signed-in saved models). Gating on Home/Library ensures PrintSetup
+            // is revealed immediately once a download finishes instead of sitting hidden behind
+            // SourceListOverlay / ModelDetail.
             if (screen == Screen.Home) {
                 expanded?.let { section ->
                     SourceListOverlay(
@@ -780,6 +782,8 @@ class MainActivity : ComponentActivity() {
                         onOpen = { browser.openDetail(it) },
                     )
                 }
+            }
+            if (screen == Screen.Home || screen == Screen.Library) {
                 ModelDetailHost(
                     vm = vm,
                     browser = browser,

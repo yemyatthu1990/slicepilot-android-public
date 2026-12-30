@@ -1232,3 +1232,8 @@
 "The time left no longer jumps, the number of layers shows when you join a running print, and Wi-Fi prints without a Canvas no longer pause before the first layer." = "Die Restzeit springt nicht mehr, die Schichtzahl erscheint auch bei einem schon laufenden Druck, und WLAN-Drucke ohne Canvas pausieren nicht mehr vor der ersten Schicht.";
 "G-code Preview & More" = "G-Code-Vorschau & mehr";
 "The preview shows the right layers, speeds and long print times. Models packed in a ZIP open, a Wi-Fi camera left open no longer fills the memory, and signing in through the browser no longer closes the app." = "Die Vorschau zeigt Schichten, Geschwindigkeiten und lange Druckzeiten richtig an. Modelle in ZIP-Dateien lassen sich öffnen, eine offene WLAN-Kamera füllt nicht mehr den Speicher, und die Anmeldung im Browser schließt die App nicht mehr.";
+
+"On device" = "Auf dem Gerät";
+"Loading saved models…" = "Gespeicherte Modelle werden geladen…";
+"No saved or liked models on %@ yet." = "Noch keine gespeicherten oder gelikten Modelle auf %@.";
+"Retry" = "Erneut versuchen";

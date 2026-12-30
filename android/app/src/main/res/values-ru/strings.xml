@@ -460,6 +460,10 @@
     <string name="br_shelf_models">Модели</string>
     <string name="br_shelf_gcode">G-код</string>
     <string name="br_shelf_photos">Фото</string>
+    <string name="br_on_device">На устройстве</string>
+    <string name="br_loading_saved_models">Загрузка сохранённых моделей…</string>
+    <string name="br_no_saved_on_site">На %1$s пока нет сохранённых или понравившихся моделей.</string>
+    <string name="br_retry">Повторить</string>
     <string name="br_star_to_save">Отметьте звёздочкой кнопку загрузки модели в ленте, чтобы сохранить её здесь.</string>
     <string name="br_find_models">Найти модели</string>
     <string name="br_file_missing_redownload">Файл отсутствует — скачайте его снова</string>

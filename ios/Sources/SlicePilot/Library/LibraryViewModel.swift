@@ -34,12 +34,62 @@ final class LibraryViewModel: ObservableObject {
         gcodeHistory.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
+        home.browser.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        home.printer.$cloudLoggedIn
+            .dropFirst()
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        home.printer.$bambuCloudLoggedIn
+            .dropFirst()
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
         home.printer.$capturedPhotoCount
             .dropFirst()
             .sink { [weak self] _ in self?.refreshPhotos() }
             .store(in: &cancellables)
         refreshPhotos()
         gcodeHistory.renderMissingThumbs()
+    }
+
+    /// Signed-in model sites whose remote saved / shortlisted / favorited models are shown in Files.
+    var signedInSources: [ModelSource] {
+        var out: [ModelSource] = []
+        let st = home.browser.state
+        if (st.bambuSignedIn || home.printer.bambuCloudLoggedIn), !home.browser.currentBambuToken.isEmpty {
+            out.append(.makerWorld)
+        }
+        if st.printablesSignedIn {
+            out.append(.printables)
+        }
+        if home.browser.hasNexprintSession {
+            out.append(.nexprint)
+        }
+        if st.cultsSignedIn {
+            out.append(.cults3d)
+        }
+        return out
+    }
+
+    var savedModelsBySource: [ModelSource: SavedSourceState] {
+        home.browser.state.savedModels
+    }
+
+    func loadSavedModelsIfNeeded(force: Bool = false) {
+        home.browser.loadSavedModels(sources: signedInSources, force: force)
+    }
+
+    func refreshSavedSource(_ source: ModelSource) {
+        home.browser.refreshSavedSource(source)
+    }
+
+    func openRemoteModel(_ listing: ModelListing) {
+        home.browser.openDetail(listing)
+    }
+
+    func cultsCheckForSaved() {
+        home.browser.cultsCheckForSaved()
     }
 
     /// `AppViewModel.kt:1247 selectLibraryTab` — "if (tab == LibraryTab.PHOTOS) refreshPhotos()",
@@ -129,8 +179,11 @@ final class LibraryViewModel: ObservableObject {
     /// "so the tab says what is inside — before and after — without a second heading repeating it
     /// per shelf."
     var counts: [LibraryTab: Int] {
-        [
-            .models: favorites.entries.count,
+        let remoteCount = signedInSources.reduce(0) { acc, src in
+            acc + (savedModelsBySource[src]?.models.count ?? 0)
+        }
+        return [
+            .models: favorites.entries.count + remoteCount,
             .gcode: gcodeHistory.entries.count,
             .photos: photos.count,
         ]
