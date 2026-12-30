@@ -128,7 +128,7 @@ struct PrinterView: View {
                 SpiritedBackground(darkTheme: darkTheme, animate: animateBackground && isTabActive && !vm.cameraOn)
             }
         }
-        .task(id: vm.selectedPrinter?.id) {
+        .task(id: vm.selectedPrinter.map { "\($0.id)|\($0.isLocal)|\($0.ip ?? "")|\($0.apiKey)" }) {
             vm.watchSelectedPrinter()
             if isTabActive, vm.selectedPrinter != nil {
                 vm.claimCamera(.printerTab)

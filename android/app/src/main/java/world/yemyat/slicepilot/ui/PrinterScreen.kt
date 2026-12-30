@@ -118,8 +118,10 @@ fun PrinterScreen(
     // The tab owns the printer's live data while it is showing: the status monitor (or
     // the simulated job in a demo) and the one camera stream the card below renders.
     if (printer != null) {
-        LaunchedEffect(printer.id) { vm.watchSelectedPrinter() }
-        DisposableEffect(printer.id) {
+        // Key on transport + IP as well as id: Cloud CC2 and LAN CC2 share the same serial id,
+        // so switching Cloud <-> LAN must re-run watchSelectedPrinter() and arm the local camera.
+        LaunchedEffect(printer.id, printer.isLocal, printer.ip) { vm.watchSelectedPrinter() }
+        DisposableEffect(printer.id, printer.isLocal, printer.ip) {
             onDispose {
                 // A local printer serves one camera stream, so the tab stops it when it is
                 // left behind — but moving to the full-screen route is not leaving: that route

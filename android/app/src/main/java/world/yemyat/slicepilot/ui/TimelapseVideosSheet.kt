@@ -91,7 +91,7 @@ fun TimelapseVideosSheet(
         status?.printing == true &&
             (protocol == PrinterProtocol.CC2_MQTT || protocol == PrinterProtocol.CC1_SDCP)
 
-    LaunchedEffect(printer?.id) {
+    LaunchedEffect(printer?.id, printer?.isLocal, printer?.ip) {
         vm.clearTimelapseMessage()
         vm.refreshTimelapseVideos()
     }
