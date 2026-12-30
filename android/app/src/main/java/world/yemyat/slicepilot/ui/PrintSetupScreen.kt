@@ -1,8 +1,6 @@
 package world.yemyat.slicepilot.ui
 
 import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -2979,13 +2977,6 @@ private fun PrintSetupFullscreen(
         }
     }
 }
-
-private tailrec fun Context.findActivity(): Activity? =
-    when (this) {
-        is Activity -> this
-        is ContextWrapper -> baseContext.findActivity()
-        else -> null
-    }
 
 /**
  * Says out loud what the model is doing: the angles behind the pose and the footprint the

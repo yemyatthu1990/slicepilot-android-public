@@ -1,7 +1,5 @@
 package world.yemyat.slicepilot.ui
 
-import android.os.Build
-import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
@@ -336,15 +334,11 @@ private fun BlackWindow() {
     DisposableEffect(view) {
         val window = (view.parent as? DialogWindowProvider)?.window ?: return@DisposableEffect onDispose { }
         window.setDimAmount(0f)
-        window.attributes =
-            window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                    } else {
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                    }
-            }
+        // The same as the app's own window, which has it from Theme.SlicePilot.
+        view.context.findActivity()?.window?.attributes?.let { app ->
+            window.attributes =
+                window.attributes.apply { layoutInDisplayCutoutMode = app.layoutInDisplayCutoutMode }
+        }
         WindowCompat.getInsetsController(window, view).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false

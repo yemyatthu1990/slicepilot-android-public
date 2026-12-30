@@ -2,9 +2,7 @@ package world.yemyat.slicepilot.ui.theme
 
 import android.app.Activity
 import android.os.Build
-import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
-import androidx.activity.enableEdgeToEdge
+import android.view.Window
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -86,6 +84,16 @@ private val SpiritedShapes = Shapes(
     extraLarge = RoundedCornerShape(36.dp),
 )
 
+/** The page reaches behind the clock and the navigation bar, with their icons readable on it. The bars are
+ *  see-through because Theme.SlicePilot says so. */
+internal fun Window.drawBehindSystemBars(darkTheme: Boolean) {
+    WindowCompat.setDecorFitsSystemWindows(this, false)
+    WindowCompat.getInsetsController(this, decorView).apply {
+        isAppearanceLightStatusBars = !darkTheme
+        isAppearanceLightNavigationBars = !darkTheme
+    }
+}
+
 @Composable
 fun ElegooSlicerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -104,23 +112,7 @@ fun ElegooSlicerTheme(
     val view = LocalView.current
     if (!view.isInEditMode) {
         DisposableEffect(view, darkTheme) {
-            val activity = view.context as? ComponentActivity
-            if (activity != null) {
-                val barStyle =
-                    SystemBarStyle.auto(
-                        lightScrim = android.graphics.Color.TRANSPARENT,
-                        darkScrim = android.graphics.Color.TRANSPARENT,
-                    ) { darkTheme }
-                activity.enableEdgeToEdge(
-                    statusBarStyle = barStyle,
-                    navigationBarStyle = barStyle,
-                )
-            } else if (view.context is Activity) {
-                val window = (view.context as Activity).window
-                val controller = WindowCompat.getInsetsController(window, view)
-                controller.isAppearanceLightStatusBars = !darkTheme
-                controller.isAppearanceLightNavigationBars = !darkTheme
-            }
+            (view.context as? Activity)?.window?.drawBehindSystemBars(darkTheme)
             onDispose {}
         }
     }

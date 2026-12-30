@@ -8,10 +8,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
@@ -54,6 +52,7 @@ import world.yemyat.slicepilot.ui.components.AddPrinterDialog
 import world.yemyat.slicepilot.ui.components.QrScannerDialog
 import world.yemyat.slicepilot.ui.components.SpiritedBackground
 import world.yemyat.slicepilot.ui.theme.ElegooSlicerTheme
+import world.yemyat.slicepilot.ui.theme.drawBehindSystemBars
 import world.yemyat.slicepilot.update.InAppUpdateCoordinator
 import java.io.File
 
@@ -110,15 +109,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val appContext = applicationContext
         val prefs = appContext.getSharedPreferences("slicer_prefs", Context.MODE_PRIVATE)
-        // The first style set is the one that comes back whenever the phone is turned, so it asks for the app's
-        // own theme each time. The default style goes by the phone's.
-        val barStyle =
-            SystemBarStyle.auto(
-                lightScrim = android.graphics.Color.TRANSPARENT,
-                darkScrim = android.graphics.Color.TRANSPARENT,
-            ) { prefs.getBoolean("ui_dark", false) }
-        enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
         super.onCreate(savedInstanceState)
+        window.drawBehindSystemBars(darkTheme = prefs.getBoolean("ui_dark", false))
         TrackingBootstrap.ensure(appContext)
         AppStrings.init(appContext)
         CloudRemoteConfig.ensure(BuildConfig.DEBUG)
@@ -248,7 +240,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // Re-apply window insets after orientation changes (e.g. exiting landscape CameraFullscreen)
+        // Re-apply window insets after orientation changes
         // so statusBarsPadding() and navigationBarsPadding() never stay stuck at 0.
         window?.decorView?.let { decor ->
             ViewCompat.requestApplyInsets(decor)

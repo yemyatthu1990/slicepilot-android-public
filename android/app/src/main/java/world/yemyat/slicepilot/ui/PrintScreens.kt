@@ -3,7 +3,6 @@ package world.yemyat.slicepilot.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -40,7 +39,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -55,7 +53,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -77,10 +74,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -119,10 +114,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -1416,87 +1407,8 @@ fun CameraStage(
     }
 }
 
-/**
- * The full-screen camera route (Screen.CameraFull): the activity itself turns to
- * landscape and hides its system bars, so the picture — not a dialog floating
- * over a still-visible page — is the whole screen (feedback: "the underlying
- * screen also rotate and it's leaking"). Orientation and bar visibility are
- * restored when the route closes; MainActivity declares
- * `configChanges="orientation|screenSize"`, so the rotation never recreates it.
- */
-@Composable
-fun CameraFullscreen(
-    vm: AppViewModel,
-    onClose: () -> Unit,
-) {
-    val view = LocalView.current
-    val activity = remember(view) { view.context.findActivity() }
-    DisposableEffect(view) {
-        val window = activity?.window
-        val previousOrientation = activity?.requestedOrientation
-        val controller = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        val previousBehavior = controller?.systemBarsBehavior
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        window?.let { WindowCompat.setDecorFitsSystemWindows(it, false) }
-        controller?.apply {
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            hide(WindowInsetsCompat.Type.systemBars())
-        }
-        onDispose {
-            activity?.requestedOrientation =
-                previousOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            controller?.apply {
-                previousBehavior?.let { systemBarsBehavior = it }
-                show(WindowInsetsCompat.Type.systemBars())
-            }
-            window?.decorView?.let { decor ->
-                ViewCompat.requestApplyInsets(decor)
-                decor.post { ViewCompat.requestApplyInsets(decor) }
-            }
-        }
-    }
-
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black),
-    ) {
-        // The printer frame is landscape: crop it to the rotated screen instead of
-        // letterboxing, then pinch-zoom / pan the same way as the inline preview.
-        CameraStage(
-            vm = vm,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
-        )
-        FilledIconButton(
-            onClick = onClose,
-            colors =
-                IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                ),
-            modifier =
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .safeDrawingPadding()
-                    .padding(12.dp),
-        ) {
-            Icon(Icons.Filled.Close, stringResource(R.string.close_camera))
-        }
-        // Shutter on the camera-side edge, where the thumb rests in landscape.
-        CameraShutter(
-            vm = vm,
-            modifier =
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .safeDrawingPadding()
-                    .padding(start = 20.dp, bottom = 12.dp),
-            diameter = 48.dp,
-        )
-    }
-}
-
 /** The Activity a Compose view is attached to (unwraps the ContextWrapper chain). */
-private tailrec fun Context.findActivity(): Activity? =
+internal tailrec fun Context.findActivity(): Activity? =
     when (this) {
         is Activity -> this
         is ContextWrapper -> baseContext.findActivity()
