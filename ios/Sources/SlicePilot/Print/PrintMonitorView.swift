@@ -59,6 +59,7 @@ struct PrintMonitorView: View {
     let totalLayers: Int
     var estimatedSeconds: Int? = nil
     var bedLeveling: Bool = false
+    var timelapse: Bool = false
     var slots: [PrintSlot] = []
     var nextPlate: NextPlateAction? = nil
     var onNextPlate: (() -> Void)? = nil
@@ -89,6 +90,7 @@ struct PrintMonitorView: View {
         totalLayers: Int,
         estimatedSeconds: Int? = nil,
         bedLeveling: Bool = false,
+        timelapse: Bool = false,
         slots: [PrintSlot] = [],
         nextPlate: NextPlateAction? = nil,
         onNextPlate: (() -> Void)? = nil,
@@ -101,6 +103,7 @@ struct PrintMonitorView: View {
         self.totalLayers = totalLayers
         self.estimatedSeconds = estimatedSeconds
         self.bedLeveling = bedLeveling
+        self.timelapse = timelapse
         self.slots = slots
         self.nextPlate = nextPlate
         self.onNextPlate = onNextPlate
@@ -637,6 +640,7 @@ struct PrintMonitorView: View {
                 estimatedSeconds: estimatedSeconds,
                 slots: slots,
                 bedLeveling: bedLeveling,
+                timelapse: timelapse,
                 onStatus: { text in
                     Task { @MainActor in
                         statusText = text

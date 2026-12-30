@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -134,6 +135,8 @@ fun PrintSetupScreen(vm: AppViewModel) {
     val multiColourEnabled by vm.multiColourEnabled.collectAsStateWithLifecycle()
     val amsSlotOverrides by vm.amsSlotOverrides.collectAsStateWithLifecycle()
     val bedLeveling by vm.bedLeveling.collectAsStateWithLifecycle()
+    val timelapseRecording by vm.timelapseRecording.collectAsStateWithLifecycle()
+    val timelapseCapabilities by vm.timelapseCapabilities.collectAsStateWithLifecycle()
     val spoolProfileOverrides by vm.spoolProfileOverrides.collectAsStateWithLifecycle()
     val materials = remember(printer, filaments, config.printer, spoolProfileOverrides) { vm.printSetupMaterials() }
     val amsCapable = remember(printer, filaments, config.printer) { vm.amsCapablePrinter() }
@@ -816,6 +819,21 @@ fun PrintSetupScreen(vm: AppViewModel) {
                     },
                 checked = bedLeveling,
                 onCheckedChange = { vm.setBedLeveling(it) },
+            )
+        }
+
+        if (timelapseCapabilities.canRecord) {
+            SwitchRow(
+                icon = Icons.Filled.Videocam,
+                title = stringResource(R.string.tl_title),
+                subtitle =
+                    if (timelapseRecording) {
+                        stringResource(R.string.tl_toggle_on)
+                    } else {
+                        stringResource(R.string.tl_toggle_off)
+                    },
+                checked = timelapseRecording,
+                onCheckedChange = { vm.setTimelapseRecording(it) },
             )
         }
 

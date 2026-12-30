@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -103,7 +104,9 @@ fun PrinterScreen(
     val demoMode by vm.demoModeState.collectAsStateWithLifecycle()
     val selectedNozzle by vm.selectedNozzle.collectAsStateWithLifecycle()
     val config by vm.config.collectAsStateWithLifecycle()
+    val timelapseCapabilities by vm.timelapseCapabilities.collectAsStateWithLifecycle()
     var controlsOpen by remember { mutableStateOf(false) }
+    var timelapsesOpen by remember { mutableStateOf(false) }
     var profilePickerOpen by remember { mutableStateOf(false) }
 
     val printer = selectedPrinter
@@ -243,7 +246,10 @@ fun PrinterScreen(
                                 selectedProfile = config.printer,
                                 nozzleSizes = nozzleSizes,
                                 selectedNozzle = selectedNozzle,
+                                showTimelapses = timelapseCapabilities.canList,
+                                canDownloadTimelapses = timelapseCapabilities.canDownload,
                                 onControls = { controlsOpen = true },
+                                onTimelapses = { timelapsesOpen = true },
                                 onProfile = { profilePickerOpen = true },
                                 onNozzle = { vm.selectNozzle(it) },
                             )
@@ -270,7 +276,10 @@ fun PrinterScreen(
                         selectedProfile = config.printer,
                         nozzleSizes = nozzleSizes,
                         selectedNozzle = selectedNozzle,
+                        showTimelapses = timelapseCapabilities.canList,
+                        canDownloadTimelapses = timelapseCapabilities.canDownload,
                         onControls = { controlsOpen = true },
+                        onTimelapses = { timelapsesOpen = true },
                         onProfile = { profilePickerOpen = true },
                         onNozzle = { vm.selectNozzle(it) },
                     )
@@ -291,6 +300,10 @@ fun PrinterScreen(
 
     if (controlsOpen) {
         PrinterControlsSheet(vm = vm, onDismiss = { controlsOpen = false })
+    }
+
+    if (timelapsesOpen) {
+        TimelapseVideosSheet(vm = vm, onDismiss = { timelapsesOpen = false })
     }
 
     if (profilePickerOpen) {
@@ -725,7 +738,10 @@ private fun SetupCard(
     selectedProfile: String?,
     nozzleSizes: List<String>,
     selectedNozzle: String,
+    showTimelapses: Boolean,
+    canDownloadTimelapses: Boolean,
     onControls: () -> Unit,
+    onTimelapses: () -> Unit,
     onProfile: () -> Unit,
     onNozzle: (String) -> Unit,
 ) {
@@ -736,6 +752,18 @@ private fun SetupCard(
             subtitle = stringResource(R.string.pause_light_temps_fans),
             onClick = onControls,
         )
+        if (showTimelapses) {
+            SettingsRow(
+                icon = Icons.Filled.VideoLibrary,
+                title = stringResource(R.string.tl_sheet_title),
+                subtitle =
+                    stringResource(
+                        if (canDownloadTimelapses) R.string.tl_row_subtitle
+                        else R.string.tl_row_subtitle_printer_only,
+                    ),
+                onClick = onTimelapses,
+            )
+        }
         SettingsRow(
             icon = Icons.Filled.Print,
             title = stringResource(R.string.slicer_profile),

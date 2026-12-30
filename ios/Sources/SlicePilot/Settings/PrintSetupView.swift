@@ -25,6 +25,7 @@ struct PrintMonitorJob: Identifiable {
     let totalLayers: Int
     let estimatedSeconds: Int?
     let bedLeveling: Bool
+    let timelapse: Bool
     let slots: [PrintSlot]
 }
 
@@ -163,6 +164,20 @@ struct PrintSetupView: View {
                                         }
                                     )
 
+                                    if vm.printerVM.timelapseCapabilities.canRecord {
+                                        SwitchRow(
+                                            icon: "video.fill",
+                                            title: String(localized: "Time-lapse"),
+                                            subtitle: vm.printerVM.timelapseRecording
+                                                ? String(localized: "Record a time-lapse video on the printer")
+                                                : String(localized: "Off · no time-lapse recorded"),
+                                            checked: vm.printerVM.timelapseRecording,
+                                            onCheckedChange: { enabled in
+                                                Task { @MainActor in vm.printerVM.timelapseRecording = enabled }
+                                            }
+                                        )
+                                    }
+
                                     SettingsRow(
                                         icon: "slider.horizontal.3",
                                         title: String(localized: "Advanced settings"),
@@ -215,6 +230,20 @@ struct PrintSetupView: View {
                                     Task { @MainActor in vm.setSupportEnabled(enabled) }
                                 }
                             )
+
+                            if vm.printerVM.timelapseCapabilities.canRecord {
+                                SwitchRow(
+                                    icon: "video.fill",
+                                    title: String(localized: "Time-lapse"),
+                                    subtitle: vm.printerVM.timelapseRecording
+                                        ? String(localized: "Record a time-lapse video on the printer")
+                                        : String(localized: "Off · no time-lapse recorded"),
+                                    checked: vm.printerVM.timelapseRecording,
+                                    onCheckedChange: { enabled in
+                                        Task { @MainActor in vm.printerVM.timelapseRecording = enabled }
+                                    }
+                                )
+                            }
 
                             SettingsRow(
                                 icon: "slider.horizontal.3",
@@ -290,6 +319,7 @@ struct PrintSetupView: View {
                         totalLayers: max(1, stats.layerCount ?? 1),
                         estimatedSeconds: stats.estimatedSeconds,
                         bedLeveling: sliceFlow.bedLeveling,
+                        timelapse: vm.printerVM.timelapseRecording,
                         slots: slots
                     )
                     vm.recordNextPlateForActivePrint()
@@ -346,6 +376,7 @@ struct PrintSetupView: View {
                 totalLayers: job.totalLayers,
                 estimatedSeconds: job.estimatedSeconds,
                 bedLeveling: job.bedLeveling,
+                timelapse: job.timelapse,
                 slots: job.slots,
                 nextPlate: vm.nextPlateAfterPrint,
                 onNextPlate: {

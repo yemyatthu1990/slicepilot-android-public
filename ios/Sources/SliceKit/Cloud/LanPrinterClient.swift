@@ -1273,6 +1273,7 @@ public enum LanPrinterClient {
         gcodeURL: URL,
         slots: [PrintSlot] = [],
         bedLeveling: Bool = false,
+        timelapse: Bool = false,
         onStatus: (@Sendable (String) -> Void)? = nil
     ) async throws {
         guard let ip = printer.ip, !ip.isEmpty else {
@@ -1287,6 +1288,16 @@ public enum LanPrinterClient {
             throw LanPrinterError.message(String(localized: "Invalid Moonraker upload URL."))
         }
         let isU1 = printer.model.lowercased().contains("snapmaker u1")
+        if !isU1 {
+            // Best-effort moonraker-timelapse toggle; ignored when plugin isn't installed.
+            let flag = timelapse ? "true" : "false"
+            _ = try? await moonrakerRequest(
+                urlString: "\(base)/machine/timelapse/settings?enabled=\(flag)",
+                method: "POST",
+                apiKey: printer.apiKey,
+                timeout: 6
+            )
+        }
 
         let boundary = "SlicePilot-\(UUID().uuidString)"
         var body = Data()
@@ -1341,10 +1352,23 @@ public enum LanPrinterClient {
             for slot in slots where (0...3).contains(slot.t) && (0...3).contains(slot.trayId) && slot.t != slot.trayId {
                 await sendMoonrakerGcode(printer: printer, script: "SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=\(slot.t) MAP_EXTRUDER=\(slot.trayId)")
             }
-            await sendMoonrakerGcode(printer: printer, script: "SET_PRINT_PREFERENCES BED_LEVEL=\(bedLeveling ? 1 : 0)")
+            await sendMoonrakerGcode(printer: printer, script: "SET_PRINT_PREFERENCES BED_LEVEL=\(bedLeveling ? 1 : 0) TIME_LAPSE=\(timelapse ? 1 : 0)")
             let enc = ModelBrowserHTTP.urlEncode(uploadedName)
             _ = try await moonrakerRequest(urlString: "\(base)/printer/print/start?filename=\(enc)", method: "POST", apiKey: printer.apiKey, timeout: 15)
         }
+    }
+
+    public static func queryMoonrakerTimelapseSupported(printer: ConnectedPrinter) async -> Bool {
+        if printer.model.lowercased().contains("snapmaker u1") { return true }
+        guard let ip = printer.ip, !ip.isEmpty else { return false }
+        let base = baseURL(host: ip, port: printer.port)
+        guard let (data, code) = try? await moonrakerRequest(urlString: "\(base)/server/info", method: "GET", apiKey: printer.apiKey, timeout: 6),
+              (200...299).contains(code),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let result = json["result"] as? [String: Any],
+              let components = result["components"] as? [String]
+        else { return false }
+        return components.contains { $0.caseInsensitiveCompare("timelapse") == .orderedSame }
     }
 
     public struct MoonrakerCameraPlan: Sendable, Equatable {
@@ -1663,6 +1687,7 @@ public enum LanPrinterClient {
         gcodeURL: URL,
         slots: [PrintSlot] = [],
         bedLeveling: Bool = false,
+        timelapse: Bool = false,
         httpPort: Int? = nil,
         mqttPort: UInt16 = 1883,
         monitor: CC2LanMonitor? = nil,
@@ -1746,6 +1771,7 @@ public enum LanPrinterClient {
                 fileName: fileName,
                 slots: slots,
                 bedLeveling: bedLeveling,
+                timelapse: timelapse,
                 onStatus: onStatus
             )
             return
@@ -1760,6 +1786,7 @@ public enum LanPrinterClient {
                     slots: slots,
                     token: token,
                     bedLeveling: bedLeveling,
+                    timelapse: timelapse,
                     mqttPort: mqttPort
                 )
                 return
@@ -1782,6 +1809,7 @@ public enum LanPrinterClient {
         slots: [PrintSlot],
         token: String,
         bedLeveling: Bool,
+        timelapse: Bool = false,
         mqttPort: UInt16
     ) async throws {
         let clientId = "1_PC_\(Int.random(in: 100_000...999_999))"
@@ -1871,7 +1899,7 @@ public enum LanPrinterClient {
             "storage_media": "local",
             "filename": fileName,
             "config": [
-                "delay_video": false,
+                "delay_video": timelapse,
                 "printer_check": bedLeveling,
                 "print_layout": "A",
                 "bedlevel_force": bedLeveling,
@@ -1895,6 +1923,7 @@ public enum LanPrinterClient {
         gcodeURL: URL,
         slots: [PrintSlot] = [],
         bedLeveling: Bool = false,
+        timelapse: Bool = false,
         httpPort: Int? = nil,
         wsPort: Int = CC1LanMonitor.wsPort,
         onStatus: (@Sendable (String) -> Void)? = nil
@@ -1976,7 +2005,7 @@ public enum LanPrinterClient {
             "StartLayer": 0,
             "Calibration_switch": bedLeveling ? 1 : 0,
             "PrintPlatformType": 0,
-            "Tlp_Switch": 0,
+            "Tlp_Switch": timelapse ? 1 : 0,
             "slot_map": slotArr,
         ]
         let ok = await CC1LanMonitor.oneShotCommand(

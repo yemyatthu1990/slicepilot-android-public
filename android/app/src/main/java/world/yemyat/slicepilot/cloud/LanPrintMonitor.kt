@@ -457,6 +457,7 @@ class LanPrintMonitor(
         fileName: String,
         slots: List<PrintSlot>,
         bedLeveling: Boolean = false,
+        timelapse: Boolean = false,
         onStatus: ((String) -> Unit)? = null,
     ): CloudResult<Unit> =
         withContext(Dispatchers.IO) {
@@ -466,7 +467,7 @@ class LanPrintMonitor(
                 if (err != null) return@withContext err
             }
 
-            when (val first = sendStartPrintRpc(fileName, slots, bedLeveling)) {
+            when (val first = sendStartPrintRpc(fileName, slots, bedLeveling, timelapse)) {
                 is StartPrintRpcResult.Ok -> return@withContext CloudResult.Ok(Unit)
                 is StartPrintRpcResult.Rejected ->
                     return@withContext CloudResult.Err(AppStrings.get(R.string.lan_err_rejected_start, first.code))
@@ -482,7 +483,7 @@ class LanPrintMonitor(
                     connectMutex.withLock { shutdown() }
                     val err = ensureConnectedForStartPrint(ip, serialNumber, accessCode, onStatus)
                     if (err != null) return@withContext err
-                    return@withContext when (val retry = sendStartPrintRpc(fileName, slots, bedLeveling)) {
+                    return@withContext when (val retry = sendStartPrintRpc(fileName, slots, bedLeveling, timelapse)) {
                         is StartPrintRpcResult.Ok -> CloudResult.Ok(Unit)
                         is StartPrintRpcResult.Rejected -> CloudResult.Err(AppStrings.get(R.string.lan_err_rejected_start, retry.code))
                         is StartPrintRpcResult.Timeout -> CloudResult.Err(AppStrings.get(R.string.lan_err_no_response))
@@ -535,6 +536,7 @@ class LanPrintMonitor(
         fileName: String,
         slots: List<PrintSlot>,
         bedLeveling: Boolean,
+        timelapse: Boolean,
     ): StartPrintRpcResult {
         val c = client ?: return StartPrintRpcResult.SendFailed(AppStrings.get(R.string.lan_err_mqtt_not_connected))
         val cid = clientId
@@ -554,7 +556,7 @@ class LanPrintMonitor(
                     JSONObject()
                         .put("storage_media", "local")
                         .put("filename", fileName)
-                        .put("config", CloudPrintManager.buildCc2StartPrintConfig(startSlots, bedLeveling))
+                        .put("config", CloudPrintManager.buildCc2StartPrintConfig(startSlots, bedLeveling, timelapse))
                 request(c, topic, METHOD_START_PRINT, params, 20_000L)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -563,6 +565,34 @@ class LanPrintMonitor(
 
         return parseStartPrintReply(reply)
     }
+
+    /**
+     * Send an arbitrary CC2 MQTT RPC over this monitor's live session (e.g. `1036` print history or
+     * `1051` timelapse render) so we don't burn another of the CC2's ~4 LAN client slots.
+     * Returns null if this monitor isn't connected to the given printer or the request timed out.
+     */
+    internal suspend fun requestRpc(
+        ip: String,
+        serialNumber: String,
+        accessCode: String,
+        method: Int,
+        params: JSONObject = JSONObject(),
+        timeoutMs: Long = 10_000L,
+    ): JSONObject? =
+        withContext(Dispatchers.IO) {
+            if (!isConnectedTo(ip, serialNumber, accessCode)) return@withContext null
+            val c = client ?: return@withContext null
+            val cid = clientId
+            val sn = serial
+            if (cid.isBlank() || sn.isBlank()) return@withContext null
+            try {
+                request(c, "elegoo/$sn/$cid/api_request", method, params, timeoutMs)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w(TAG, "CC2 RPC $method failed: ${e.message}")
+                null
+            }
+        }
 
     /** Sends one request and waits for the reply with its id; null when none came in time. */
     private suspend fun request(

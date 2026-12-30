@@ -475,6 +475,7 @@ class LanPrintMonitorFlashForge : PrintMonitor {
             checkCode: String,
             slots: List<PrintSlot>,
             bedLeveling: Boolean,
+            timelapse: Boolean = false,
             onStatus: (String) -> Unit,
         ): CloudResult<Unit> =
             withContext(Dispatchers.IO) {
@@ -546,7 +547,7 @@ class LanPrintMonitorFlashForge : PrintMonitor {
                     .header("printNow", if (isC5) "false" else "true")
                     .header("levelingBeforePrint", bedLeveling.toString())
                     .header("flowCalibration", "false")
-                    .header("timeLapseVideo", "false")
+                    .header("timeLapseVideo", timelapse.toString())
                     .header("useMatlStation", (mapsArr.length() > 0).toString())
                     .header("gcodeToolCnt", mapsArr.length().toString())
                 if (!isC5) {
@@ -571,7 +572,7 @@ class LanPrintMonitorFlashForge : PrintMonitor {
                             .put("fileName", safeName)
                             .put("levelingBeforePrint", bedLeveling)
                             .put("flowCalibration", false)
-                            .put("timeLapseVideo", false)
+                            .put("timeLapseVideo", timelapse)
                         if (mapsArr.length() > 0) startExtra.put("materialMappings", mapsArr)
                         val startResp = postJson(client, printer.ip, port, "/printGcode", printer.serial, checkCode, startExtra)
                             ?: return@withContext CloudResult.Err(AppStrings.get(R.string.lan_ff_print_rejected))

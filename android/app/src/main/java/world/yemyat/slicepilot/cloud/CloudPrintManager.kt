@@ -726,9 +726,10 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
         internal fun buildCc2StartPrintConfig(
             slots: List<PrintSlot>,
             bedLeveling: Boolean,
+            timelapse: Boolean = false,
         ): JSONObject =
             JSONObject()
-                .put("delay_video", false)
+                .put("delay_video", timelapse)
                 .put("printer_check", bedLeveling)
                 .put("print_layout", "A")
                 .put("bedlevel_force", bedLeveling)

@@ -71,6 +71,7 @@ class LanPrintManager {
         slots: List<PrintSlot> = emptyList(),
         accessCode: String = CC2_DEFAULT_TOKEN,
         bedLeveling: Boolean = false,
+        timelapse: Boolean = false,
         cc2Monitor: LanPrintMonitor? = null,
         onStatus: (String) -> Unit,
     ): CloudResult<Unit> =
@@ -85,19 +86,19 @@ class LanPrintManager {
 
             when (printer.protocol) {
                 PrinterProtocol.MOONRAKER ->
-                    return@withContext printMoonraker(printer, gcode, accessCode, slots, bedLeveling, onStatus)
+                    return@withContext printMoonraker(printer, gcode, accessCode, slots, bedLeveling, timelapse, onStatus)
                 PrinterProtocol.OCTOPRINT ->
-                    return@withContext LanPrintMonitorOctoPrint.uploadAndPrint(printer, gcode, accessCode, onStatus)
+                    return@withContext LanPrintMonitorOctoPrint.uploadAndPrint(printer, gcode, accessCode, timelapse, onStatus)
                 PrinterProtocol.PRUSALINK ->
                     return@withContext LanPrintMonitorPrusaLink.uploadAndPrint(printer, gcode, accessCode, onStatus)
                 PrinterProtocol.FLASHFORGE ->
-                    return@withContext LanPrintMonitorFlashForge.uploadAndPrint(printer, gcode, accessCode, slots, bedLeveling, onStatus)
+                    return@withContext LanPrintMonitorFlashForge.uploadAndPrint(printer, gcode, accessCode, slots, bedLeveling, timelapse, onStatus)
                 PrinterProtocol.CREALITY_WS ->
-                    return@withContext LanPrintMonitorCreality.uploadAndPrint(printer, gcode, slots, onStatus)
+                    return@withContext LanPrintMonitorCreality.uploadAndPrint(printer, gcode, slots, timelapse, onStatus)
                 PrinterProtocol.BAMBU_LAN ->
-                    return@withContext LanPrintMonitorBambu.uploadAndPrint(printer, gcode, accessCode, slots, bedLeveling, onStatus)
+                    return@withContext LanPrintMonitorBambu.uploadAndPrint(printer, gcode, accessCode, slots, bedLeveling, timelapse, onStatus)
                 PrinterProtocol.ANYCUBIC_LAN ->
-                    return@withContext LanPrintMonitorAnycubic.uploadAndPrint(printer, gcode, slots, bedLeveling, onStatus)
+                    return@withContext LanPrintMonitorAnycubic.uploadAndPrint(printer, gcode, slots, bedLeveling, timelapse, onStatus)
                 PrinterProtocol.CC1_SDCP, PrinterProtocol.CC2_MQTT -> Unit
             }
 
@@ -108,7 +109,7 @@ class LanPrintManager {
                 return@withContext CloudResult.Err(AppStrings.get(R.string.lan_err_centauri_only, printer.model))
             }
             if (printer.protocol == PrinterProtocol.CC1_SDCP || isCc1Model(printer.model)) {
-                return@withContext printCc1(printer, gcode, slots, bedLeveling, onStatus)
+                return@withContext printCc1(printer, gcode, slots, bedLeveling, timelapse, onStatus)
             }
 
             onStatus(AppStrings.get(R.string.lan_status_uploading_to, printer.name.ifBlank { printer.ip }))
@@ -159,10 +160,11 @@ class LanPrintManager {
                     fileName = gcode.name,
                     slots = slots,
                     bedLeveling = bedLeveling,
+                    timelapse = timelapse,
                     onStatus = onStatus,
                 )
             } else {
-                startPrintCc2(printer.ip, printer.serial, gcode.name, slots, token, bedLeveling, onStatus)
+                startPrintCc2(printer.ip, printer.serial, gcode.name, slots, token, bedLeveling, timelapse, onStatus)
             }
         }
 
@@ -180,6 +182,7 @@ class LanPrintManager {
         gcode: File,
         slots: List<PrintSlot>,
         bedLeveling: Boolean,
+        timelapse: Boolean,
         onStatus: (String) -> Unit,
     ): CloudResult<Unit> {
         onStatus(AppStrings.get(R.string.lan_status_uploading_to, printer.name.ifBlank { printer.ip }))
@@ -212,7 +215,7 @@ class LanPrintManager {
             ),
         )
         onStatus(AppStrings.get(R.string.cl_status_starting_print))
-        val params = buildCc1StartPrintParams(gcode.name, slots, bedLeveling)
+        val params = buildCc1StartPrintParams(gcode.name, slots, bedLeveling, timelapse)
         var res = LanPrintMonitorCC1.oneShotCommandDetailed(
             printer.ip, printer.serial, LanPrintMonitorCC1.CMD_START_PRINT, params,
         )
@@ -354,6 +357,7 @@ class LanPrintManager {
         apiKey: String,
         slots: List<PrintSlot> = emptyList(),
         bedLeveling: Boolean = false,
+        timelapse: Boolean = false,
         onStatus: (String) -> Unit,
     ): CloudResult<Unit> {
         val total = gcode.length()
@@ -364,6 +368,23 @@ class LanPrintManager {
         val url = "$base/server/files/upload"
         val trimmedKey = LanPrintMonitorMoonraker.sendableKey(apiKey)
         val isU1 = printer.model.contains("Snapmaker U1", ignoreCase = true)
+
+        if (!isU1) {
+            // Best-effort moonraker-timelapse toggle; silently ignored when the plugin isn't installed.
+            try {
+                val tlReq = Request.Builder()
+                    .url("$base/machine/timelapse/settings?enabled=${if (timelapse) "true" else "false"}")
+                    .post("".toRequestBody(null))
+                    .apply {
+                        if (trimmedKey.isNotBlank() && trimmedKey != CC2_DEFAULT_TOKEN) {
+                            header("X-Api-Key", trimmedKey)
+                        }
+                    }
+                    .build()
+                moonrakerUploadHttp.newCall(tlReq).execute().close()
+            } catch (_: Exception) {
+            }
+        }
 
         onStatus(AppStrings.get(R.string.lan_status_uploading_to, printer.name.ifBlank { printer.ip }))
         val startedAt = System.currentTimeMillis()
@@ -432,7 +453,7 @@ class LanPrintManager {
 
             if (isU1) {
                 onStatus(AppStrings.get(R.string.lan_status_configuring_u1))
-                val u1Lines = buildSnapmakerU1PrePrintGcode(slots, bedLeveling)
+                val u1Lines = buildSnapmakerU1PrePrintGcode(slots, bedLeveling, timelapse)
                 for (line in u1Lines) {
                     val gReq = Request.Builder()
                         .url("$base/printer/gcode/script?script=${java.net.URLEncoder.encode(line, "UTF-8")}")
@@ -985,11 +1006,12 @@ class LanPrintManager {
         slots: List<PrintSlot>,
         token: String,
         bedLeveling: Boolean = false,
+        timelapse: Boolean = false,
         onStatus: ((String) -> Unit)? = null,
     ): CloudResult<Unit> {
         val retryDelaysMs = longArrayOf(3_000L, 5_000L, 8_000L, 10_000L)
         for (attempt in 0..retryDelaysMs.size) {
-            val res = startPrintCc2Once(ip, serial, fileName, slots, token, bedLeveling)
+            val res = startPrintCc2Once(ip, serial, fileName, slots, token, bedLeveling, timelapse)
             if (res !is CloudResult.Err || !isTransientRegistrationSlotError(res.message) || attempt == retryDelaysMs.size) {
                 return res
             }
@@ -1007,6 +1029,7 @@ class LanPrintManager {
         slots: List<PrintSlot>,
         token: String,
         bedLeveling: Boolean = false,
+        timelapse: Boolean = false,
     ): CloudResult<Unit> {
         val clientId = "1_PC_" + (100000..999999).random()
         val requestId = clientId + "_req"
@@ -1089,7 +1112,7 @@ class LanPrintManager {
             val params = JSONObject()
                 .put("storage_media", "local")
                 .put("filename", fileName)
-                .put("config", CloudPrintManager.buildCc2StartPrintConfig(startSlots, bedLeveling))
+                .put("config", CloudPrintManager.buildCc2StartPrintConfig(startSlots, bedLeveling, timelapse))
             val reply = request(1020, params, 20_000)
                 ?: return CloudResult.Err(AppStrings.get(R.string.lan_err_no_response))
             val code = reply.optJSONObject("result")?.optInt("error_code", -1) ?: -1
@@ -1380,6 +1403,7 @@ class LanPrintManager {
         internal fun buildSnapmakerU1PrePrintGcode(
             slots: List<PrintSlot>,
             bedLeveling: Boolean,
+            timelapse: Boolean = false,
         ): List<String> {
             val cmds = mutableListOf<String>()
             for (slot in slots) {
@@ -1387,25 +1411,26 @@ class LanPrintManager {
                     cmds.add("SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=${slot.t} MAP_EXTRUDER=${slot.trayId}")
                 }
             }
-            cmds.add("SET_PRINT_PREFERENCES BED_LEVEL=${if (bedLeveling) 1 else 0}")
+            cmds.add("SET_PRINT_PREFERENCES BED_LEVEL=${if (bedLeveling) 1 else 0} TIME_LAPSE=${if (timelapse) 1 else 0}")
             return cmds
         }
 
         /**
          * CC1 SDCP `CMD_START_PRINT` (128) parameter payload. `Calibration_switch = 1` enables
-         * pre-print auto bed leveling; `0` skips it.
+         * pre-print auto bed leveling; `0` skips it. `Tlp_Switch = 1` enables time-lapse recording.
          */
         internal fun buildCc1StartPrintParams(
             fileName: String,
             slots: List<PrintSlot>,
             bedLeveling: Boolean,
+            timelapse: Boolean = false,
         ): JSONObject =
             JSONObject()
                 .put("Filename", "/local/$fileName")
                 .put("StartLayer", 0)
                 .put("Calibration_switch", if (bedLeveling) 1 else 0)
                 .put("PrintPlatformType", 0)
-                .put("Tlp_Switch", 0)
+                .put("Tlp_Switch", if (timelapse) 1 else 0)
                 // Canvas/AMS: map the selected spool; an empty slot_map on a
                 // Canvas-equipped CC1 starts the job paused for filament confirm.
                 .put("slot_map", CloudPrintManager.buildSlotMapJson(slots))

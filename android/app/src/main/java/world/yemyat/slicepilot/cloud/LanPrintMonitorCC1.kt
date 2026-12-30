@@ -448,6 +448,8 @@ class LanPrintMonitorCC1 : PrintMonitor {
         const val CC1_WS_PORT = 3030
         const val CMD_GET_STATUS = 0
         const val CMD_GET_ATTRIBUTES = 1
+        const val CMD_GET_HISTORY = 320
+        const val CMD_GET_HISTORY_DETAIL = 321
         const val CMD_GET_CANVAS = 324
         const val CMD_VIDEO_STREAM = 386
         const val CMD_START_PRINT = 128
@@ -551,6 +553,63 @@ class LanPrintMonitorCC1 : PrintMonitor {
             val result =
                 withTimeoutOrNull(timeoutMs) { ack.await() }
                     ?: OneShotResult(ok = false, ack = null, reason = "timeout")
+            try { webSocket.close(1000, null) } catch (_: Exception) {}
+            result
+        }
+
+        /**
+         * Open a short-lived SDCP WebSocket, send one query command (e.g. `320` history list or
+         * `321` task details) and return the response's inner `Data` JSONObject, or null on timeout/error.
+         */
+        suspend fun oneShotQuery(
+            ip: String,
+            mainboard: String,
+            cmd: Int,
+            data: JSONObject = JSONObject(),
+            timeoutMs: Long = 10_000,
+        ): JSONObject? = withContext(Dispatchers.IO) {
+            val client = oneShotHttp
+            val reply = CompletableDeferred<JSONObject?>()
+            val reqId = requestId()
+            val listener = object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    val msg = JSONObject()
+                        .put("Id", mainboard)
+                        .put("Topic", "sdcp/request/$mainboard")
+                        .put(
+                            "Data",
+                            JSONObject()
+                                .put("Cmd", cmd)
+                                .put("Data", data)
+                                .put("RequestID", reqId)
+                                .put("MainboardID", mainboard)
+                                .put("TimeStamp", System.currentTimeMillis())
+                                .put("From", 1),
+                        )
+                    webSocket.send(msg.toString())
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val json = try { JSONObject(text) } catch (_: Exception) { return }
+                    if (!json.optString("Topic").contains("/response/")) return
+                    val outerData = json.optJSONObject("Data") ?: return
+                    val respCmd = outerData.optInt("Cmd", -1)
+                    val respReqId = outerData.optString("RequestID", "")
+                    if (respReqId.isNotEmpty() && respReqId != reqId && respCmd != cmd) return
+                    if (respCmd != -1 && respCmd != cmd) return
+                    val inner = outerData.optJSONObject("Data") ?: return
+                    if (!reply.isCompleted) reply.complete(inner)
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (!reply.isCompleted) reply.complete(null)
+                }
+            }
+            val webSocket = client.newWebSocket(
+                Request.Builder().url("ws://$ip:$CC1_WS_PORT/websocket").build(),
+                listener,
+            )
+            val result = withTimeoutOrNull(timeoutMs) { reply.await() }
             try { webSocket.close(1000, null) } catch (_: Exception) {}
             result
         }

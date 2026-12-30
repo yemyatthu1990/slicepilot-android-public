@@ -12,13 +12,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
@@ -39,8 +42,11 @@ import world.yemyat.slicepilot.cloud.CloudPrinter
 import world.yemyat.slicepilot.cloud.CloudRemoteConfig
 import world.yemyat.slicepilot.cloud.CloudResult
 import world.yemyat.slicepilot.cloud.ElegooCloudClient
+import world.yemyat.slicepilot.cloud.LanTimelapse
 import world.yemyat.slicepilot.cloud.PairingCode
 import world.yemyat.slicepilot.cloud.PairingValues
+import world.yemyat.slicepilot.cloud.TimelapseCapabilities
+import world.yemyat.slicepilot.cloud.TimelapseVideo
 import world.yemyat.slicepilot.cloud.auth.CloudAuthResult
 import world.yemyat.slicepilot.cloud.auth.CloudSocialLogin
 import world.yemyat.slicepilot.model.BundledProfileCatalog
@@ -1013,6 +1019,14 @@ class AppViewModel(
     fun setBedLeveling(enabled: Boolean) {
         _bedLeveling.value = enabled
         prefs.edit().putBoolean("print_bed_leveling", enabled).apply()
+    }
+
+    private val _timelapseRecording = MutableStateFlow(prefs.getBoolean("print_timelapse", false))
+    val timelapseRecording: StateFlow<Boolean> = _timelapseRecording.asStateFlow()
+
+    fun setTimelapseRecording(enabled: Boolean) {
+        _timelapseRecording.value = enabled
+        prefs.edit().putBoolean("print_timelapse", enabled).apply()
     }
 
     private val _config =
@@ -3730,6 +3744,7 @@ class AppViewModel(
                                     slots,
                                     accessCode,
                                     bedLeveling = _bedLeveling.value,
+                                    timelapse = _timelapseRecording.value && timelapseCapabilities.value.canRecord,
                                     cc2Monitor = lanPrintMonitor,
                                     onStatus = onStep,
                                 )
@@ -4456,6 +4471,298 @@ class AppViewModel(
     private val _selectedPrinter = MutableStateFlow<ConnectedPrinter?>(null)
     val selectedPrinterState: StateFlow<ConnectedPrinter?> = _selectedPrinter.asStateFlow()
     val selectedPrinter: ConnectedPrinter? get() = _selectedPrinter.value
+
+    val timelapseCapabilities: StateFlow<TimelapseCapabilities> =
+        combine(
+            _selectedPrinter,
+            lanPrintMonitorMoonraker.timelapseSupported,
+            lanPrintMonitorAnycubic.timelapseSupported,
+        ) { printer, moonrakerTl, anycubicTl ->
+            LanTimelapse.capabilitiesFor(
+                protocol = printer?.lanPrinter?.protocol,
+                isLocal = printer?.isLocal == true,
+                model = printer?.model.orEmpty(),
+                moonrakerTimelapseSupported = moonrakerTl,
+                anycubicTimelapseSupported = anycubicTl,
+            )
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, TimelapseCapabilities.NONE)
+
+    private val _timelapseVideos = MutableStateFlow<List<TimelapseVideo>>(emptyList())
+    val timelapseVideos: StateFlow<List<TimelapseVideo>> = _timelapseVideos.asStateFlow()
+
+    private val _timelapseLoading = MutableStateFlow(false)
+    val timelapseLoading: StateFlow<Boolean> = _timelapseLoading.asStateFlow()
+
+    private val _timelapseError = MutableStateFlow<String?>(null)
+    val timelapseError: StateFlow<String?> = _timelapseError.asStateFlow()
+
+    private val _timelapseBusyId = MutableStateFlow<String?>(null)
+    val timelapseBusyId: StateFlow<String?> = _timelapseBusyId.asStateFlow()
+
+    private val _timelapseDownloadProgress = MutableStateFlow<Float?>(null)
+    val timelapseDownloadProgress: StateFlow<Float?> = _timelapseDownloadProgress.asStateFlow()
+
+    private val _timelapseLocalFiles = MutableStateFlow<Map<String, String>>(emptyMap())
+    val timelapseLocalFiles: StateFlow<Map<String, String>> = _timelapseLocalFiles.asStateFlow()
+
+    private val _timelapseMessage = MutableStateFlow<String?>(null)
+    val timelapseMessage: StateFlow<String?> = _timelapseMessage.asStateFlow()
+
+    private var timelapsePrinterId: String? = null
+
+    private fun timelapseCacheFile(printerId: String, video: TimelapseVideo): File {
+        val dir = File(context.cacheDir, "timelapses/${printerId.replace(Regex("""[^\w.-]"""), "_")}")
+        return File(dir, video.filename)
+    }
+
+    fun clearTimelapseMessage() {
+        _timelapseMessage.value = null
+    }
+
+    fun refreshTimelapseVideos() {
+        val sp = _selectedPrinter.value ?: return
+        val lanTarget = sp.lanPrinter ?: _selectedLanPrinter.value ?: return
+        if (!sp.isLocal) return
+        if (timelapsePrinterId != sp.id) {
+            timelapsePrinterId = sp.id
+            _timelapseVideos.value = emptyList()
+            _timelapseLocalFiles.value = emptyMap()
+        }
+        val accessCode = storedAccessCode(lanTarget)
+        _timelapseLoading.value = true
+        _timelapseError.value = null
+        viewModelScope.launch {
+            val res =
+                LanTimelapse.listVideos(
+                    printer = lanTarget,
+                    accessCode = accessCode,
+                    cc2Monitor = if (lanTarget.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.CC2_MQTT) lanPrintMonitor else null,
+                    isSnapmakerU1 = lanPrintMonitorMoonraker.isU1,
+                )
+            _timelapseLoading.value = false
+            when (res) {
+                is CloudResult.Ok -> {
+                    _timelapseVideos.value = res.value
+                    val cached = mutableMapOf<String, String>()
+                    for (v in res.value) {
+                        val f = timelapseCacheFile(sp.id, v)
+                        if (f.exists() && f.length() > 0L) cached[v.id] = f.absolutePath
+                    }
+                    _timelapseLocalFiles.value = cached
+                }
+                is CloudResult.Err -> {
+                    _timelapseError.value = res.message
+                }
+            }
+        }
+    }
+
+    fun renderTimelapseVideo(video: TimelapseVideo) {
+        val sp = _selectedPrinter.value ?: return
+        val lanTarget = sp.lanPrinter ?: _selectedLanPrinter.value ?: return
+        if (_timelapseBusyId.value != null) return
+        val accessCode = storedAccessCode(lanTarget)
+        _timelapseBusyId.value = video.id
+        _timelapseDownloadProgress.value = null
+        _timelapseMessage.value = null
+        viewModelScope.launch {
+            val res =
+                LanTimelapse.renderCc2Video(
+                    printer = lanTarget,
+                    accessCode = accessCode,
+                    video = video,
+                    cc2Monitor = lanPrintMonitor,
+                )
+            _timelapseBusyId.value = null
+            when (res) {
+                is CloudResult.Ok -> {
+                    _timelapseVideos.update { list -> list.map { if (it.id == video.id) res.value else it } }
+                    _timelapseMessage.value = AppStrings.get(R.string.tl_msg_rendered)
+                }
+                is CloudResult.Err -> {
+                    _timelapseMessage.value = res.message
+                }
+            }
+        }
+    }
+
+    fun downloadTimelapseVideo(video: TimelapseVideo) {
+        val sp = _selectedPrinter.value ?: return
+        val lanTarget = sp.lanPrinter ?: _selectedLanPrinter.value ?: return
+        if (_timelapseBusyId.value != null) return
+        val accessCode = storedAccessCode(lanTarget)
+        val dest = timelapseCacheFile(sp.id, video)
+        _timelapseBusyId.value = video.id
+        _timelapseDownloadProgress.value = 0f
+        _timelapseMessage.value = null
+        viewModelScope.launch {
+            val res =
+                LanTimelapse.downloadVideo(
+                    printer = lanTarget,
+                    accessCode = accessCode,
+                    video = video,
+                    destFile = dest,
+                    onProgress = { read, total ->
+                        _timelapseDownloadProgress.value =
+                            if (total != null && total > 0L) (read.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                            else null
+                    },
+                )
+            _timelapseBusyId.value = null
+            _timelapseDownloadProgress.value = null
+            when (res) {
+                is CloudResult.Ok -> {
+                    _timelapseLocalFiles.update { it + (video.id to res.value.absolutePath) }
+                    _timelapseMessage.value = AppStrings.get(R.string.tl_msg_downloaded)
+                }
+                is CloudResult.Err -> {
+                    _timelapseMessage.value = res.message
+                }
+            }
+        }
+    }
+
+    fun deleteTimelapseVideo(video: TimelapseVideo) {
+        val sp = _selectedPrinter.value ?: return
+        val lanTarget = sp.lanPrinter ?: _selectedLanPrinter.value ?: return
+        if (_timelapseBusyId.value != null) return
+        val accessCode = storedAccessCode(lanTarget)
+        _timelapseBusyId.value = video.id
+        _timelapseMessage.value = null
+        viewModelScope.launch {
+            val res = LanTimelapse.deleteVideo(lanTarget, accessCode, video)
+            _timelapseBusyId.value = null
+            when (res) {
+                is CloudResult.Ok -> {
+                    _timelapseVideos.update { list -> list.filterNot { it.id == video.id } }
+                    _timelapseLocalFiles.value[video.id]?.let { File(it).delete() }
+                    _timelapseLocalFiles.update { it - video.id }
+                    _timelapseMessage.value = AppStrings.get(R.string.tl_msg_deleted)
+                }
+                is CloudResult.Err -> {
+                    _timelapseMessage.value = res.message
+                }
+            }
+        }
+    }
+
+    private fun videoMimeType(filename: String): String =
+        when (filename.substringAfterLast('.', "").lowercase()) {
+            "avi" -> "video/x-msvideo"
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            "mpg", "mpeg" -> "video/mpeg"
+            else -> "video/mp4"
+        }
+
+    fun saveTimelapseToGallery(video: TimelapseVideo) {
+        val path = _timelapseLocalFiles.value[video.id] ?: return
+        val file = File(path)
+        if (!file.exists()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val mime = videoMimeType(file.name)
+            val saved =
+                try {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        val target =
+                            context.contentResolver.insert(
+                                android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                                android.content.ContentValues().apply {
+                                    put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, file.name)
+                                    put(android.provider.MediaStore.Video.Media.MIME_TYPE, mime)
+                                    put(
+                                        android.provider.MediaStore.Video.Media.RELATIVE_PATH,
+                                        "Movies/SlicePilot",
+                                    )
+                                },
+                            )
+                        if (target != null) {
+                            context.contentResolver.openOutputStream(target)?.use { out ->
+                                file.inputStream().copyTo(out)
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        val dir =
+                            File(
+                                android.os.Environment.getExternalStoragePublicDirectory(
+                                    android.os.Environment.DIRECTORY_MOVIES,
+                                ),
+                                "SlicePilot",
+                            )
+                        dir.mkdirs()
+                        val dest = File(dir, file.name)
+                        file.copyTo(dest, overwrite = true)
+                        android.media.MediaScannerConnection.scanFile(
+                            context,
+                            arrayOf(dest.absolutePath),
+                            arrayOf(mime),
+                            null,
+                        )
+                        true
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("AppViewModel", "Could not save timelapse ${file.name}", e)
+                    false
+                }
+            _timelapseMessage.value =
+                if (saved) AppStrings.get(R.string.tl_msg_saved_gallery)
+                else AppStrings.get(R.string.tl_err_save_failed)
+        }
+    }
+
+    fun playTimelapseVideo(video: TimelapseVideo) {
+        val path = _timelapseLocalFiles.value[video.id] ?: return
+        val file = File(path)
+        if (!file.exists()) return
+        try {
+            val uri =
+                androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    file,
+                )
+            val intent =
+                android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, videoMimeType(file.name))
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            _timelapseMessage.value = AppStrings.get(R.string.tl_err_no_video_player)
+        }
+    }
+
+    fun shareTimelapseVideo(video: TimelapseVideo) {
+        val path = _timelapseLocalFiles.value[video.id] ?: return
+        val file = File(path)
+        if (!file.exists()) return
+        try {
+            val uri =
+                androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    file,
+                )
+            val send =
+                android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = videoMimeType(file.name)
+                    putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            val chooser =
+                android.content.Intent.createChooser(send, video.title).apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            context.startActivity(chooser)
+        } catch (_: Exception) {
+            _timelapseMessage.value = AppStrings.get(R.string.tl_err_share_failed)
+        }
+    }
 
     private val _availablePrinters = MutableStateFlow<List<ConnectedPrinter>>(emptyList())
     val availablePrinters: StateFlow<List<ConnectedPrinter>> = _availablePrinters.asStateFlow()

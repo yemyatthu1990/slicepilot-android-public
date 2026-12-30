@@ -392,6 +392,7 @@ class LanPrintMonitorOctoPrint : PrintMonitor {
             printer: LanPrintManager.DiscoveredPrinter,
             gcode: File,
             apiKey: String,
+            timelapse: Boolean = false,
             onStatus: (String) -> Unit,
         ): CloudResult<Unit> =
             withContext(Dispatchers.IO) {
@@ -403,6 +404,8 @@ class LanPrintMonitorOctoPrint : PrintMonitor {
                     .writeTimeout(180, TimeUnit.SECONDS)
                     .readTimeout(60, TimeUnit.SECONDS)
                     .build()
+
+                configureTimelapse(client, base, key, timelapse)
 
                 onStatus(AppStrings.get(R.string.lan_status_uploading_to, printer.name.ifBlank { printer.ip }))
                 val body = MultipartBody.Builder()
@@ -444,5 +447,38 @@ class LanPrintMonitorOctoPrint : PrintMonitor {
                     CloudResult.Err(LanPrintManager.friendlyLanError(printer.ip, e.message ?: AppStrings.get(R.string.lan_err_upload_failed)))
                 }
             }
+
+        /**
+         * Best-effort OctoPrint `/api/timelapse` configuration before starting a print.
+         * When enabling, preserves any existing non-"off" mode (e.g. "timed"); if currently "off",
+         * enables `"zchange"`. Failures are ignored so a disabled timelapse plugin never blocks printing.
+         */
+        private fun configureTimelapse(client: okhttp3.OkHttpClient, base: String, key: String, enabled: Boolean) {
+            try {
+                if (enabled) {
+                    val getReq = Request.Builder()
+                        .url("$base/api/timelapse")
+                        .apply { if (key.isNotBlank()) header("X-Api-Key", key) }
+                        .build()
+                    val currentType = client.newCall(getReq).execute().use { r ->
+                        if (!r.isSuccessful) return
+                        val j = try { JSONObject(r.body?.string().orEmpty()) } catch (_: Exception) { return }
+                        j.optJSONObject("config")?.optString("type", "off").orEmpty().lowercase()
+                    }
+                    if (currentType.isNotBlank() && currentType != "off") return
+                }
+                val payload = JSONObject()
+                    .put("type", if (enabled) "zchange" else "off")
+                    .put("save", true)
+                    .toString()
+                val postReq = Request.Builder()
+                    .url("$base/api/timelapse")
+                    .post(payload.toRequestBody("application/json".toMediaType()))
+                    .apply { if (key.isNotBlank()) header("X-Api-Key", key) }
+                    .build()
+                client.newCall(postReq).execute().close()
+            } catch (_: Exception) {
+            }
+        }
     }
 }
