@@ -1403,4 +1403,7 @@
     <string name="tl_delete_local_title">Delete local video?</string>
     <string name="tl_delete_local_message">Remove \"%1$s\" from this device? Any copy on the printer is kept.</string>
     <string name="tl_no_downloaded_hint">Download time-lapses from your Wi-Fi printer to view and share them here.</string>
+    <string name="tl_no_media_title">No media yet</string>
+    <string name="tl_no_media_body">Take a photo from the printer camera, or download time-lapses from your Wi-Fi printer.</string>
+    <string name="tl_browse_printer">Browse printer time-lapses</string>
 </resources>

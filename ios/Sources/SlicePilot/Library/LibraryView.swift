@@ -563,24 +563,27 @@ private struct CameraPhotos: View {
         vm.home.printer.timelapseCapabilities.canList
     }
 
-    private var showTimelapseSection: Bool {
-        !vm.savedTimelapses.isEmpty || canBrowsePrinterTimelapses
-    }
-
     var body: some View {
         let gridCols = Array(repeating: GridItem(.flexible(), spacing: 8), count: max(2, columns))
+        let hasVideos = !vm.savedTimelapses.isEmpty
+        let hasPhotos = !vm.photos.isEmpty
         Group {
-            if vm.photos.isEmpty && !showTimelapseSection {
+            if !hasPhotos && !hasVideos {
+                // Single symmetrical EmptyShelf matching Models and G-code.
                 EmptyShelf(
-                    icon: "camera",
-                    title: String(localized: "No photos yet"),
-                    message: String(localized: "Take one with the shutter on the printer camera."),
-                    action: nil
+                    icon: "photo.on.rectangle.angled",
+                    title: String(localized: "No media yet"),
+                    message: canBrowsePrinterTimelapses
+                        ? String(localized: "Take a photo from the printer camera, or download time-lapses from your Wi-Fi printer.")
+                        : String(localized: "Take one with the shutter on the printer camera."),
+                    action: canBrowsePrinterTimelapses
+                        ? (label: String(localized: "Browse printer time-lapses"), onClick: { timelapsesSheetOpen = true })
+                        : nil
                 )
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.md) {
-                        if showTimelapseSection {
+                        if hasVideos || canBrowsePrinterTimelapses {
                             HStack {
                                 HStack(spacing: 8) {
                                     Image(systemName: "film")
@@ -591,7 +594,7 @@ private struct CameraPhotos: View {
                                         .foregroundStyle(colors.onSurface)
                                 }
                                 Spacer()
-                                if canBrowsePrinterTimelapses {
+                                if canBrowsePrinterTimelapses && hasVideos {
                                     Button("From printer") {
                                         timelapsesSheetOpen = true
                                     }
@@ -601,10 +604,44 @@ private struct CameraPhotos: View {
                                 }
                             }
 
-                            if vm.savedTimelapses.isEmpty {
-                                Text("Download time-lapses from your Wi-Fi printer to view and share them here.")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(colors.onSurfaceVariant)
+                            if !hasVideos {
+                                let shape = RoundedRectangle(cornerRadius: Radius.md, style: .circular)
+                                Button {
+                                    timelapsesSheetOpen = true
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        ZStack {
+                                            Image(systemName: "film")
+                                                .font(.system(size: 22))
+                                                .foregroundStyle(colors.primary)
+                                        }
+                                        .frame(width: 60, height: 60)
+                                        .background(colors.surfaceVariant)
+                                        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .circular))
+
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text("Browse printer time-lapses")
+                                                .font(.system(size: 15, weight: .semibold))
+                                                .foregroundStyle(colors.onSurface)
+                                                .lineLimit(1)
+                                            Text("View and download recorded videos")
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(colors.onSurfaceVariant)
+                                                .lineLimit(2)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(colors.onSurfaceVariant)
+                                    }
+                                    .padding(12)
+                                    .background(colors.surface.opacity(0.92), in: shape)
+                                    .overlay(
+                                        shape.strokeBorder(Color.LanternGold.opacity(0.22), lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
                             } else {
                                 VStack(spacing: 10) {
                                     ForEach(vm.savedTimelapses) { video in
@@ -625,7 +662,7 @@ private struct CameraPhotos: View {
                                 }
                             }
 
-                            if !vm.photos.isEmpty {
+                            if hasPhotos {
                                 HStack(spacing: 8) {
                                     Image(systemName: "camera")
                                         .font(.system(size: 16, weight: .semibold))
@@ -635,17 +672,10 @@ private struct CameraPhotos: View {
                                         .foregroundStyle(colors.onSurface)
                                 }
                                 .padding(.top, 4)
-                            } else if vm.savedTimelapses.isEmpty {
-                                EmptyShelf(
-                                    icon: "camera",
-                                    title: String(localized: "No photos yet"),
-                                    message: String(localized: "Take one with the shutter on the printer camera."),
-                                    action: nil
-                                )
                             }
                         }
 
-                        if !vm.photos.isEmpty {
+                        if hasPhotos {
                             LazyVGrid(columns: gridCols, spacing: 8) {
                                 ForEach(vm.photos, id: \.name) { photo in
                                     PhotoGridCell(photo: photo) {

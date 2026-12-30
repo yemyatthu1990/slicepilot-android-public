@@ -1403,4 +1403,7 @@
     <string name="tl_delete_local_title">¿Eliminar vídeo local?</string>
     <string name="tl_delete_local_message">¿Eliminar \"%1$s\" de este dispositivo? La copia en la impresora se conserva.</string>
     <string name="tl_no_downloaded_hint">Descarga timelapses de tu impresora Wi-Fi para verlos y compartirlos aquí.</string>
+    <string name="tl_no_media_title">Aún no hay archivos multimedia</string>
+    <string name="tl_no_media_body">Haz una foto con la cámara de la impresora o descarga timelapses de tu impresora Wi-Fi.</string>
+    <string name="tl_browse_printer">Ver timelapses de la impresora</string>
 </resources>
