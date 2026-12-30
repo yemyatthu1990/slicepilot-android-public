@@ -183,6 +183,7 @@ struct RootView: View {
                         totalLayers: max(1, stats.layerCount ?? 1),
                         estimatedSeconds: stats.estimatedSeconds,
                         bedLeveling: historySliceFlow.bedLeveling,
+                        timelapse: home.printer.timelapseRecording,
                         slots: slots
                     )
                     nextPrintJob = job
@@ -198,6 +199,7 @@ struct RootView: View {
                 totalLayers: job.totalLayers,
                 estimatedSeconds: job.estimatedSeconds,
                 bedLeveling: job.bedLeveling,
+                timelapse: job.timelapse,
                 slots: job.slots,
                 onBack: { historyPrintJob = nil },
                 onDone: {

@@ -9,6 +9,7 @@ import com.hivemq.client.mqtt.mqtt3.Mqtt3AsyncClient
 import com.hivemq.client.mqtt.mqtt3.exceptions.Mqtt3ConnAckException
 import com.hivemq.client.mqtt.mqtt3.message.auth.Mqtt3SimpleAuth
 import com.hivemq.client.mqtt.mqtt3.message.connect.connack.Mqtt3ConnAckReturnCode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,6 +28,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.Request
@@ -138,6 +140,10 @@ class LanPrintMonitorAnycubic : PrintMonitor {
 
     private val uploadUrl = AtomicReference<String?>(null)
     private val printReply = AtomicReference<PrintStartReply?>(null)
+    private val _timelapseSupported = MutableStateFlow<Boolean?>(null)
+    val timelapseSupported: StateFlow<Boolean?> = _timelapseSupported.asStateFlow()
+    private val listVideoReply = AtomicReference<CompletableDeferred<JSONObject?>?>(null)
+    private val deleteVideoReply = AtomicReference<CompletableDeferred<JSONObject?>?>(null)
 
     fun configurePort(port: Int) {
         configuredPort = if (port in 1..65535) port else DEFAULT_INFO_PORT
@@ -278,6 +284,24 @@ class LanPrintMonitorAnycubic : PrintMonitor {
         val msgType = root.optString("type", "").ifBlank {
             if (parts.size >= 2 && parts.last() == "report") parts[parts.size - 2] else parts.lastOrNull().orEmpty()
         }
+        val action = root.optString("action", "")
+        if (msgType == "file") {
+            if (action == "listVideo") {
+                listVideoReply.getAndSet(null)?.complete(root)
+                return
+            }
+            if (action == "deleteVideo") {
+                deleteVideoReply.getAndSet(null)?.complete(root)
+                return
+            }
+        }
+        if (msgType == "info") {
+            data.optJSONObject("features")?.let { f ->
+                if (f.has("camera_timelapse_support")) {
+                    _timelapseSupported.value = f.optBoolean("camera_timelapse_support", true)
+                }
+            }
+        }
         if (msgType == "multiColorBox") {
             parseAceFilament(data)?.let { _filament.value = it }
             return
@@ -394,12 +418,58 @@ class LanPrintMonitorAnycubic : PrintMonitor {
         gcode: File,
         slots: List<PrintSlot>,
         bedLeveling: Boolean,
+        timelapse: Boolean = false,
         onStatus: (String) -> Unit,
     ): CloudResult<Unit>? {
         val c = client ?: return null
         val cr = creds ?: return null
         if (!running || cr.host != host) return null
-        return runPrint(cr, c, uploadUrl, printReply, gcode, slots, bedLeveling, onStatus)
+        val effectiveTimelapse = timelapse && _timelapseSupported.value != false
+        return runPrint(cr, c, uploadUrl, printReply, gcode, slots, bedLeveling, effectiveTimelapse, onStatus)
+    }
+
+    internal suspend fun listVideosLive(host: String): CloudResult<JSONObject>? {
+        val c = client ?: return null
+        val cr = creds ?: return null
+        if (!running || cr.host != host) return null
+        val waiter = CompletableDeferred<JSONObject?>()
+        listVideoReply.set(waiter)
+        return try {
+            val payload = JSONObject()
+                .put("page_num", 1)
+                .put("page_size", 200)
+                .put("path", "/")
+                .put("keyword", "")
+            publish(c, publishTopic(cr, "slicer", "file"), envelope("file", "listVideo", payload))
+            val reply = withTimeoutOrNull(10_000) { waiter.await() }
+            if (reply != null) CloudResult.Ok(reply)
+            else CloudResult.Err(AppStrings.get(R.string.lan_err_no_response))
+        } catch (e: Exception) {
+            CloudResult.Err(LanPrintManager.friendlyLanError(host, e.message ?: e.javaClass.simpleName))
+        } finally {
+            listVideoReply.compareAndSet(waiter, null)
+        }
+    }
+
+    internal suspend fun deleteVideoLive(host: String, filename: String): CloudResult<Unit>? {
+        val c = client ?: return null
+        val cr = creds ?: return null
+        if (!running || cr.host != host) return null
+        val waiter = CompletableDeferred<JSONObject?>()
+        deleteVideoReply.set(waiter)
+        return try {
+            val payload = JSONObject().put("path", "/").put("filename", filename)
+            publish(c, publishTopic(cr, "slicer", "file"), envelope("file", "deleteVideo", payload))
+            val reply = withTimeoutOrNull(10_000) { waiter.await() }
+                ?: return CloudResult.Err(AppStrings.get(R.string.lan_err_no_response))
+            val code = reply.optInt("code", -1)
+            if (code == 0 || code == 200) CloudResult.Ok(Unit)
+            else CloudResult.Err(reply.optString("msg", "").ifBlank { "Error $code" })
+        } catch (e: Exception) {
+            CloudResult.Err(LanPrintManager.friendlyLanError(host, e.message ?: e.javaClass.simpleName))
+        } finally {
+            deleteVideoReply.compareAndSet(waiter, null)
+        }
     }
 
     override fun shutdown() {
@@ -415,6 +485,9 @@ class LanPrintMonitorAnycubic : PrintMonitor {
         creds = null
         cameraUrl = null
         uploadUrl.set(null)
+        _timelapseSupported.value = null
+        listVideoReply.getAndSet(null)?.complete(null)
+        deleteVideoReply.getAndSet(null)?.complete(null)
         _status.value = null
         _filament.value = null
     }
@@ -941,6 +1014,7 @@ class LanPrintMonitorAnycubic : PrintMonitor {
             size: Long,
             slots: List<PrintSlot>,
             bedLeveling: Boolean,
+            timelapse: Boolean = false,
         ): JSONObject {
             val hubPresent = slots.any { it.canvasId < 0 }
             val amsArr = JSONArray()
@@ -973,7 +1047,7 @@ class LanPrintMonitorAnycubic : PrintMonitor {
                         .put("flow_calibration", 0)
                         .put("dry_mode", 0)
                         .put("ai_settings", JSONObject().put("status", 0).put("count", 0).put("type", 1))
-                        .put("timelapse", JSONObject().put("status", 0).put("count", 0).put("type", 64))
+                        .put("timelapse", JSONObject().put("status", if (timelapse) 1 else 0).put("count", 0).put("type", 64))
                         .put("drying_settings", JSONObject().put("status", 0).put("target_temp", 0).put("duration", 0).put("remain_time", 0))
                         .put("model_objects_skip_parts", JSONArray()),
                 )
@@ -1004,6 +1078,7 @@ class LanPrintMonitorAnycubic : PrintMonitor {
             gcode: File,
             slots: List<PrintSlot>,
             bedLeveling: Boolean,
+            timelapse: Boolean = false,
             onStatus: (String) -> Unit,
         ): CloudResult<Unit> = withContext(Dispatchers.IO) {
             try {
@@ -1063,7 +1138,7 @@ class LanPrintMonitorAnycubic : PrintMonitor {
                 publish(
                     c,
                     publishTopic(cr, "slicer", "print"),
-                    envelope("print", "start", printStartData(cr, fname, md5, gcode.length(), slots, bedLeveling)),
+                    envelope("print", "start", printStartData(cr, fname, md5, gcode.length(), slots, bedLeveling, timelapse)),
                 )
                 // The printer refuses a bad start within a second or two (e.g. code 10111); wait briefly for it.
                 val replyDeadline = System.currentTimeMillis() + 5_000
@@ -1095,25 +1170,100 @@ class LanPrintMonitorAnycubic : PrintMonitor {
             gcode: File,
             slots: List<PrintSlot>,
             bedLeveling: Boolean,
+            timelapse: Boolean = false,
             onStatus: (String) -> Unit,
         ): CloudResult<Unit> =
             withContext(Dispatchers.IO) {
-                live?.uploadAndPrintLive(printer.ip, gcode, slots, bedLeveling, onStatus)?.let { return@withContext it }
+                live?.uploadAndPrintLive(printer.ip, gcode, slots, bedLeveling, timelapse, onStatus)?.let { return@withContext it }
 
                 val infoPort = if (printer.port in 1..65535 && printer.port != 80) printer.port else DEFAULT_INFO_PORT
                 val uploadUrl = AtomicReference<String?>(null)
                 val printReply = AtomicReference<PrintStartReply?>(null)
+                val timelapseCap = AtomicReference<Boolean?>(null)
                 var mqtt: Mqtt3AsyncClient? = null
                 try {
                     val cr = fetchCredentials(printer.ip, infoPort)
                     val c = connectMqtt(cr, onMessage = { _, raw ->
                         val j = try { JSONObject(raw) } catch (_: Exception) { null }
-                        if (j != null) notePrintJobMessage(j, uploadUrl, printReply)
+                        if (j != null) {
+                            notePrintJobMessage(j, uploadUrl, printReply)
+                            j.optJSONObject("data")?.optJSONObject("features")?.let { f ->
+                                if (f.has("camera_timelapse_support")) {
+                                    timelapseCap.set(f.optBoolean("camera_timelapse_support", true))
+                                }
+                            }
+                        }
                     })
                     mqtt = c
-                    runPrint(cr, c, uploadUrl, printReply, gcode, slots, bedLeveling, onStatus)
+                    val effectiveTimelapse = timelapse && timelapseCap.get() != false
+                    runPrint(cr, c, uploadUrl, printReply, gcode, slots, bedLeveling, effectiveTimelapse, onStatus)
                 } catch (e: Exception) {
                     CloudResult.Err(e.message ?: AppStrings.get(R.string.lan_any_print_failed, e.javaClass.simpleName))
+                } finally {
+                    try { mqtt?.disconnect() } catch (_: Exception) {}
+                }
+            }
+
+        /** Query Anycubic `file/listVideo` over live monitor or one-off MQTT session. */
+        suspend fun listVideosRaw(printer: LanPrintManager.DiscoveredPrinter): CloudResult<JSONObject> =
+            withContext(Dispatchers.IO) {
+                live?.listVideosLive(printer.ip)?.let { return@withContext it }
+                val infoPort = if (printer.port in 1..65535 && printer.port != 80) printer.port else DEFAULT_INFO_PORT
+                val reply = CompletableDeferred<JSONObject?>()
+                var mqtt: Mqtt3AsyncClient? = null
+                try {
+                    val cr = fetchCredentials(printer.ip, infoPort)
+                    val c = connectMqtt(cr, onMessage = { _, raw ->
+                        val j = try { JSONObject(raw) } catch (_: Exception) { null } ?: return@connectMqtt
+                        if (j.optString("action") == "listVideo" && !reply.isCompleted) {
+                            reply.complete(j)
+                        }
+                    })
+                    mqtt = c
+                    val payload = JSONObject()
+                        .put("page_num", 1)
+                        .put("page_size", 200)
+                        .put("path", "/")
+                        .put("keyword", "")
+                    publish(c, publishTopic(cr, "slicer", "file"), envelope("file", "listVideo", payload))
+                    val r = withTimeoutOrNull(10_000) { reply.await() }
+                    if (r != null) CloudResult.Ok(r)
+                    else CloudResult.Err(AppStrings.get(R.string.lan_err_no_response))
+                } catch (e: Exception) {
+                    CloudResult.Err(LanPrintManager.friendlyLanError(printer.ip, e.message ?: e.javaClass.simpleName))
+                } finally {
+                    try { mqtt?.disconnect() } catch (_: Exception) {}
+                }
+            }
+
+        /** Delete an Anycubic video via `file/deleteVideo` over live monitor or one-off MQTT session. */
+        suspend fun deleteVideo(printer: LanPrintManager.DiscoveredPrinter, filename: String): CloudResult<Unit> =
+            withContext(Dispatchers.IO) {
+                live?.deleteVideoLive(printer.ip, filename)?.let { return@withContext it }
+                val infoPort = if (printer.port in 1..65535 && printer.port != 80) printer.port else DEFAULT_INFO_PORT
+                val reply = CompletableDeferred<JSONObject?>()
+                var mqtt: Mqtt3AsyncClient? = null
+                try {
+                    val cr = fetchCredentials(printer.ip, infoPort)
+                    val c = connectMqtt(cr, onMessage = { _, raw ->
+                        val j = try { JSONObject(raw) } catch (_: Exception) { null } ?: return@connectMqtt
+                        if (j.optString("action") == "deleteVideo" && !reply.isCompleted) {
+                            reply.complete(j)
+                        }
+                    })
+                    mqtt = c
+                    publish(
+                        c,
+                        publishTopic(cr, "slicer", "file"),
+                        envelope("file", "deleteVideo", JSONObject().put("path", "/").put("filename", filename)),
+                    )
+                    val r = withTimeoutOrNull(10_000) { reply.await() }
+                        ?: return@withContext CloudResult.Err(AppStrings.get(R.string.lan_err_no_response))
+                    val code = r.optInt("code", -1)
+                    if (code == 0 || code == 200) CloudResult.Ok(Unit)
+                    else CloudResult.Err(r.optString("msg", "").ifBlank { "Error $code" })
+                } catch (e: Exception) {
+                    CloudResult.Err(LanPrintManager.friendlyLanError(printer.ip, e.message ?: e.javaClass.simpleName))
                 } finally {
                     try { mqtt?.disconnect() } catch (_: Exception) {}
                 }

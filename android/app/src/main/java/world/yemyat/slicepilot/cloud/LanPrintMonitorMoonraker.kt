@@ -63,6 +63,10 @@ class LanPrintMonitorMoonraker : PrintMonitor {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _status = MutableStateFlow<PrintStatus?>(null)
     override val status: StateFlow<PrintStatus?> = _status.asStateFlow()
+
+    private val _timelapseSupported = MutableStateFlow(false)
+    val timelapseSupported: StateFlow<Boolean> = _timelapseSupported.asStateFlow()
+    val isU1: Boolean get() = isSnapmakerU1
     private val _filament = MutableStateFlow<FilamentInfo?>(null)
     val filament: StateFlow<FilamentInfo?> = _filament.asStateFlow()
     private val afcLaneStates = ConcurrentHashMap<String, JSONObject>()
@@ -182,6 +186,7 @@ class LanPrintMonitorMoonraker : PrintMonitor {
             currentPort = parsedPort ?: configuredPort
             currentApiKey = sendableKey(accessCode)
             isSnapmakerU1 = false
+            _timelapseSupported.value = false
             u1TaskConfig = JSONObject()
             snapmakerWakeSupported = null
             lastWebcams = null
@@ -224,6 +229,7 @@ class LanPrintMonitorMoonraker : PrintMonitor {
                     opened.complete(true)
                     sendRpc("printer.objects.list", JSONObject(), "objects_list")
                     sendRpc("server.webcams.list", JSONObject(), "webcams")
+                    sendRpc("server.info", JSONObject(), "server_info")
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -371,6 +377,18 @@ class LanPrintMonitorMoonraker : PrintMonitor {
         }
 
         when (tag) {
+            "server_info" -> {
+                val comps = result.optJSONArray("components")
+                if (comps != null) {
+                    for (i in 0 until comps.length()) {
+                        if (comps.optString(i, "").equals("timelapse", ignoreCase = true)) {
+                            _timelapseSupported.value = true
+                            break
+                        }
+                    }
+                }
+            }
+
             "objects_list" -> {
                 val arr = result.optJSONArray("objects")
                 val names = mutableListOf<String>()
@@ -381,6 +399,7 @@ class LanPrintMonitorMoonraker : PrintMonitor {
                 }
                 hw = discoverHardwareMapping(names)
                 isSnapmakerU1 = isSnapmakerU1Objects(names)
+                if (isSnapmakerU1) _timelapseSupported.value = true
                 objectsListReceived = true
                 if (webcamsReceived || isSnapmakerU1) {
                     rebuildCameraPlan()

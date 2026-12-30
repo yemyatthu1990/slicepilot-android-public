@@ -104,7 +104,7 @@ class MultiPrinterProtocolsTest {
             bedLeveling = true,
         )
         assertEquals(
-            listOf("SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=0 MAP_EXTRUDER=2", "SET_PRINT_PREFERENCES BED_LEVEL=1"),
+            listOf("SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=0 MAP_EXTRUDER=2", "SET_PRINT_PREFERENCES BED_LEVEL=1 TIME_LAPSE=0"),
             cmds,
         )
     }

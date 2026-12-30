@@ -363,11 +363,12 @@ public final class OctoPrintLanMonitor: LanLiveMonitor, @unchecked Sendable {
         throw LanPrinterError.message(lastErr)
     }
 
-    public static func uploadAndPrint(printer: ConnectedPrinter, gcodeURL: URL) async throws {
+    public static func uploadAndPrint(printer: ConnectedPrinter, gcodeURL: URL, timelapse: Bool = false) async throws {
         guard let ip = printer.ip, !ip.isEmpty else { throw LanPrinterError.message(String(localized: "Missing printer IP.")) }
         let fileData = try Data(contentsOf: gcodeURL)
         guard !fileData.isEmpty else { throw LanPrinterError.message(String(localized: "Sliced G-code file is empty.")) }
         let base = MultiProtoUtil.baseURL(host: ip, port: printer.port)
+        await configureTimelapse(base: base, apiKey: printer.apiKey, enabled: timelapse)
         guard let url = URL(string: "\(base)/api/files/local") else { throw LanPrinterError.message(String(localized: "Invalid OctoPrint URL.")) }
 
         let boundary = "SlicePilot-\(UUID().uuidString)"
@@ -398,6 +399,30 @@ public final class OctoPrintLanMonitor: LanLiveMonitor, @unchecked Sendable {
         {
             throw LanPrinterError.message(String(localized: "File uploaded, but OctoPrint did not start the print (printer busy or not ready)."))
         }
+    }
+
+    private static func configureTimelapse(base: String, apiKey: String, enabled: Bool) async {
+        guard let url = URL(string: "\(base)/api/timelapse") else { return }
+        if enabled {
+            var getReq = URLRequest(url: url, timeoutInterval: 6)
+            if !apiKey.isEmpty { getReq.setValue(apiKey, forHTTPHeaderField: "X-Api-Key") }
+            if let (d, resp) = try? await URLSession.shared.data(for: getReq),
+               let code = (resp as? HTTPURLResponse)?.statusCode, (200...299).contains(code),
+               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let cfg = j["config"] as? [String: Any],
+               let t = (cfg["type"] as? String)?.lowercased(),
+               !t.isEmpty, t != "off"
+            {
+                return
+            }
+        }
+        var postReq = URLRequest(url: url, timeoutInterval: 6)
+        postReq.httpMethod = "POST"
+        postReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !apiKey.isEmpty { postReq.setValue(apiKey, forHTTPHeaderField: "X-Api-Key") }
+        let payload: [String: Any] = ["type": enabled ? "zchange" : "off", "save": true]
+        postReq.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        _ = try? await URLSession.shared.data(for: postReq)
     }
 }
 
@@ -943,7 +968,7 @@ public final class FlashForgeLanMonitor: LanLiveMonitor, @unchecked Sendable {
         )
     }
 
-    public static func uploadAndPrint(printer: ConnectedPrinter, gcodeURL: URL, slots: [PrintSlot], bedLeveling: Bool) async throws {
+    public static func uploadAndPrint(printer: ConnectedPrinter, gcodeURL: URL, slots: [PrintSlot], bedLeveling: Bool, timelapse: Bool = false) async throws {
         guard let ip = printer.ip, !ip.isEmpty, let sn = printer.serial, !sn.isEmpty else {
             throw LanPrinterError.message(String(localized: "Missing FlashForge IP or serial number."))
         }
@@ -983,7 +1008,7 @@ public final class FlashForgeLanMonitor: LanLiveMonitor, @unchecked Sendable {
         req.setValue(isC5 ? "false" : "true", forHTTPHeaderField: "printNow")
         req.setValue(bedLeveling ? "true" : "false", forHTTPHeaderField: "levelingBeforePrint")
         req.setValue("false", forHTTPHeaderField: "flowCalibration")
-        req.setValue("false", forHTTPHeaderField: "timeLapseVideo")
+        req.setValue(timelapse ? "true" : "false", forHTTPHeaderField: "timeLapseVideo")
         req.setValue(maps.isEmpty ? "false" : "true", forHTTPHeaderField: "useMatlStation")
         req.setValue("\(maps.count)", forHTTPHeaderField: "gcodeToolCnt")
         if !isC5 {
@@ -1000,7 +1025,7 @@ public final class FlashForgeLanMonitor: LanLiveMonitor, @unchecked Sendable {
             throw LanPrinterError.message(String(localized: "FlashForge upload failed (HTTP \(code))."))
         }
         if isC5 {
-            var extra: [String: Any] = ["fileName": safeName, "levelingBeforePrint": bedLeveling, "flowCalibration": false, "timeLapseVideo": false]
+            var extra: [String: Any] = ["fileName": safeName, "levelingBeforePrint": bedLeveling, "flowCalibration": false, "timeLapseVideo": timelapse]
             if !maps.isEmpty { extra["materialMappings"] = maps }
             guard await postJSON(host: ip, port: port, path: "/printGcode", serial: sn, checkCode: printer.apiKey, extra: extra) != nil else {
                 throw LanPrinterError.message(String(localized: "FlashForge Creator 5 rejected /printGcode."))
@@ -1289,7 +1314,7 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
         throw LanPrinterError.message(String(localized: "No Creality OS printer answered on ws://\(host):\(port)."))
     }
 
-    public static func uploadAndPrint(printer: ConnectedPrinter, gcodeURL: URL) async throws {
+    public static func uploadAndPrint(printer: ConnectedPrinter, gcodeURL: URL, timelapse: Bool = false) async throws {
         guard let ip = printer.ip, !ip.isEmpty else { throw LanPrinterError.message(String(localized: "Missing printer IP.")) }
         let fileData = try Data(contentsOf: gcodeURL)
         guard !fileData.isEmpty else { throw LanPrinterError.message(String(localized: "Sliced G-code file is empty.")) }
@@ -1325,8 +1350,77 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
         let ws = sess.webSocketTask(with: req)
         ws.resume()
         defer { ws.cancel(with: .normalClosure, reason: nil); sess.invalidateAndCancel() }
+        let tlObj: [String: Any] = ["method": "set", "params": ["videoElapse": timelapse ? 1 : 0]]
+        if let d = try? JSONSerialization.data(withJSONObject: tlObj), let s = String(data: d, encoding: .utf8) {
+            try? await ws.send(.string(s))
+        }
         let startObj: [String: Any] = ["method": "set", "params": ["opGcodeFile": "printprt:\(dir)/\(fname)", "enableSelfTest": 0]]
         if let d = try? JSONSerialization.data(withJSONObject: startObj), let s = String(data: d, encoding: .utf8) {
+            try await ws.send(.string(s))
+        }
+        try? await Task.sleep(for: .milliseconds(400))
+    }
+
+    /// Queries Creality OS time-lapse video list via WebSocket `reqElapseVideoList`.
+    public static func listVideosRaw(printer: ConnectedPrinter) async throws -> Any {
+        guard let ip = printer.ip, !ip.isEmpty else { throw LanPrinterError.message(String(localized: "Missing printer IP.")) }
+        let wsPort = printer.port == 80 ? 9999 : printer.port
+        guard let wsURL = URL(string: "ws://\(ip):\(wsPort)/") else { throw LanPrinterError.message(String(localized: "Invalid Creality WebSocket URL.")) }
+        var req = URLRequest(url: wsURL, timeoutInterval: 8)
+        req.setValue("wsslicer", forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        let sess = URLSession(configuration: .ephemeral)
+        let ws = sess.webSocketTask(with: req)
+        ws.resume()
+        defer { ws.cancel(with: .normalClosure, reason: nil); sess.invalidateAndCancel() }
+        let query: [String: Any] = ["method": "get", "params": ["reqElapseVideoList": 1]]
+        if let d = try? JSONSerialization.data(withJSONObject: query), let s = String(data: d, encoding: .utf8) {
+            try await ws.send(.string(s))
+        }
+        let deadline = Date().addingTimeInterval(8)
+        while Date() < deadline {
+            let remaining = max(0.2, deadline.timeIntervalSinceNow)
+            let msg = try await withThrowingTaskGroup(of: URLSessionWebSocketTask.Message.self) { group in
+                group.addTask { try await ws.receive() }
+                group.addTask {
+                    try await Task.sleep(for: .milliseconds(Int(remaining * 1000)))
+                    throw URLError(.timedOut)
+                }
+                guard let first = try await group.next() else { throw URLError(.timedOut) }
+                group.cancelAll()
+                return first
+            }
+            let text: String
+            switch msg {
+            case .string(let s): text = s
+            case .data(let d): text = String(data: d, encoding: .utf8) ?? ""
+            @unknown default: continue
+            }
+            guard let raw = text.data(using: .utf8),
+                  let j = try? JSONSerialization.jsonObject(with: raw) as? [String: Any]
+            else { continue }
+            if let v = j["elapseVideoList"]
+                ?? (j["params"] as? [String: Any])?["elapseVideoList"]
+                ?? (j["result"] as? [String: Any])?["elapseVideoList"]
+            {
+                return v
+            }
+        }
+        throw LanPrinterError.message(String(localized: "Printer did not respond."))
+    }
+
+    /// Deletes a Creality OS time-lapse video via WebSocket `delElapseVideo`.
+    public static func deleteVideo(printer: ConnectedPrinter, filename: String) async throws {
+        guard let ip = printer.ip, !ip.isEmpty else { throw LanPrinterError.message(String(localized: "Missing printer IP.")) }
+        let wsPort = printer.port == 80 ? 9999 : printer.port
+        guard let wsURL = URL(string: "ws://\(ip):\(wsPort)/") else { throw LanPrinterError.message(String(localized: "Invalid Creality WebSocket URL.")) }
+        var req = URLRequest(url: wsURL, timeoutInterval: 8)
+        req.setValue("wsslicer", forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        let sess = URLSession(configuration: .ephemeral)
+        let ws = sess.webSocketTask(with: req)
+        ws.resume()
+        defer { ws.cancel(with: .normalClosure, reason: nil); sess.invalidateAndCancel() }
+        let del: [String: Any] = ["method": "set", "params": ["delElapseVideo": filename]]
+        if let d = try? JSONSerialization.data(withJSONObject: del), let s = String(data: d, encoding: .utf8) {
             try await ws.send(.string(s))
         }
         try? await Task.sleep(for: .milliseconds(400))
@@ -1614,7 +1708,7 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
     }
 
     /// Implicit FTPS `:990` upload (`PROT P` with `PROT C` fallback) + MQTT `project_file` start.
-    public static func uploadAndPrint(printer: ConnectedPrinter, gcodeURL: URL, slots: [PrintSlot], bedLeveling: Bool) async throws {
+    public static func uploadAndPrint(printer: ConnectedPrinter, gcodeURL: URL, slots: [PrintSlot], bedLeveling: Bool, timelapse: Bool = false) async throws {
         guard let ip = printer.ip, !ip.isEmpty else { throw LanPrinterError.message(String(localized: "Missing Bambu IP.")) }
         let rawData = try Data(contentsOf: gcodeURL)
         guard !rawData.isEmpty else { throw LanPrinterError.message(String(localized: "Sliced G-code file is empty.")) }
@@ -1732,11 +1826,182 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
             "md5": md5,
             "project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0", "job_id": 0,
             "bed_type": "auto", "bed_leveling": bedLeveling, "auto_bed_leveling": bedLeveling ? 1 : 0,
-            "flow_cali": false, "vibration_cali": false, "layer_inspect": false, "timelapse": false,
+            "flow_cali": false, "vibration_cali": false, "layer_inspect": false, "timelapse": timelapse,
             "use_ams": useAms, "ams_mapping": useAms ? amsMap : [-1], "ams_mapping2": amsMap2,
         ]]
         let jsonData = try JSONSerialization.data(withJSONObject: payload)
         try await mqtt.publish(topic: "device/\(sn)/request", payload: jsonData)
         try? await Task.sleep(for: .milliseconds(400))
+    }
+
+    // MARK: - Implicit FTPS `:990` time-lapse listing / download / delete
+
+    private static func withBambuFtps<T>(
+        ip: String,
+        accessCode: String,
+        port: UInt16 = 990,
+        body: (
+            _ cmd: (String) throws -> (Int, String),
+            _ readResp: () throws -> (Int, String),
+            _ openPasv: () async throws -> LanBlockingSocket
+        ) async throws -> T
+    ) async throws -> T {
+        guard let ftpPort = NWEndpoint.Port(rawValue: port) else {
+            throw LanPrinterError.message("Invalid FTPS port.")
+        }
+        let ctrl = LanBlockingSocket(host: ip, port: ftpPort, useTLS: true, connectTimeoutSeconds: 10)
+        defer { ctrl.close() }
+        try await ctrl.connect()
+
+        var lineBuf = Data()
+        func readLine() throws -> String {
+            let nl = Data([0x0A])
+            while true {
+                if let r = lineBuf.range(of: nl) {
+                    let lineData = Data(lineBuf[..<r.lowerBound])
+                    lineBuf.removeSubrange(..<r.upperBound)
+                    return (String(data: lineData, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                lineBuf.append(try ctrl.readSome(maxBytes: 4096, timeoutSeconds: 20))
+            }
+        }
+        func readResp() throws -> (Int, String) {
+            let first = try readLine()
+            let code = Int(first.prefix(3)) ?? 0
+            var full = first
+            if first.count >= 4, first[first.index(first.startIndex, offsetBy: 3)] == "-" {
+                let endPrefix = "\(code) "
+                while true {
+                    let l = try readLine()
+                    full += "\n" + l
+                    if l.hasPrefix(endPrefix) { break }
+                }
+            }
+            return (code, full)
+        }
+        func cmd(_ s: String) throws -> (Int, String) {
+            try ctrl.write(Data((s + "\r\n").utf8))
+            return try readResp()
+        }
+
+        let (gCode, _) = try readResp()
+        guard (200...299).contains(gCode) else { throw LanPrinterError.message(String(localized: "Bambu FTPS greeting failed (\(gCode)).")) }
+        _ = try cmd("USER bblp")
+        let (pCode, _) = try cmd("PASS \(accessCode)")
+        guard (200...299).contains(pCode) else { throw LanPrinterError.message(String(localized: "Bambu FTPS rejected Access Code (\(pCode)).")) }
+        _ = try cmd("PBSZ 0")
+        var useTlsData = true
+        let (protP, _) = try cmd("PROT P")
+        if !(200...299).contains(protP) {
+            _ = try cmd("PROT C")
+            useTlsData = false
+        }
+        _ = try cmd("TYPE I")
+
+        func openPasv() async throws -> LanBlockingSocket {
+            let (pasvCode, pasvMsg) = try cmd("PASV")
+            guard pasvCode == 227,
+                  let rx = try? NSRegularExpression(pattern: #"\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)"#),
+                  let m = rx.firstMatch(in: pasvMsg, range: NSRange(pasvMsg.startIndex..., in: pasvMsg)),
+                  let r5 = Range(m.range(at: 5), in: pasvMsg), let r6 = Range(m.range(at: 6), in: pasvMsg),
+                  let p1 = Int(pasvMsg[r5]), let p2 = Int(pasvMsg[r6]),
+                  let dataPort = NWEndpoint.Port(rawValue: UInt16(clamping: p1 * 256 + p2))
+            else {
+                throw LanPrinterError.message(String(localized: "Bambu FTPS PASV failed (\(pasvCode))."))
+            }
+            let ds = LanBlockingSocket(host: ip, port: dataPort, useTLS: useTlsData, connectTimeoutSeconds: 10)
+            try await ds.connect()
+            return ds
+        }
+
+        let result = try await body(cmd, readResp, openPasv)
+        _ = try? cmd("QUIT")
+        return result
+    }
+
+    public static func listTimelapseFtps(ip: String, accessCode: String) async throws -> String {
+        try await withBambuFtps(ip: ip, accessCode: accessCode) { cmd, readResp, openPasv in
+            let ds = try await openPasv()
+            defer { ds.close() }
+            let (listCode, _) = try cmd("LIST /timelapse")
+            if listCode == 550 { return "" }
+            guard (100...199).contains(listCode) else {
+                throw LanPrinterError.message(String(localized: "Bambu FTPS LIST failed (\(listCode))."))
+            }
+            var data = Data()
+            while true {
+                do {
+                    let chunk = try ds.readSome(maxBytes: 65536, timeoutSeconds: 15)
+                    if chunk.isEmpty { break }
+                    data.append(chunk)
+                } catch {
+                    break
+                }
+            }
+            ds.close()
+            _ = try? readResp()
+            return String(data: data, encoding: .utf8) ?? ""
+        }
+    }
+
+    public static func downloadTimelapseFtps(
+        ip: String,
+        accessCode: String,
+        remotePath: String,
+        destURL: URL,
+        expectedBytes: Int64?,
+        onProgress: @Sendable (Int64, Int64?) -> Void
+    ) async throws {
+        try await withBambuFtps(ip: ip, accessCode: accessCode) { cmd, readResp, openPasv in
+            let cleanPath = remotePath.hasPrefix("/") ? remotePath : "/timelapse/\(remotePath)"
+            let ds = try await openPasv()
+            defer { ds.close() }
+            let (retrCode, _) = try cmd("RETR \(cleanPath)")
+            guard (100...199).contains(retrCode) else {
+                throw LanPrinterError.message(String(localized: "Bambu FTPS transfer failed (\(retrCode))."))
+            }
+            let fm = FileManager.default
+            try fm.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let partURL = destURL.appendingPathExtension("part")
+            fm.createFile(atPath: partURL.path, contents: nil)
+            let fh = try FileHandle(forWritingTo: partURL)
+            var written: Int64 = 0
+            do {
+                while true {
+                    do {
+                        let chunk = try ds.readSome(maxBytes: 65536, timeoutSeconds: 25)
+                        if chunk.isEmpty { break }
+                        try fh.write(contentsOf: chunk)
+                        written += Int64(chunk.count)
+                        onProgress(written, expectedBytes)
+                    } catch {
+                        break
+                    }
+                }
+                try fh.close()
+            } catch {
+                try? fh.close()
+                try? fm.removeItem(at: partURL)
+                throw error
+            }
+            ds.close()
+            let (doneCode, _) = try readResp()
+            guard (200...299).contains(doneCode), written > 0 else {
+                try? fm.removeItem(at: partURL)
+                throw LanPrinterError.message(String(localized: "Bambu FTPS transfer failed (\(doneCode))."))
+            }
+            try? fm.removeItem(at: destURL)
+            try fm.moveItem(at: partURL, to: destURL)
+        }
+    }
+
+    public static func deleteTimelapseFtps(ip: String, accessCode: String, remotePath: String) async throws {
+        try await withBambuFtps(ip: ip, accessCode: accessCode) { cmd, _, _ in
+            let cleanPath = remotePath.hasPrefix("/") ? remotePath : "/timelapse/\(remotePath)"
+            let (code, _) = try cmd("DELE \(cleanPath)")
+            guard (200...299).contains(code) else {
+                throw LanPrinterError.message(String(localized: "Bambu FTPS delete failed (\(code))."))
+            }
+        }
     }
 }

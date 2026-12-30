@@ -109,6 +109,25 @@ public final class PrinterViewModel: ObservableObject {
     private let savedLanStore = SavedLanPrinterStore()
     @Published public private(set) var savedLanPrinterIds: Set<String> = []
 
+    private static let timelapseKey = "slicepilot.timelapse"
+    @Published public var timelapseRecording: Bool = UserDefaults.standard.bool(forKey: timelapseKey) {
+        didSet {
+            UserDefaults.standard.set(timelapseRecording, forKey: Self.timelapseKey)
+        }
+    }
+    @Published public private(set) var timelapseCapabilities: TimelapseCapabilities = .none
+    @Published public private(set) var timelapseVideos: [TimelapseVideo] = []
+    @Published public private(set) var timelapseLoading: Bool = false
+    @Published public private(set) var timelapseError: String? = nil
+    @Published public private(set) var timelapseBusyId: String? = nil
+    @Published public private(set) var timelapseDownloadProgress: Double? = nil
+    @Published public private(set) var timelapseLocalFiles: [String: URL] = [:]
+    @Published public private(set) var timelapseMessage: String? = nil
+
+    private var moonrakerTimelapseSupported: Bool = false
+    private var anycubicTimelapseSupported: Bool? = nil
+    private var timelapsePrinterId: String? = nil
+
     public init(cloudClient: ElegooCloudClient = .shared, bambuCloud: BambuCloudClient = .shared) {
         self.cloudClient = cloudClient
         self.cloudMqtt = CloudMqttManager()
@@ -171,6 +190,9 @@ public final class PrinterViewModel: ObservableObject {
             availablePrinters.insert(printer, at: 0)
         }
         if !demoMode { savedLanStore.lastSelectedId = printer.isLocal ? printer.id : nil }
+        moonrakerTimelapseSupported = false
+        anycubicTimelapseSupported = nil
+        recomputeTimelapseCapabilities()
         watchSelectedPrinter()
     }
 
@@ -186,6 +208,161 @@ public final class PrinterViewModel: ObservableObject {
         cameraFrameData = nil
         activeCameraURL = nil
         demoMode = false
+        moonrakerTimelapseSupported = false
+        anycubicTimelapseSupported = nil
+        recomputeTimelapseCapabilities()
+        timelapseVideos = []
+        timelapseLocalFiles = [:]
+        timelapseError = nil
+    }
+
+    public func recomputeTimelapseCapabilities() {
+        guard let printer = selectedPrinter, !demoMode else {
+            timelapseCapabilities = .none
+            return
+        }
+        timelapseCapabilities = LanTimelapse.capabilitiesFor(
+            protocol: printer.localProtocol,
+            isLocal: printer.isLocal,
+            model: printer.model,
+            moonrakerTimelapseSupported: moonrakerTimelapseSupported,
+            anycubicTimelapseSupported: anycubicTimelapseSupported
+        )
+    }
+
+    private func timelapseCacheURL(printerId: String, video: TimelapseVideo) -> URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let safeId = printerId.map { ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_") ? $0 : "_" }
+        return caches
+            .appendingPathComponent("timelapses", isDirectory: true)
+            .appendingPathComponent(String(safeId), isDirectory: true)
+            .appendingPathComponent(video.filename)
+    }
+
+    public func clearTimelapseMessage() {
+        timelapseMessage = nil
+    }
+
+    public func refreshTimelapseVideos() {
+        guard let printer = selectedPrinter, printer.isLocal else { return }
+        if timelapsePrinterId != printer.id {
+            timelapsePrinterId = printer.id
+            timelapseVideos = []
+            timelapseLocalFiles = [:]
+        }
+        timelapseLoading = true
+        timelapseError = nil
+        let cc2Mon = activeLanMonitor as? CC2LanMonitor
+        let anyMon = activeLanMonitor as? AnycubicLanMonitor
+        Task { [weak self] in
+            do {
+                let list = try await LanTimelapse.listVideos(
+                    printer: printer,
+                    cc2Monitor: cc2Mon,
+                    anycubicMonitor: anyMon
+                )
+                guard let self, self.selectedPrinter?.id == printer.id else { return }
+                self.timelapseLoading = false
+                self.timelapseVideos = list
+                var cached: [String: URL] = [:]
+                let fm = FileManager.default
+                for v in list {
+                    let url = self.timelapseCacheURL(printerId: printer.id, video: v)
+                    if let attrs = try? fm.attributesOfItem(atPath: url.path),
+                       let size = (attrs[.size] as? NSNumber)?.int64Value, size > 0
+                    {
+                        cached[v.id] = url
+                    }
+                }
+                self.timelapseLocalFiles = cached
+            } catch {
+                guard let self, self.selectedPrinter?.id == printer.id else { return }
+                self.timelapseLoading = false
+                self.timelapseError = error.localizedDescription
+            }
+        }
+    }
+
+    public func renderTimelapseVideo(_ video: TimelapseVideo) {
+        guard let printer = selectedPrinter, printer.isLocal, timelapseBusyId == nil else { return }
+        timelapseBusyId = video.id
+        timelapseDownloadProgress = nil
+        timelapseMessage = nil
+        let cc2Mon = activeLanMonitor as? CC2LanMonitor
+        Task { [weak self] in
+            do {
+                let updated = try await LanTimelapse.renderCc2Video(printer: printer, video: video, cc2Monitor: cc2Mon)
+                guard let self else { return }
+                self.timelapseBusyId = nil
+                self.timelapseVideos = self.timelapseVideos.map { $0.id == video.id ? updated : $0 }
+                self.timelapseMessage = String(localized: "Time-lapse rendered and ready to download.")
+            } catch {
+                guard let self else { return }
+                self.timelapseBusyId = nil
+                self.timelapseMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func downloadTimelapseVideo(_ video: TimelapseVideo) {
+        guard let printer = selectedPrinter, printer.isLocal, timelapseBusyId == nil else { return }
+        let dest = timelapseCacheURL(printerId: printer.id, video: video)
+        timelapseBusyId = video.id
+        timelapseDownloadProgress = 0
+        timelapseMessage = nil
+        Task { [weak self] in
+            do {
+                let savedURL = try await LanTimelapse.downloadVideo(
+                    printer: printer,
+                    video: video,
+                    destURL: dest,
+                    onProgress: { [weak self] read, total in
+                        Task { @MainActor in
+                            guard let self, self.timelapseBusyId == video.id else { return }
+                            if let total, total > 0 {
+                                self.timelapseDownloadProgress = min(1.0, max(0.0, Double(read) / Double(total)))
+                            } else {
+                                self.timelapseDownloadProgress = nil
+                            }
+                        }
+                    }
+                )
+                guard let self else { return }
+                self.timelapseBusyId = nil
+                self.timelapseDownloadProgress = nil
+                self.timelapseLocalFiles[video.id] = savedURL
+                self.timelapseMessage = String(localized: "Time-lapse downloaded.")
+            } catch {
+                guard let self else { return }
+                self.timelapseBusyId = nil
+                self.timelapseDownloadProgress = nil
+                self.timelapseMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func deleteTimelapseVideo(_ video: TimelapseVideo) {
+        guard let printer = selectedPrinter, printer.isLocal, timelapseBusyId == nil else { return }
+        timelapseBusyId = video.id
+        timelapseMessage = nil
+        let anyMon = activeLanMonitor as? AnycubicLanMonitor
+        Task { [weak self] in
+            do {
+                try await LanTimelapse.deleteVideo(printer: printer, video: video, anycubicMonitor: anyMon)
+                guard let self else { return }
+                self.timelapseBusyId = nil
+                self.timelapseVideos.removeAll { $0.id == video.id }
+                if let local = self.timelapseLocalFiles.removeValue(forKey: video.id) {
+                    try? FileManager.default.removeItem(at: local)
+                }
+                self.timelapseMessage = String(localized: "Time-lapse removed from printer.")
+            } catch {
+                guard let self else { return }
+                self.timelapseBusyId = nil
+                self.timelapseMessage = error.localizedDescription
+            }
+        }
     }
 
     // MARK: - Saved LAN printers
@@ -897,11 +1074,13 @@ public final class PrinterViewModel: ObservableObject {
         estimatedSeconds: Int?,
         slots: [PrintSlot] = [],
         bedLeveling: Bool = false,
+        timelapse: Bool = false,
         onStatus: (@Sendable (String) -> Void)? = nil
     ) async throws {
         guard let printer = selectedPrinter else {
             throw LanPrinterError.message(String(localized: "No printer connected."))
         }
+        let recordTimelapse = timelapse && timelapseCapabilities.canRecord
         printNotifications.begin(justStarted: true)
         // A suspended app cuts the upload off and misses what the printer says about its download.
         ScreenAwake.begin()
@@ -923,6 +1102,7 @@ public final class PrinterViewModel: ObservableObject {
                     gcodeURL: gcodeURL,
                     slots: slots,
                     bedLeveling: bedLeveling,
+                    timelapse: recordTimelapse,
                     onStatus: onStatus
                 )
                 justStartedPrintUntil = Date().addingTimeInterval(30)
@@ -939,6 +1119,7 @@ public final class PrinterViewModel: ObservableObject {
                     gcodeURL: gcodeURL,
                     slots: slots,
                     bedLeveling: bedLeveling,
+                    timelapse: recordTimelapse,
                     httpPort: 80,
                     mqttPort: mqttPort,
                     monitor: activeLanMonitor as? CC2LanMonitor,
@@ -960,6 +1141,7 @@ public final class PrinterViewModel: ObservableObject {
                     gcodeURL: gcodeURL,
                     slots: slots,
                     bedLeveling: bedLeveling,
+                    timelapse: recordTimelapse,
                     httpPort: 80,
                     wsPort: wsPort,
                     onStatus: onStatus
@@ -976,7 +1158,7 @@ public final class PrinterViewModel: ObservableObject {
 
             case .octoprint:
                 onStatus?(String(localized: "Uploading G-code to OctoPrint…"))
-                try await OctoPrintLanMonitor.uploadAndPrint(printer: printer, gcodeURL: gcodeURL)
+                try await OctoPrintLanMonitor.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, timelapse: recordTimelapse)
                 justStartedPrintUntil = Date().addingTimeInterval(30)
                 remainingTimeEstimator.reset(filename: gcodeURL.lastPathComponent, estimatedSeconds: estimatedSeconds)
                 activeLanMonitor?.resetForNewPrint(filename: gcodeURL.lastPathComponent, totalLayers: totalLayers, estimatedSeconds: estimatedSeconds)
@@ -992,7 +1174,7 @@ public final class PrinterViewModel: ObservableObject {
 
             case .flashforge:
                 onStatus?(String(localized: "Uploading G-code to FlashForge…"))
-                try await FlashForgeLanMonitor.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling)
+                try await FlashForgeLanMonitor.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling, timelapse: recordTimelapse)
                 justStartedPrintUntil = Date().addingTimeInterval(30)
                 remainingTimeEstimator.reset(filename: gcodeURL.lastPathComponent, estimatedSeconds: estimatedSeconds)
                 activeLanMonitor?.resetForNewPrint(filename: gcodeURL.lastPathComponent, totalLayers: totalLayers, estimatedSeconds: estimatedSeconds)
@@ -1000,7 +1182,7 @@ public final class PrinterViewModel: ObservableObject {
 
             case .crealityWs:
                 onStatus?(String(localized: "Uploading G-code to Creality OS…"))
-                try await CrealityLanMonitor.uploadAndPrint(printer: printer, gcodeURL: gcodeURL)
+                try await CrealityLanMonitor.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, timelapse: recordTimelapse)
                 justStartedPrintUntil = Date().addingTimeInterval(30)
                 remainingTimeEstimator.reset(filename: gcodeURL.lastPathComponent, estimatedSeconds: estimatedSeconds)
                 activeLanMonitor?.resetForNewPrint(filename: gcodeURL.lastPathComponent, totalLayers: totalLayers, estimatedSeconds: estimatedSeconds)
@@ -1008,7 +1190,7 @@ public final class PrinterViewModel: ObservableObject {
 
             case .bambuLan:
                 onStatus?(String(localized: "Uploading G-code via FTPS to Bambu Lab…"))
-                try await BambuLanMonitor.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling)
+                try await BambuLanMonitor.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling, timelapse: recordTimelapse)
                 justStartedPrintUntil = Date().addingTimeInterval(30)
                 remainingTimeEstimator.reset(filename: gcodeURL.lastPathComponent, estimatedSeconds: estimatedSeconds)
                 activeLanMonitor?.resetForNewPrint(filename: gcodeURL.lastPathComponent, totalLayers: totalLayers, estimatedSeconds: estimatedSeconds)
@@ -1019,11 +1201,11 @@ public final class PrinterViewModel: ObservableObject {
                 var sentOverLiveSession = false
                 if let monitor = activeLanMonitor as? AnycubicLanMonitor {
                     sentOverLiveSession = try await monitor.uploadAndPrint(
-                        gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling, onStatus: onStatus
+                        gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling, timelapse: recordTimelapse, onStatus: onStatus
                     )
                 }
                 if !sentOverLiveSession {
-                    try await AnycubicLan.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling, onStatus: onStatus)
+                    try await AnycubicLan.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling, timelapse: recordTimelapse, onStatus: onStatus)
                 }
                 justStartedPrintUntil = Date().addingTimeInterval(30)
                 remainingTimeEstimator.reset(filename: gcodeURL.lastPathComponent, estimatedSeconds: estimatedSeconds)
@@ -1267,7 +1449,14 @@ public final class PrinterViewModel: ObservableObject {
                 watchTask = Task { _ = await monitor.start() }
 
             case .moonraker:
-                watchTask = Task { [weak self] in await self?.watchMoonraker(printer) }
+                watchTask = Task { [weak self] in
+                    let tlSup = await LanPrinterClient.queryMoonrakerTimelapseSupported(printer: printer)
+                    if let self, self.selectedPrinter?.id == printer.id {
+                        self.moonrakerTimelapseSupported = tlSup
+                        self.recomputeTimelapseCapabilities()
+                    }
+                    await self?.watchMoonraker(printer)
+                }
 
             case .octoprint:
                 guard let ip = printer.ip, !ip.isEmpty else { return }
@@ -1370,6 +1559,13 @@ public final class PrinterViewModel: ObservableObject {
                         guard let self else { return }
                         self.filaments[printer.id] = info
                         self.filaments[ip] = info
+                    }
+                }
+                monitor.onTimelapseSupported = { [weak self] supported in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.selectedPrinter?.id == printer.id else { return }
+                        self.anycubicTimelapseSupported = supported
+                        self.recomputeTimelapseCapabilities()
                     }
                 }
                 activeLanMonitor = monitor

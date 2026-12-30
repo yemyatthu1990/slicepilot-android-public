@@ -751,6 +751,35 @@ struct SliceFlowView: View {
                 }
                 .buttonStyle(.plain)
 
+                if setup.printerVM.timelapseCapabilities.canRecord {
+                    Button { setup.printerVM.timelapseRecording.toggle() } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "video.fill")
+                                .font(.system(size: 16))
+                                .foregroundStyle(setup.printerVM.timelapseRecording ? colors.primary : colors.onSurfaceVariant)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Time-lapse")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(colors.onSurface)
+                                Text(setup.printerVM.timelapseRecording ? "Record a time-lapse video on the printer" : "Off · no time-lapse recorded")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(colors.onSurfaceVariant)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Toggle("", isOn: Binding(
+                                get: { setup.printerVM.timelapseRecording },
+                                set: { setup.printerVM.timelapseRecording = $0 }
+                            ))
+                            .labelsHidden()
+                            .allowsHitTesting(false)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(colors.surfaceVariant.opacity(0.45), in: RoundedRectangle(cornerRadius: 12, style: .circular))
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 BambuAuthControlPrePrintBanner(
                     printerVM: setup.printerVM,
                     gcodePath: gcodePath,

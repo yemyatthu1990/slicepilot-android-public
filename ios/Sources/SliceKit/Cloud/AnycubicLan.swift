@@ -537,6 +537,7 @@ public enum AnycubicLan {
     /// One-off session: handshake, MQTT, upload, start. Used when no live monitor is connected.
     public static func uploadAndPrint(
         printer: ConnectedPrinter, gcodeURL: URL, slots: [PrintSlot], bedLeveling: Bool,
+        timelapse: Bool = false,
         onStatus: (@Sendable (String) -> Void)? = nil
     ) async throws {
         guard let ip = printer.ip, !ip.isEmpty else { throw LanPrinterError.message(String(localized: "Missing Anycubic IP.")) }
@@ -544,21 +545,30 @@ public enum AnycubicLan {
         let cr = try await fetchCredentials(host: ip, infoPort: port)
         let uploadURL = LockedBox<String?>(nil)
         let printReply = LockedBox<PrintStartReply?>(nil)
+        let timelapseCap = LockedBox<Bool?>(nil)
         let mqtt = try await connect(cr, onMessage: { msg in
             guard let d = msg.text.data(using: .utf8),
                   let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
             else { return }
             notePrintJobMessage(j, uploadURL: uploadURL, printReply: printReply)
+            if let data = j["data"] as? [String: Any],
+               let features = data["features"] as? [String: Any],
+               let sup = features["camera_timelapse_support"] as? Bool
+            {
+                timelapseCap.set(sup)
+            }
         })
         defer { mqtt.disconnect() }
+        let effectiveTimelapse = timelapse && (timelapseCap.get() != false)
         try await runPrint(cr: cr, mqtt: mqtt, uploadURL: uploadURL, printReply: printReply,
-                           gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling, onStatus: onStatus)
+                           gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling, timelapse: effectiveTimelapse, onStatus: onStatus)
     }
 
     static func runPrint(
         cr: AnycubicLanCredentials, mqtt: MqttWireClient,
         uploadURL: LockedBox<String?>, printReply: LockedBox<PrintStartReply?>,
         gcodeURL: URL, slots: [PrintSlot], bedLeveling: Bool,
+        timelapse: Bool = false,
         onStatus: (@Sendable (String) -> Void)?
     ) async throws {
         let fileData = try Data(contentsOf: gcodeURL)
@@ -620,7 +630,7 @@ public enum AnycubicLan {
                 "auto_leveling": bedLeveling ? 1 : 0, "vibration_compensation": 0, "flow_calibration": 0,
                 "dry_mode": 0,
                 "ai_settings": ["status": 0, "count": 0, "type": 1] as [String: Any],
-                "timelapse": ["status": 0, "count": 0, "type": 64] as [String: Any],
+                "timelapse": ["status": timelapse ? 1 : 0, "count": 0, "type": 64] as [String: Any],
                 "drying_settings": ["status": 0, "target_temp": 0, "duration": 0, "remain_time": 0] as [String: Any],
                 "model_objects_skip_parts": [Any](),
             ] as [String: Any],
@@ -640,6 +650,60 @@ public enum AnycubicLan {
             try? await Task.sleep(for: .milliseconds(200))
         }
         NSLog("[AnycubicLan] print/start sent for \(fname) (\(fileData.count) B), reply: \(printReply.get().map { "\($0.state) \($0.code)" } ?? "none")")
+    }
+
+    /// One-off `file/listVideo` query when no live monitor is connected.
+    public static func listVideosRaw(printer: ConnectedPrinter) async throws -> [String: Any] {
+        guard let ip = printer.ip, !ip.isEmpty else { throw LanPrinterError.message(String(localized: "Missing Anycubic IP.")) }
+        let port = (printer.port == 80 || printer.port <= 0) ? infoPort : printer.port
+        let cr = try await fetchCredentials(host: ip, infoPort: port)
+        let replyBox = LockedBox<[String: Any]?>(nil)
+        let mqtt = try await connect(cr, onMessage: { msg in
+            guard let d = msg.text.data(using: .utf8),
+                  let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                  (j["action"] as? String) == "listVideo"
+            else { return }
+            replyBox.set(j)
+        })
+        defer { mqtt.disconnect() }
+        let payload: [String: Any] = ["page_num": 1, "page_size": 200, "path": "/", "keyword": ""]
+        try await mqtt.publish(topic: publishTopic(cr, channel: "slicer", type: "file"),
+                               payload: envelope(type: "file", action: "listVideo", data: payload))
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            if let r = replyBox.get() { return r }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        throw LanPrinterError.message(String(localized: "Printer did not respond."))
+    }
+
+    /// One-off `file/deleteVideo` command when no live monitor is connected.
+    public static func deleteVideo(printer: ConnectedPrinter, filename: String) async throws {
+        guard let ip = printer.ip, !ip.isEmpty else { throw LanPrinterError.message(String(localized: "Missing Anycubic IP.")) }
+        let port = (printer.port == 80 || printer.port <= 0) ? infoPort : printer.port
+        let cr = try await fetchCredentials(host: ip, infoPort: port)
+        let replyBox = LockedBox<[String: Any]?>(nil)
+        let mqtt = try await connect(cr, onMessage: { msg in
+            guard let d = msg.text.data(using: .utf8),
+                  let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                  (j["action"] as? String) == "deleteVideo"
+            else { return }
+            replyBox.set(j)
+        })
+        defer { mqtt.disconnect() }
+        try await mqtt.publish(topic: publishTopic(cr, channel: "slicer", type: "file"),
+                               payload: envelope(type: "file", action: "deleteVideo", data: ["path": "/", "filename": filename]))
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            if let r = replyBox.get() {
+                let code = ModelBrowserHTTP.intValue(r["code"]) ?? -1
+                if code == 0 || code == 200 { return }
+                let msg = (r["msg"] as? String) ?? "Error \(code)"
+                throw LanPrinterError.message(msg)
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        throw LanPrinterError.message(String(localized: "Printer did not respond."))
     }
 }
 
@@ -670,6 +734,10 @@ public final class AnycubicLanMonitor: LanLiveMonitor, @unchecked Sendable {
 
     public var onStatus: (@Sendable (PrintStatus) -> Void)?
     public var onFilament: (@Sendable (FilamentInfo) -> Void)?
+    public var onTimelapseSupported: (@Sendable (Bool) -> Void)?
+    private var timelapseSupportedValue: Bool? = nil
+    private let listVideoReply = LockedBox<[String: Any]?>(nil)
+    private let deleteVideoReply = LockedBox<[String: Any]?>(nil)
     /// Last connection error, for the UI (handshake refused, MQTT refused, ...).
     public private(set) var lastError: String?
 
@@ -687,8 +755,8 @@ public final class AnycubicLanMonitor: LanLiveMonitor, @unchecked Sendable {
         try await AnycubicLan.probe(rawHost: rawHost)
     }
 
-    public static func uploadAndPrint(printer: ConnectedPrinter, gcodeURL: URL, slots: [PrintSlot], bedLeveling: Bool) async throws {
-        try await AnycubicLan.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling)
+    public static func uploadAndPrint(printer: ConnectedPrinter, gcodeURL: URL, slots: [PrintSlot], bedLeveling: Bool, timelapse: Bool = false) async throws {
+        try await AnycubicLan.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling, timelapse: timelapse)
     }
 
     public func start() async -> Bool {
@@ -795,6 +863,18 @@ public final class AnycubicLanMonitor: LanLiveMonitor, @unchecked Sendable {
         let parts = topic.split(separator: "/")
         let msgType = (root["type"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             ?? (parts.count >= 2 && parts.last == "report" ? String(parts[parts.count - 2]) : String(parts.last ?? ""))
+        let action = (root["action"] as? String) ?? ""
+        if msgType == "file" {
+            if action == "listVideo" { listVideoReply.set(root); return }
+            if action == "deleteVideo" { deleteVideoReply.set(root); return }
+        }
+        if msgType == "info",
+           let features = data["features"] as? [String: Any],
+           let sup = features["camera_timelapse_support"] as? Bool
+        {
+            lock.withLock { timelapseSupportedValue = sup }
+            onTimelapseSupported?(sup)
+        }
         if msgType == "multiColorBox" {
             if let fil = AnycubicLan.parseAceFilament(data) { onFilament?(fil) }
             return
@@ -910,12 +990,49 @@ public final class AnycubicLanMonitor: LanLiveMonitor, @unchecked Sendable {
     /// Upload + start over this monitor's own MQTT session (the printer may accept only one LAN session).
     /// Returns false when the monitor is not connected, so the caller can fall back to a one-off session.
     public func uploadAndPrint(gcodeURL: URL, slots: [PrintSlot], bedLeveling: Bool,
+                               timelapse: Bool = false,
                                onStatus: (@Sendable (String) -> Void)? = nil) async throws -> Bool {
+        let (c, cr, tlCap) = lock.withLock { (client, creds, timelapseSupportedValue) }
+        guard let c, let cr else { return false }
+        let effectiveTimelapse = timelapse && (tlCap != false)
+        try await AnycubicLan.runPrint(cr: cr, mqtt: c, uploadURL: uploadURL, printReply: printReply,
+                                       gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling,
+                                       timelapse: effectiveTimelapse, onStatus: onStatus)
+        return true
+    }
+
+    public func listVideosLive() async throws -> [String: Any]? {
+        let (c, cr) = lock.withLock { (client, creds) }
+        guard let c, let cr else { return nil }
+        listVideoReply.set(nil)
+        let payload: [String: Any] = ["page_num": 1, "page_size": 200, "path": "/", "keyword": ""]
+        try await c.publish(topic: AnycubicLan.publishTopic(cr, channel: "slicer", type: "file"),
+                            payload: AnycubicLan.envelope(type: "file", action: "listVideo", data: payload))
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            if let r = listVideoReply.get() { return r }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        throw LanPrinterError.message(String(localized: "Printer did not respond."))
+    }
+
+    public func deleteVideoLive(filename: String) async throws -> Bool {
         let (c, cr) = lock.withLock { (client, creds) }
         guard let c, let cr else { return false }
-        try await AnycubicLan.runPrint(cr: cr, mqtt: c, uploadURL: uploadURL, printReply: printReply,
-                                       gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling, onStatus: onStatus)
-        return true
+        deleteVideoReply.set(nil)
+        try await c.publish(topic: AnycubicLan.publishTopic(cr, channel: "slicer", type: "file"),
+                            payload: AnycubicLan.envelope(type: "file", action: "deleteVideo", data: ["path": "/", "filename": filename]))
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            if let r = deleteVideoReply.get() {
+                let code = ModelBrowserHTTP.intValue(r["code"]) ?? -1
+                if code == 0 || code == 200 { return true }
+                let msg = (r["msg"] as? String) ?? "Error \(code)"
+                throw LanPrinterError.message(msg)
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        throw LanPrinterError.message(String(localized: "Printer did not respond."))
     }
 
     public func armAutoResume() {}

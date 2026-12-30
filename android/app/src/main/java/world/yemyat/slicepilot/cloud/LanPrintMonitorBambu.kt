@@ -708,12 +708,198 @@ class LanPrintMonitorBambu : PrintMonitor {
             }
         }
 
+        /** Open an authenticated implicit FTPS `:990` control session (`PROT P` with `PROT C` fallback). */
+        private fun <T> withBambuFtps(
+            host: String,
+            accessCode: String,
+            port: Int = DEFAULT_FTPS_PORT,
+            block: (
+                cmd: (String) -> Pair<Int, String>,
+                readResp: () -> Pair<Int, String>,
+                openPasv: () -> CloudResult<java.net.Socket>,
+            ) -> CloudResult<T>,
+        ): CloudResult<T> {
+            val sslCtx = trustAllSslContext()
+            var ctrl: SSLSocket? = null
+            return try {
+                val s = sslCtx.socketFactory.createSocket() as SSLSocket
+                ctrl = s
+                s.enabledProtocols = arrayOf("TLSv1.2")
+                s.connect(InetSocketAddress(host, port), 10_000)
+                s.soTimeout = 20_000
+                s.startHandshake()
+
+                val reader = BufferedReader(InputStreamReader(BufferedInputStream(s.inputStream), Charsets.US_ASCII))
+                val writer = OutputStreamWriter(s.outputStream, Charsets.US_ASCII)
+
+                fun readResp(): Pair<Int, String> {
+                    val first = reader.readLine() ?: throw java.io.EOFException("FTPS closed")
+                    val code = first.take(3).toIntOrNull() ?: 0
+                    val sb = StringBuilder(first)
+                    if (first.length >= 4 && first[3] == '-') {
+                        val endPrefix = "$code "
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            sb.append('\n').append(line)
+                            if (line.startsWith(endPrefix)) break
+                        }
+                    }
+                    return code to sb.toString()
+                }
+
+                fun cmd(line: String): Pair<Int, String> {
+                    writer.write(line + "\r\n")
+                    writer.flush()
+                    return readResp()
+                }
+
+                val (gCode, _) = readResp()
+                if (gCode !in 200..299) return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_step_failed, "greeting", gCode))
+                val (uCode, _) = cmd("USER $MQTT_USER")
+                if (uCode !in 200..399) return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_step_failed, "USER", uCode))
+                val (pCode, _) = cmd("PASS $accessCode")
+                if (pCode !in 200..299) return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_access_code, pCode))
+
+                cmd("PBSZ 0")
+                var useTlsData = true
+                val (protP, _) = cmd("PROT P")
+                if (protP !in 200..299) {
+                    cmd("PROT C")
+                    useTlsData = false
+                }
+                cmd("TYPE I")
+
+                fun openPasv(): CloudResult<java.net.Socket> {
+                    val (pasvCode, pasvMsg) = cmd("PASV")
+                    if (pasvCode != 227) return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_step_failed, "PASV", pasvCode))
+                    val m = Regex("""\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)""").find(pasvMsg)
+                        ?: return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_invalid_pasv))
+                    val dataPort = m.groupValues[5].toInt() * 256 + m.groupValues[6].toInt()
+                    val ds: java.net.Socket = if (useTlsData) {
+                        (sslCtx.socketFactory.createSocket() as SSLSocket).apply {
+                            enabledProtocols = arrayOf("TLSv1.2")
+                            connect(InetSocketAddress(host, dataPort), 10_000)
+                            soTimeout = 30_000
+                            startHandshake()
+                        }
+                    } else {
+                        java.net.Socket().apply {
+                            connect(InetSocketAddress(host, dataPort), 10_000)
+                            soTimeout = 30_000
+                        }
+                    }
+                    return CloudResult.Ok(ds)
+                }
+
+                val res = block(::cmd, ::readResp, ::openPasv)
+                try { cmd("QUIT") } catch (_: Exception) {}
+                res
+            } catch (e: Exception) {
+                CloudResult.Err(LanPrintManager.friendlyLanError(host, e.message ?: e.javaClass.simpleName))
+            } finally {
+                try { ctrl?.close() } catch (_: Exception) {}
+            }
+        }
+
+        /** List `/timelapse` directory over implicit FTPS `:990`. Returns raw Unix `LIST` lines. */
+        internal fun listTimelapseFtps(
+            host: String,
+            accessCode: String,
+            port: Int = DEFAULT_FTPS_PORT,
+        ): CloudResult<String> = withBambuFtps(host, accessCode, port) { cmd, readResp, openPasv ->
+            val dsRes = openPasv()
+            if (dsRes is CloudResult.Err) return@withBambuFtps dsRes
+            val ds = (dsRes as CloudResult.Ok).value
+            try {
+                val (listCode, _) = cmd("LIST /timelapse")
+                if (listCode == 550) {
+                    // Folder doesn't exist yet (no timelapses recorded).
+                    return@withBambuFtps CloudResult.Ok("")
+                }
+                if (listCode !in 100..199) {
+                    return@withBambuFtps CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_step_failed, "LIST", listCode))
+                }
+                val listing = ds.getInputStream().bufferedReader(Charsets.UTF_8).use { it.readText() }
+                try { ds.close() } catch (_: Exception) {}
+                try { readResp() } catch (_: Exception) {}
+                CloudResult.Ok(listing)
+            } finally {
+                try { ds.close() } catch (_: Exception) {}
+            }
+        }
+
+        /** Download `/timelapse/<name>` over implicit FTPS `:990` into [destFile]. */
+        internal fun downloadTimelapseFtps(
+            host: String,
+            accessCode: String,
+            remotePath: String,
+            destFile: File,
+            expectedBytes: Long?,
+            onProgress: (Long, Long?) -> Unit,
+            port: Int = DEFAULT_FTPS_PORT,
+        ): CloudResult<Unit> = withBambuFtps(host, accessCode, port) { cmd, readResp, openPasv ->
+            val cleanPath = if (remotePath.startsWith("/")) remotePath else "/timelapse/$remotePath"
+            val dsRes = openPasv()
+            if (dsRes is CloudResult.Err) return@withBambuFtps dsRes
+            val ds = (dsRes as CloudResult.Ok).value
+            try {
+                val (retrCode, retrMsg) = cmd("RETR $cleanPath")
+                if (retrCode !in 100..199) {
+                    return@withBambuFtps CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_transfer_failed, retrCode, retrMsg.take(80)))
+                }
+                destFile.parentFile?.mkdirs()
+                val tmp = File(destFile.parentFile, "${destFile.name}.part")
+                var total = 0L
+                ds.getInputStream().use { ins ->
+                    tmp.outputStream().use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            total += n
+                            onProgress(total, expectedBytes)
+                        }
+                        out.flush()
+                    }
+                }
+                try { ds.close() } catch (_: Exception) {}
+                val (doneCode, doneMsg) = readResp()
+                if (doneCode !in 200..299) {
+                    tmp.delete()
+                    return@withBambuFtps CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_transfer_failed, doneCode, doneMsg.take(80)))
+                }
+                if (destFile.exists()) destFile.delete()
+                if (!tmp.renameTo(destFile)) {
+                    tmp.copyTo(destFile, overwrite = true)
+                    tmp.delete()
+                }
+                CloudResult.Ok(Unit)
+            } finally {
+                try { ds.close() } catch (_: Exception) {}
+            }
+        }
+
+        /** Delete a timelapse file over implicit FTPS `:990`. */
+        internal fun deleteTimelapseFtps(
+            host: String,
+            accessCode: String,
+            remotePath: String,
+            port: Int = DEFAULT_FTPS_PORT,
+        ): CloudResult<Unit> = withBambuFtps(host, accessCode, port) { cmd, _, _ ->
+            val cleanPath = if (remotePath.startsWith("/")) remotePath else "/timelapse/$remotePath"
+            val (code, msg) = cmd("DELE $cleanPath")
+            if (code in 200..299) CloudResult.Ok(Unit)
+            else CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_transfer_failed, code, msg.take(80)))
+        }
+
         suspend fun uploadAndPrint(
             printer: LanPrintManager.DiscoveredPrinter,
             gcode: File,
             accessCode: String,
             slots: List<PrintSlot>,
             bedLeveling: Boolean,
+            timelapse: Boolean = false,
             onStatus: (String) -> Unit,
         ): CloudResult<Unit> =
             withContext(Dispatchers.IO) {
@@ -788,7 +974,7 @@ class LanPrintMonitorBambu : PrintMonitor {
                             .put("flow_cali", false)
                             .put("vibration_cali", false)
                             .put("layer_inspect", false)
-                            .put("timelapse", false)
+                            .put("timelapse", timelapse)
                             .put("use_ams", useAms)
                             .put("ams_mapping", amsMapping)
                             .put("ams_mapping2", amsMapping2),

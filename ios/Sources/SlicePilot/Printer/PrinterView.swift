@@ -36,6 +36,7 @@ struct PrinterView: View {
     @Environment(\.appColorScheme) private var colors
 
     @State private var controlsOpen = false
+    @State private var timelapsesOpen = false
     @State private var profilePickerOpen = false
 
     var body: some View {
@@ -77,7 +78,8 @@ struct PrinterView: View {
                                         selectedNozzle: selectedNozzle,
                                         onSelectProfile: { profilePickerOpen = true },
                                         onSelectNozzle: onSelectNozzle,
-                                        onControls: { controlsOpen = true }
+                                        onControls: { controlsOpen = true },
+                                        onTimelapses: { timelapsesOpen = true }
                                     )
                                     if vm.availablePrinters.count > 1 {
                                         OtherPrinters(vm: vm)
@@ -103,7 +105,8 @@ struct PrinterView: View {
                                 selectedNozzle: selectedNozzle,
                                 onSelectProfile: { profilePickerOpen = true },
                                 onSelectNozzle: onSelectNozzle,
-                                onControls: { controlsOpen = true }
+                                onControls: { controlsOpen = true },
+                                onTimelapses: { timelapsesOpen = true }
                             )
 
                             if vm.availablePrinters.count > 1 {
@@ -144,6 +147,9 @@ struct PrinterView: View {
         .sheet(isPresented: $controlsOpen) {
             // Compose: `if (controlsOpen) PrinterControlsSheet(vm = vm, onDismiss = { controlsOpen = false })`.
             PrinterControlsSheet(vm: vm, onDismiss: { controlsOpen = false })
+        }
+        .sheet(isPresented: $timelapsesOpen) {
+            TimelapseVideosSheet(vm: vm, onDismiss: { timelapsesOpen = false })
         }
         .sheet(isPresented: $profilePickerOpen) {
             PrinterProfilePickerSheet(
@@ -528,6 +534,7 @@ private struct SetupCard: View {
     let onSelectProfile: () -> Void
     let onSelectNozzle: (String) -> Void
     let onControls: () -> Void
+    let onTimelapses: () -> Void
     @Environment(\.appColorScheme) private var colors
 
     var body: some View {
@@ -538,6 +545,16 @@ private struct SetupCard: View {
                 subtitle: String(localized: "Pause · light · temps · fans"),
                 onClick: onControls
             )
+            if vm.timelapseCapabilities.canList {
+                SettingsRow(
+                    icon: "film.stack",
+                    title: String(localized: "Time-lapses"),
+                    subtitle: vm.timelapseCapabilities.canDownload
+                        ? String(localized: "View and download recorded videos")
+                        : String(localized: "View recorded videos on printer"),
+                    onClick: onTimelapses
+                )
+            }
             SettingsRow(
                 icon: "printer.fill",
                 title: String(localized: "Slicer profile"),

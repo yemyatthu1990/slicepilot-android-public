@@ -493,6 +493,7 @@ class LanPrintMonitorCreality : PrintMonitor {
             printer: LanPrintManager.DiscoveredPrinter,
             gcode: File,
             slots: List<PrintSlot>,
+            timelapse: Boolean = false,
             onStatus: (String) -> Unit,
         ): CloudResult<Unit> =
             withContext(Dispatchers.IO) {
@@ -542,6 +543,12 @@ class LanPrintMonitorCreality : PrintMonitor {
                     wsReq,
                     object : WebSocketListener() {
                         override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send(
+                                JSONObject()
+                                    .put("method", "set")
+                                    .put("params", JSONObject().put("videoElapse", if (timelapse) 1 else 0))
+                                    .toString(),
+                            )
                             if (slots.size > 1) {
                                 val list = JSONArray()
                                 val letters = "ABCD"
@@ -600,6 +607,85 @@ class LanPrintMonitorCreality : PrintMonitor {
                 try { sock.close(1000, null) } catch (_: Exception) {}
                 if (ok) CloudResult.Ok(Unit)
                 else CloudResult.Err(AppStrings.get(R.string.lan_creality_start_failed))
+            }
+
+        /** Query Creality OS time-lapse video list via WebSocket `reqElapseVideoList`. */
+        suspend fun listVideosRaw(printer: LanPrintManager.DiscoveredPrinter): CloudResult<Any> =
+            withContext(Dispatchers.IO) {
+                val wsPort = if (printer.port in 1..65535) printer.port else DEFAULT_WS_PORT
+                val result = CompletableDeferred<Any?>()
+                val wsReq = Request.Builder()
+                    .url("ws://${printer.ip}:$wsPort/")
+                    .header("Sec-WebSocket-Protocol", "wsslicer")
+                    .build()
+                val wsClient = SharedHttpClient.base.newBuilder().connectTimeout(6, TimeUnit.SECONDS).build()
+                val sock = wsClient.newWebSocket(
+                    wsReq,
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send(
+                                JSONObject()
+                                    .put("method", "get")
+                                    .put("params", JSONObject().put("reqElapseVideoList", 1))
+                                    .toString(),
+                            )
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val j = try { JSONObject(text) } catch (_: Exception) { return }
+                            val payload =
+                                j.opt("elapseVideoList")
+                                    ?: j.optJSONObject("params")?.opt("elapseVideoList")
+                                    ?: j.optJSONObject("result")?.opt("elapseVideoList")
+                            if (payload != null && payload !== JSONObject.NULL && !result.isCompleted) {
+                                result.complete(payload)
+                            }
+                        }
+
+                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                            if (!result.isCompleted) result.complete(null)
+                        }
+                    },
+                )
+                val v = withTimeoutOrNull(8_000) { result.await() }
+                try { sock.close(1000, null) } catch (_: Exception) {}
+                if (v != null) CloudResult.Ok(v)
+                else CloudResult.Err(AppStrings.get(R.string.lan_err_no_response))
+            }
+
+        /** Delete a Creality OS time-lapse video via WebSocket `delElapseVideo`. */
+        suspend fun deleteVideo(printer: LanPrintManager.DiscoveredPrinter, filename: String): CloudResult<Unit> =
+            withContext(Dispatchers.IO) {
+                val wsPort = if (printer.port in 1..65535) printer.port else DEFAULT_WS_PORT
+                val sent = CompletableDeferred<Boolean>()
+                val wsReq = Request.Builder()
+                    .url("ws://${printer.ip}:$wsPort/")
+                    .header("Sec-WebSocket-Protocol", "wsslicer")
+                    .build()
+                val wsClient = SharedHttpClient.base.newBuilder().connectTimeout(6, TimeUnit.SECONDS).build()
+                val sock = wsClient.newWebSocket(
+                    wsReq,
+                    object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.send(
+                                JSONObject()
+                                    .put("method", "set")
+                                    .put("params", JSONObject().put("delElapseVideo", filename))
+                                    .toString(),
+                            )
+                            sent.complete(true)
+                        }
+
+                        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                            if (!sent.isCompleted) sent.complete(false)
+                        }
+                    },
+                )
+                val ok = withTimeoutOrNull(6_000) { sent.await() } == true
+                delay(400)
+                try { sock.close(1000, null) } catch (_: Exception) {}
+                if (ok) CloudResult.Ok(Unit)
+                else CloudResult.Err(AppStrings.get(R.string.lan_err_no_response))
             }
     }
 }

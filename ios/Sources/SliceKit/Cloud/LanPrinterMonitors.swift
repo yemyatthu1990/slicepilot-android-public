@@ -128,6 +128,7 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
         fileName: String,
         slots: [PrintSlot],
         bedLeveling: Bool,
+        timelapse: Bool = false,
         onStatus: (@Sendable (String) -> Void)? = nil
     ) async throws {
         let reusedExisting = isConnected
@@ -136,7 +137,7 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
         }
 
         do {
-            try await sendStartPrintRpc(fileName: fileName, slots: slots, bedLeveling: bedLeveling)
+            try await sendStartPrintRpc(fileName: fileName, slots: slots, bedLeveling: bedLeveling, timelapse: timelapse)
         } catch let err as StartPrintSendError {
             guard reusedExisting else {
                 throw LanPrinterError.message(LanPrinterClient.friendlyLanError(ip: ip, raw: err.reason))
@@ -144,7 +145,7 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
             shutdown()
             try await ensureConnectedForStartPrint(onStatus: onStatus)
             do {
-                try await sendStartPrintRpc(fileName: fileName, slots: slots, bedLeveling: bedLeveling)
+                try await sendStartPrintRpc(fileName: fileName, slots: slots, bedLeveling: bedLeveling, timelapse: timelapse)
             } catch let retryErr as StartPrintSendError {
                 throw LanPrinterError.message(LanPrinterClient.friendlyLanError(ip: ip, raw: retryErr.reason))
             }
@@ -186,7 +187,8 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
     private func sendStartPrintRpc(
         fileName: String,
         slots: [PrintSlot],
-        bedLeveling: Bool
+        bedLeveling: Bool,
+        timelapse: Bool
     ) async throws {
         let startSlots = try await LanStatusMerger.slotsForStart(slots) {
             try await request(2005, params: [:], seconds: LanStatusMerger.canvasReplySeconds)
@@ -196,7 +198,7 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
             "storage_media": "local",
             "filename": fileName,
             "config": [
-                "delay_video": false,
+                "delay_video": timelapse,
                 "printer_check": bedLeveling,
                 "print_layout": "A",
                 "bedlevel_force": bedLeveling,
@@ -212,6 +214,12 @@ public final class CC2LanMonitor: LanLiveMonitor, @unchecked Sendable {
         if code != 0 {
             throw LanPrinterError.message(String(localized: "Printer rejected start (error \(code))."))
         }
+    }
+
+    /// Sends an arbitrary CC2 MQTT RPC over this monitor's live session (e.g. `1036` history or `1051` render).
+    public func requestRpc(_ method: Int, params: [String: Any] = [:], seconds: Double = 10) async -> [String: Any]? {
+        guard isConnected else { return nil }
+        return try? await request(method, params: params, seconds: seconds)
     }
 
     /// Sends one request and waits for the reply with its id; nil when none came in time or the
@@ -1300,6 +1308,68 @@ public final class CC1LanMonitor: LanLiveMonitor, @unchecked Sendable {
             return false
         }
         return false
+    }
+
+    public static let cmdGetHistory = 320
+    public static let cmdGetHistoryDetail = 321
+
+    /// One-shot SDCP WebSocket query (e.g. `320` print history or `321` task details),
+    /// returning the inner `Data` dictionary or nil on timeout/error.
+    public static func oneShotQuery(
+        ip: String,
+        mainboard: String,
+        cmd: Int,
+        data: [String: Any] = [:],
+        port: Int = CC1LanMonitor.wsPort,
+        timeoutSeconds: TimeInterval = 10
+    ) async -> [String: Any]? {
+        guard let url = URL(string: "ws://\(ip):\(port)/websocket") else { return nil }
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 8
+        let session = URLSession(configuration: config)
+        let ws = session.webSocketTask(with: url)
+        ws.resume()
+        defer {
+            ws.cancel(with: .normalClosure, reason: nil)
+            session.invalidateAndCancel()
+        }
+
+        let envelope = buildSdcpEnvelope(mainboardId: mainboard, cmd: cmd, data: data)
+        do {
+            try await ws.send(.string(envelope))
+            let deadline = Date().addingTimeInterval(timeoutSeconds)
+            while Date() < deadline {
+                let remaining = max(0.2, deadline.timeIntervalSinceNow)
+                let msg = try await withThrowingTaskGroup(of: URLSessionWebSocketTask.Message.self) { group in
+                    group.addTask { try await ws.receive() }
+                    group.addTask {
+                        try await Task.sleep(for: .milliseconds(Int(remaining * 1000)))
+                        throw URLError(.timedOut)
+                    }
+                    guard let first = try await group.next() else { throw URLError(.timedOut) }
+                    group.cancelAll()
+                    return first
+                }
+                let text: String
+                switch msg {
+                case .string(let s): text = s
+                case .data(let d): text = String(data: d, encoding: .utf8) ?? ""
+                @unknown default: continue
+                }
+                guard let raw = text.data(using: .utf8),
+                      let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+                      let topic = ModelBrowserHTTP.stringValue(json["Topic"]),
+                      topic.contains("/response/"),
+                      let outer = json["Data"] as? [String: Any],
+                      let inner = outer["Data"] as? [String: Any]
+                else { continue }
+                if let respCmd = ModelBrowserHTTP.intValue(outer["Cmd"]), respCmd != cmd { continue }
+                return inner
+            }
+        } catch {
+            return nil
+        }
+        return nil
     }
 }
 

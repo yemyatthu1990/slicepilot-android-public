@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -284,6 +285,8 @@ fun SlicePreviewScreen(
     val printerFilaments by vm.filaments.collectAsStateWithLifecycle()
     val spoolCheck by vm.spoolCheck.collectAsStateWithLifecycle()
     val bedLeveling by vm.bedLeveling.collectAsStateWithLifecycle()
+    val timelapseRecording by vm.timelapseRecording.collectAsStateWithLifecycle()
+    val timelapseCapabilities by vm.timelapseCapabilities.collectAsStateWithLifecycle()
     val selectedPrinter by vm.selectedPrinterState.collectAsStateWithLifecycle()
     val printStatus by vm.printStatus.collectAsStateWithLifecycle()
     val bambuAuthControl by vm.bambuAuthControl.collectAsStateWithLifecycle()
@@ -843,6 +846,48 @@ fun SlicePreviewScreen(
                                 Switch(
                                     checked = bedLeveling,
                                     onCheckedChange = { vm.setBedLeveling(it) },
+                                )
+                            }
+                        }
+                        if (timelapseCapabilities.canRecord) {
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                        .clickable { vm.setTimelapseRecording(!timelapseRecording) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Videocam,
+                                    contentDescription = null,
+                                    tint =
+                                        if (timelapseRecording) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(R.string.tl_title),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        stringResource(if (timelapseRecording) R.string.tl_toggle_on else R.string.tl_toggle_off),
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = timelapseRecording,
+                                    onCheckedChange = { vm.setTimelapseRecording(it) },
                                 )
                             }
                         }
