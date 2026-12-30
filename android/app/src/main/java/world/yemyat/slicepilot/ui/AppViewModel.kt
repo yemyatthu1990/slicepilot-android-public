@@ -1757,6 +1757,11 @@ class AppViewModel(
         monitoredCloudSerial = null
         monitoredLanId = null
         monitoredLanIp = null
+        shutdownLanMonitors()
+        _printStatus.value = null
+    }
+
+    private fun shutdownLanMonitors() {
         lanPrintMonitor.shutdown()
         lanPrintMonitorCc1.shutdown()
         lanPrintMonitorMoonraker.shutdown()
@@ -1766,7 +1771,6 @@ class AppViewModel(
         lanPrintMonitorCreality.shutdown()
         lanPrintMonitorBambu.shutdown()
         lanPrintMonitorAnycubic.shutdown()
-        _printStatus.value = null
     }
 
     /** Persist enough to rebuild the monitor screen after the app process dies. */
@@ -1823,6 +1827,13 @@ class AppViewModel(
         val name = prefs.getString("print_session_name", "Centauri Carbon 2").orEmpty()
         if (prefs.getString("print_session_type", "lan") == "cloud") {
             val cloudId = prefs.getString("print_session_cloud_id", "").orEmpty()
+            // Up to 1.23.0, a print could stay here after its printer was disconnected or swapped for another.
+            val chosen = prefs.getString("selected_printer_type", null)
+            if (chosen == null || chosen == "lan" || prefs.getString("cloud_printer_id", null) != cloudId) {
+                prefs.edit().putBoolean("print_session_active", false).apply()
+                probeSelectedPrinterStatus()
+                return false
+            }
             val providerName = prefs.getString("print_session_cloud_provider", null)
             val isBambu = providerName == world.yemyat.slicepilot.cloud.CloudProvider.BAMBU.name
             val cp =
@@ -1837,7 +1848,12 @@ class AppViewModel(
                         ?: _bambuPrinters.value.firstOrNull { it.name == name }
                         ?: return false
                 } else {
-                    if (_printers.value.isEmpty()) refreshPrinters()
+                    if (_printers.value.isEmpty()) {
+                        refreshPrinters()
+                        withTimeoutOrNull(20_000) { _printers.first { it.isNotEmpty() } }
+                        // By now it can have been restored by another call, or ended.
+                        if (printMonitorActive || !prefs.getBoolean("print_session_active", false)) return printMonitorActive
+                    }
                     _printers.value.firstOrNull { it.id == cloudId }
                         ?: _printers.value.firstOrNull { it.name == name }
                         ?: return false
@@ -3434,25 +3450,17 @@ class AppViewModel(
         viewModelScope.launch {
             _printStatus.collect { st ->
                 if (!printMonitorActive || st == null) return@collect
-                val name = selectedPrinter?.name ?: AppStrings.get(R.string.printer)
                 val now = android.os.SystemClock.elapsedRealtime()
-                when (val action = printNotificationTracker.onStatus(name, st, now)) {
-                    world.yemyat.slicepilot.PrintNotificationTracker.Action.Ignore -> Unit
-                    world.yemyat.slicepilot.PrintNotificationTracker.Action.Update -> {
-                        PrintForegroundService.ensureSession()
-                        PrintForegroundService.notifyStatus(context, name, st)
-                    }
-                    is world.yemyat.slicepilot.PrintNotificationTracker.Action.Finish -> {
-                        printMonitorActive = false
-                        prefs.edit().putBoolean("print_session_active", false).apply()
-                        PrintForegroundService.finish(context, name, action.text)
-                    }
-                    world.yemyat.slicepilot.PrintNotificationTracker.Action.Clear -> {
-                        printMonitorActive = false
-                        prefs.edit().putBoolean("print_session_active", false).apply()
-                        PrintForegroundService.clear(context)
-                    }
-                }
+                updatePrintNotification(st, printNotificationTracker.onStatus(watchedPrinterName, st, now))
+            }
+        }
+        // The flow above says nothing while the printer can't be reached.
+        viewModelScope.launch {
+            while (true) {
+                delay(60_000L)
+                if (!printMonitorActive) continue
+                val connecting = world.yemyat.slicepilot.cloud.PrintStatus()
+                updatePrintNotification(connecting, printNotificationTracker.onSilence(android.os.SystemClock.elapsedRealtime()))
             }
         }
         // Pause/Resume/Stop buttons on the notification.
@@ -3491,6 +3499,32 @@ class AppViewModel(
         viewModelScope.launch(Dispatchers.Main) { refreshSavedTimelapses() }
         if (initialOpenDeviceStatus) viewModelScope.launch(Dispatchers.Main) { openDeviceStatus() }
         initialPrintAction?.let { openedByPrintAction(it) }
+    }
+
+    private val watchedPrinterName: String
+        get() = selectedPrinter?.name ?: AppStrings.get(R.string.printer)
+
+    private fun updatePrintNotification(
+        st: world.yemyat.slicepilot.cloud.PrintStatus,
+        action: world.yemyat.slicepilot.PrintNotificationTracker.Action,
+    ) {
+        when (action) {
+            world.yemyat.slicepilot.PrintNotificationTracker.Action.Ignore -> Unit
+            world.yemyat.slicepilot.PrintNotificationTracker.Action.Update -> {
+                PrintForegroundService.ensureSession()
+                PrintForegroundService.notifyStatus(context, watchedPrinterName, st)
+            }
+            is world.yemyat.slicepilot.PrintNotificationTracker.Action.Finish -> {
+                printMonitorActive = false
+                prefs.edit().putBoolean("print_session_active", false).apply()
+                PrintForegroundService.finish(context, watchedPrinterName, action.text)
+            }
+            world.yemyat.slicepilot.PrintNotificationTracker.Action.Clear -> {
+                printMonitorActive = false
+                prefs.edit().putBoolean("print_session_active", false).apply()
+                PrintForegroundService.clear(context)
+            }
+        }
     }
 
     private fun runPrintAction(action: String) {
@@ -9381,9 +9415,8 @@ class AppViewModel(
         bambuCloudMqtt.stop()
         bambuCloudLoopbackServer?.close()
         bambuCloudLoopbackServer = null
-        lanPrintMonitor.shutdown()
-        lanPrintMonitorCc1.shutdown()
-        lanPrintMonitorMoonraker.shutdown()
+        mqtt.stop()
+        shutdownLanMonitors()
         super.onCleared()
     }
 

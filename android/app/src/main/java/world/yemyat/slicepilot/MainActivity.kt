@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -39,7 +40,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import world.yemyat.slicepilot.cloud.CloudRemoteConfig
@@ -61,6 +65,9 @@ private const val START_INTENT_WAITING = "start_intent_waiting"
 class MainActivity : ComponentActivity() {
     private lateinit var cloud: ElegooCloudClient
     private lateinit var vm: AppViewModel
+    private val appState by viewModels<AppStateHolder> {
+        viewModelFactory { initializer { AppStateHolder(PrintForegroundService.printSession, MainScope()) } }
+    }
     private lateinit var inAppUpdate: InAppUpdateCoordinator
 
     /** True once the slicer engine is loaded and [vm] exists; the start screen shows until then. */
@@ -208,10 +215,15 @@ class MainActivity : ComponentActivity() {
                         initialPrintAction = initialPrintAction,
                     ) as T
             }
-        vm = ViewModelProvider(this, factory)[AppViewModel::class.java]
+        vm = ViewModelProvider(appState.store, factory)[AppViewModel::class.java]
         isOpen = true
         if (startIntentWaiting) {
             startIntentWaiting = false
+            if (appState.wasKept) {
+                // Closed during a print and back again: its state skipped what a new one does when it is created.
+                if (openPreview) vm.openPreviewFromPaths(initialGcodePath, initialModelPath) else if (openStatus) vm.openDeviceStatus()
+                initialPrintAction?.let { vm.openedByPrintAction(it) }
+            }
             if (intent?.let { handleAuthLink(it) } != true) {
                 handleIncomingModel(intent)
             }
@@ -229,6 +241,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         SignInForegroundService.appReturned(this)
+        PrintForegroundService.appReturned(this)
     }
 
     override fun onDestroy() {

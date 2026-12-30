@@ -24,26 +24,28 @@ internal class PrintServiceJobs {
     private val _sending = MutableStateFlow<Sending?>(null)
     val sending: StateFlow<Sending?> = _sending.asStateFlow()
 
+    private val _sessions = MutableStateFlow(0L)
+    val sessions: StateFlow<Long> = _sessions.asStateFlow()
+
     /** Non-zero while a print is watched; zeroed at once when that ends, so late updates are known to be old. */
-    @Volatile
-    var session = 0L
-        private set
+    val session: Long get() = _sessions.value
 
     val none: Boolean get() = session == 0L && sending.value == null
 
     /** The print has started, so it is not being sent any more. */
     fun startWatching(): Long {
-        session = ids.incrementAndGet()
+        val id = ids.incrementAndGet()
+        _sessions.value = id
         _sending.value = null
-        return session
+        return id
     }
 
     fun ensureWatching() {
-        if (session == 0L) session = ids.incrementAndGet()
+        if (session == 0L) _sessions.value = ids.incrementAndGet()
     }
 
     fun stopWatching() {
-        session = 0L
+        _sessions.value = 0L
     }
 
     fun startSending(

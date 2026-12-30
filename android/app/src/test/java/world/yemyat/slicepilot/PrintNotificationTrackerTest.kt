@@ -136,6 +136,70 @@ class PrintNotificationTrackerTest {
     }
 
     @Test
+    fun withoutNewsTheOldPercentageGoesUntilThePrinterAnswersAgain() {
+        val tracker = PrintNotificationTracker()
+        tracker.begin(justStarted = true, nowMs = 0L)
+        val printing = PrintStatus(state = PrintJobState.PRINTING, progress = 2, remainingSec = 600, live = true)
+        assertEquals(Action.Update, tracker.onStatus("CC2", printing, 10_000L))
+
+        assertEquals("a slow layer is no silence", Action.Ignore, tracker.onSilence(10_000L + 4 * MINUTE))
+        assertEquals(Action.Update, tracker.onSilence(10_000L + 5 * MINUTE))
+        assertEquals("said once is enough", Action.Ignore, tracker.onSilence(10_000L + 6 * MINUTE))
+        // The monitor starting over is not the printer answering.
+        assertEquals(Action.Ignore, tracker.onStatus("CC2", PrintStatus(), 7 * MINUTE))
+
+        assertEquals("also with nothing new to tell", Action.Update, tracker.onStatus("CC2", printing, 8 * MINUTE))
+        assertEquals(Action.Ignore, tracker.onSilence(9 * MINUTE))
+        assertEquals(
+            Action.Finish("Print completed"),
+            tracker.onStatus("CC2", PrintStatus(state = PrintJobState.IDLE, live = true), 60 * MINUTE),
+        )
+    }
+
+    @Test
+    fun aPhoneThatComesHomeHoursLaterStillTellsHowThePrintWent() {
+        val tracker = PrintNotificationTracker()
+        tracker.begin(justStarted = true, nowMs = 0L)
+        tracker.onStatus("CC2", PrintStatus(state = PrintJobState.PRINTING, progress = 30, remainingSec = 7200, live = true), 0L)
+        for (minute in 1L..9 * 60L) assertFalse(tracker.onSilence(minute * MINUTE) == Action.Clear)
+        assertEquals(
+            Action.Finish("Print completed"),
+            tracker.onStatus("CC2", PrintStatus(state = PrintJobState.COMPLETED, live = true), 9 * 60 * MINUTE),
+        )
+    }
+
+    @Test
+    fun aPrinterThatNeverAnswersAgainIsGivenUpLongAfterThePrintMustHaveEnded() {
+        val tracker = PrintNotificationTracker()
+        tracker.begin(justStarted = true, nowMs = 0L)
+        tracker.onStatus("CC2", PrintStatus(state = PrintJobState.PRINTING, progress = 30, remainingSec = 7200, live = true), 0L)
+        val hour = 60 * MINUTE
+        assertEquals(Action.Update, tracker.onSilence(13 * hour))
+        assertEquals(Action.Clear, tracker.onSilence(14 * hour))
+        assertEquals("and only once", Action.Ignore, tracker.onSilence(15 * hour))
+
+        // One that never answered at all, not even once.
+        tracker.begin(justStarted = true, nowMs = 0L)
+        assertEquals(Action.Ignore, tracker.onSilence(11 * hour))
+        assertEquals(Action.Clear, tracker.onSilence(12 * hour))
+    }
+
+    @Test
+    fun aPausedPrintHasNothingNewToTell() {
+        val tracker = PrintNotificationTracker()
+        tracker.begin(justStarted = true, nowMs = 0L)
+        tracker.onStatus("CC2", PrintStatus(state = PrintJobState.PAUSED, progress = 40, remainingSec = 600, live = true), 0L)
+        assertEquals(Action.Ignore, tracker.onSilence(60 * MINUTE))
+    }
+
+    @Test
+    fun aRestoredSessionPostsNothingWhileThePrinterIsOff() {
+        val tracker = PrintNotificationTracker()
+        tracker.begin(justStarted = false, nowMs = 0L)
+        assertEquals(Action.Ignore, tracker.onSilence(60 * MINUTE))
+    }
+
+    @Test
     fun formatBodyNeverMapsIdleToStartingPrint() {
         val idleBody = PrintForegroundService.formatBody(PrintJobState.IDLE.name, 0, 0, 0, -1)
         assertEquals("Printer idle", idleBody)
@@ -143,5 +207,9 @@ class PrintNotificationTrackerTest {
 
         val connectingBody = PrintForegroundService.formatBody(PrintJobState.CONNECTING.name, 0, 0, 0, -1)
         assertEquals("Connecting to printer…", connectingBody)
+    }
+
+    private companion object {
+        const val MINUTE = 60_000L
     }
 }

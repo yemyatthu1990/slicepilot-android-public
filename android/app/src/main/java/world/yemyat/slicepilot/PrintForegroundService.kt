@@ -18,6 +18,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -35,9 +36,14 @@ import world.yemyat.slicepilot.cloud.PrintStatus
  *    second, immediately resurrecting a swiped-away notification.
  * 3. A restored persisted session waking up after the print already finished previously revived a
  *    stale "Starting print…" notification instead of clearing the session.
+ *
+ * And with the printer or the phone off the network the last percentage would stay there as if it were
+ * still true: see [onSilence].
  */
 internal class PrintNotificationTracker(
     private val graceMs: Long = 45_000L,
+    private val silentMs: Long = 5 * 60_000L,
+    private val giveUpMs: Long = 12 * 3_600_000L,
 ) {
     sealed interface Action {
         data object Ignore : Action
@@ -53,6 +59,10 @@ internal class PrintNotificationTracker(
     private var lastActiveState: PrintJobState? = null
     private var lastRenderedKey: String? = null
 
+    /** When the printer was last heard, and how long the print still took by then. */
+    private var heardAtMs = 0L
+    private var leftMs = 0L
+
     fun begin(justStarted: Boolean, nowMs: Long) {
         active = true
         this.justStarted = justStarted
@@ -60,6 +70,8 @@ internal class PrintNotificationTracker(
         sawActiveState = false
         lastActiveState = null
         lastRenderedKey = null
+        heardAtMs = nowMs
+        leftMs = 0L
     }
 
     fun reset() {
@@ -120,11 +132,36 @@ internal class PrintNotificationTracker(
         sawActiveState = true
         justStarted = false
         lastActiveState = state
+        heardAtMs = nowMs
+        leftMs = (status.remainingSec ?: 0) * 1000L
         val remainingBucket = (status.remainingSec ?: -1).let { if (it <= 0) -1 else it / 60 }
         val key = "$printer|${state.name}|${status.isLeveling}|${status.progress}|${status.currentLayer}|${status.totalLayer}|$remainingBucket"
         if (key == lastRenderedKey) return Action.Ignore
         lastRenderedKey = key
         return Action.Update
+    }
+
+    /**
+     * To be called every minute. Without a new status for [silentMs], [Action.Update] is for saying that the app
+     * is looking for the printer; the next status takes over again. [Action.Clear] comes [giveUpMs] after the
+     * print must have ended: that late, so that a phone which gets home hours later still tells how it went.
+     */
+    fun onSilence(nowMs: Long): Action {
+        if (!active) return Action.Ignore
+        val silence = nowMs - heardAtMs
+        if (silence >= leftMs + giveUpMs) {
+            reset()
+            return Action.Clear
+        }
+        // A paused print has nothing new to tell.
+        if (silence < silentMs || !sawActiveState || lastActiveState == PrintJobState.PAUSED) return Action.Ignore
+        if (lastRenderedKey == SILENT_KEY) return Action.Ignore
+        lastRenderedKey = SILENT_KEY
+        return Action.Update
+    }
+
+    private companion object {
+        const val SILENT_KEY = "SILENT"
     }
 }
 
@@ -166,6 +203,7 @@ class PrintForegroundService : Service() {
         private const val SENDING_UPDATE_MS = 500L
         private const val WAKELOCK_TAG = "SlicePilot:Print"
         private const val WAKELOCK_TIMEOUT_MS = 24L * 60 * 60 * 1000
+        private const val WITHOUT_SERVICE_MS = 30L * 60 * 1000
 
         val commands = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
@@ -177,7 +215,13 @@ class PrintForegroundService : Service() {
         @Volatile
         private var fgsTimedOut = false
 
+        /** The printer and status of the last [notifyStatus]. */
+        private var lastStatus: Pair<String, PrintStatus>? = null
+
         private val jobs = PrintServiceJobs()
+
+        /** Not 0 while a print is followed and shown in the notification. */
+        internal val printSession: StateFlow<Long> get() = jobs.sessions
 
         /**
          * True from startForegroundService() until the service has handled that start. Android kills
@@ -280,9 +324,10 @@ class PrintForegroundService : Service() {
         fun notifyStatus(context: Context, printer: String, st: PrintStatus) {
             val session = jobs.session
             if (session == 0L) return
+            lastStatus = printer to st
             ensureChannel(context)
             if (fgsTimedOut) {
-                postDirectStatusNotification(context, printer, st)
+                if (!isSwipedAway(context)) postDirectStatusNotification(context, printer, st)
                 return
             }
             startService(
@@ -298,6 +343,15 @@ class PrintForegroundService : Service() {
                     .putExtra(EX_REMAIN, st.remainingSec ?: -1)
                     .putExtra(EX_LEVELING, st.isLeveling),
             )
+        }
+
+        /** The app is in front again, which lets the service run for another 6 hours after [onTimeout]. */
+        fun appReturned(context: Context) {
+            if (!fgsTimedOut) return
+            fgsTimedOut = false
+            // The regular notification goes away by itself too, so a missing one need not have been swiped away.
+            shownSession = 0L
+            lastStatus?.let { (printer, status) -> notifyStatus(context, printer, status) }
         }
 
         /** Show a terminal result notification and stop the foreground service. */
@@ -348,6 +402,8 @@ class PrintForegroundService : Service() {
                 .setCategory(NotificationCompat.CATEGORY_PROGRESS)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setContentIntent(contentIntent)
+                // Android may stop the app any time now, and nobody would end or update this any more.
+                .setTimeoutAfter(WITHOUT_SERVICE_MS)
                 .build()
             runCatching { nm.notify(PROGRESS_NOTIFICATION_ID, n) }
         }
@@ -473,6 +529,28 @@ class PrintForegroundService : Service() {
             return importance != NotificationManager.IMPORTANCE_NONE
         }
 
+        private fun isProgressShown(context: Context): Boolean =
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .activeNotifications
+                .any { it.id == PROGRESS_NOTIFICATION_ID }
+
+        /** The print whose notification has been there, so that a missing one was swiped away. */
+        private var shownSession = 0L
+        private var swipedAway = false
+
+        /** True once the user swiped this print's notification away; it must not come back by itself. */
+        private fun isSwipedAway(context: Context): Boolean {
+            val shown = isProgressShown(context)
+            if (shown) {
+                shownSession = jobs.session
+            } else if (!notificationsUsable(context)) {
+                // Gone because notifications were turned off: back when they are on again.
+                shownSession = 0L
+            }
+            swipedAway = !shown && shownSession == jobs.session
+            return swipedAway
+        }
+
         private const val EX_SESSION = "session"
         private const val EX_PRINTER = "printer"
         private const val EX_STATE = "state"
@@ -502,13 +580,13 @@ class PrintForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         AppStrings.init(this)
-        // The app's screens came or went: the buttons work differently now, see [actionIntent].
+        // The app's state came or went: the buttons work differently now, see [actionIntent].
         scope.launch {
             commands.subscriptionCount
                 .map { it > 0 }
                 .distinctUntilChanged()
                 .drop(1)
-                .collect { if (startedForeground && isProgressShown()) refresh() }
+                .collect { if (startedForeground && isProgressShown(this@PrintForegroundService)) refresh() }
         }
         scope.launch { showSendingSteps() }
     }
@@ -517,7 +595,7 @@ class PrintForegroundService : Service() {
         var shownId = 0L
         jobs.sending.collect { sending ->
             if (sending == null || !startedForeground) return@collect
-            val shown = isProgressShown()
+            val shown = isProgressShown(this)
             if (shown) shownId = sending.id
             // Gone after it was there: swiped away. Not there yet is fine, that takes a moment.
             if (shown || shownId != sending.id) refresh()
@@ -525,12 +603,6 @@ class PrintForegroundService : Service() {
             delay(SENDING_UPDATE_MS)
         }
     }
-
-    /** False once the user swiped the progress notification away; it must not come back by itself. */
-    private fun isProgressShown(): Boolean =
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-            .activeNotifications
-            .any { it.id == PROGRESS_NOTIFICATION_ID }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -572,7 +644,7 @@ class PrintForegroundService : Service() {
                 )
                 beginForeground(startId)
                 // Not over the next print, which is being sent.
-                if (jobs.sending.value == null) refresh()
+                if (jobs.sending.value == null && !isSwipedAway(this)) refresh()
             }
 
             ACTION_FINISH -> {
@@ -594,10 +666,9 @@ class PrintForegroundService : Service() {
             }
 
             ACTION_PAUSE, ACTION_RESUME, ACTION_STOP -> {
-                // Notification action buttons: forward to the ViewModel. After a swipe-kill
-                // the ongoing notification survives (the service keeps the process alive)
-                // with no ViewModel collecting the flow: relaunch MainActivity and hand the
-                // action over as an extra (the restored monitor executes it on start).
+                // Notification action buttons: forward to the ViewModel, which is there without the
+                // app's screens too (see [AppStateHolder]). Should it be gone, relaunch MainActivity and
+                // hand the action over as an extra (the restored monitor executes it on start).
                 val action = intent.action!!
                 if (commands.subscriptionCount.value > 0) {
                     commands.tryEmit(action)
@@ -693,6 +764,8 @@ class PrintForegroundService : Service() {
         fgsTimedOut = true
         endForeground()
         stopSelf()
+        // Removed here and not by the user, so the regular one may follow.
+        if (!swipedAway) shownSession = 0L
     }
 
     override fun onDestroy() {
@@ -711,8 +784,8 @@ class PrintForegroundService : Service() {
     }
 
     /**
-     * With the app's screens gone nobody collects [commands], and since Android 12 a service may not open
-     * them after a tap on its notification. So the buttons then open the app themselves, action included.
+     * With the app's state gone nobody collects [commands], and since Android 12 a service may not open the
+     * app after a tap on its notification. So the buttons then open it themselves, action included.
      */
     private fun actionIntent(action: String): PendingIntent {
         if (commands.subscriptionCount.value > 0) {
