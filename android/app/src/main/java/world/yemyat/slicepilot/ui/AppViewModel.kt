@@ -4232,15 +4232,7 @@ class AppViewModel(
         ) {
             if (p.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.MOONRAKER) {
                 viewModelScope.launch {
-                    val live =
-                        (activeLanMonitor as? world.yemyat.slicepilot.cloud.LanPrintMonitorMoonraker)
-                            ?.filament
-                            ?.value
-                    val info =
-                        live?.takeIf { it.present || it.trays.isNotEmpty() }
-                            ?: world.yemyat.slicepilot.cloud.LanPrintMonitorMoonraker
-                                .fetchAfcFilament(p.ip, p.port, storedAccessCode(p))
-                    if (info != null) applyFilament(p.serial, p.ip, info)
+                    moonrakerFilament(p)?.let { applyFilament(p.serial, p.ip, it) }
                 }
             } else {
                 val live =
@@ -4301,6 +4293,18 @@ class AppViewModel(
         }
     }
 
+    /** What a Klipper printer says right now: the live report, or the answer to a question of its own. */
+    private suspend fun moonrakerFilament(
+        p: world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter,
+    ): world.yemyat.slicepilot.cloud.FilamentInfo? {
+        val monitor = activeLanMonitor as? world.yemyat.slicepilot.cloud.LanPrintMonitorMoonraker
+        // A scan asks about every printer it finds, the monitor only knows its own.
+        val live = monitor?.takeIf { monitoredLanId == p.id }?.filament?.value
+        return live?.takeIf { it.present || it.trays.isNotEmpty() }
+            ?: world.yemyat.slicepilot.cloud.LanPrintMonitorMoonraker
+                .fetchAfcFilament(p.ip, p.port, storedAccessCode(p))
+    }
+
     fun setLanPrinterFilament(
         material: String,
         colorHex: String?,
@@ -4325,6 +4329,19 @@ class AppViewModel(
         applyFilament(p.serial, p.ip, reported)
         val canvasId = lanSpools().firstOrNull { it.trayId == trayId }?.canvasId ?: 0
         setPrintSlot(canvasId = canvasId, trayId = trayId)
+        if (p.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.MOONRAKER) {
+            // The report kept here can be older than the spools: note what the printer says now, or the
+            // entry is dropped as soon as the printer is heard again.
+            val entry = spools.first { it.trayId == trayId }
+            viewModelScope.launch {
+                val now = moonrakerFilament(p) ?: return@launch
+                val current = manualSpools(p.serial, p.ip)
+                if (entry in current) {
+                    saveManualSpools(p.serial, p.ip, ManualSpools.put(current, now, trayId, material, normColor))
+                }
+                applyFilament(p.serial, p.ip, now)
+            }
+        }
     }
 
     /** The slots of the connected local printer a spool can be entered for, with the spool shown there now. */
@@ -8640,6 +8657,10 @@ class AppViewModel(
         // Check if we have cached filament for this printer or use default
         applyFilament(printer.serial, printer.ip, cachedFilament(printer.serial, printer.ip))
         refreshLanFilament(printer)
+        // Klipper sends every spool change to a running monitor; the CC2 starts its own while refreshing.
+        if (printer.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.MOONRAKER && printMonitorJob?.isActive != true) {
+            startPrintMonitoring(printer.toConnectedPrinter(), storedAccessCode(printer))
+        }
         if (printer.needsAccessCode && storedAccessCode(printer).isBlank()) {
             _accessCodePrompt.value = printer
         }
