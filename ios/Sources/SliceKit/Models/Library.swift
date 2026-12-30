@@ -20,7 +20,7 @@ public enum LibraryTab: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .models: return String(localized: "Models")
         case .gcode: return "G-code"
-        case .photos: return String(localized: "Photos")
+        case .photos: return String(localized: "Media")
         }
     }
 }

@@ -1265,6 +1265,11 @@
 "Time-lapse rendered and ready to download." = "Time-lapse rendered and ready to download.";
 "Time-lapse downloaded." = "Time-lapse downloaded.";
 "Time-lapse removed from printer." = "Time-lapse removed from printer.";
+"From printer" = "From printer";
+"Media" = "Media";
+"Delete local video?" = "Delete local video?";
+"Remove \"%@\" from this device? Any copy on the printer is kept." = "Remove \"%@\" from this device? Any copy on the printer is kept.";
+"Download time-lapses from your Wi-Fi printer to view and share them here." = "Download time-lapses from your Wi-Fi printer to view and share them here.";
 "Rendering is only needed on Elegoo Centauri Carbon 2." = "Rendering is only needed on Elegoo Centauri Carbon 2.";
 "This time-lapse has no raw frames to render." = "This time-lapse has no raw frames to render.";
 "The printer could not start rendering this time-lapse." = "The printer could not start rendering this time-lapse.";

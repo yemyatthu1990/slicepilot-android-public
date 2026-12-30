@@ -123,6 +123,7 @@ public final class PrinterViewModel: ObservableObject {
     @Published public private(set) var timelapseDownloadProgress: Double? = nil
     @Published public private(set) var timelapseLocalFiles: [String: URL] = [:]
     @Published public private(set) var timelapseMessage: String? = nil
+    @Published public private(set) var savedTimelapseCount: Int = 0
 
     private var moonrakerTimelapseSupported: Bool = false
     private var anycubicTimelapseSupported: Bool? = nil
@@ -230,14 +231,34 @@ public final class PrinterViewModel: ObservableObject {
         )
     }
 
-    private func timelapseCacheURL(printerId: String, video: TimelapseVideo) -> URL {
+    public static func timelapseStorageRoot() -> URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return docs.appendingPathComponent("Timelapses", isDirectory: true)
+    }
+
+    public static func legacyTimelapseCacheRoot() -> URL {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        let safeId = printerId.map { ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_") ? $0 : "_" }
-        return caches
-            .appendingPathComponent("timelapses", isDirectory: true)
-            .appendingPathComponent(String(safeId), isDirectory: true)
+        return caches.appendingPathComponent("timelapses", isDirectory: true)
+    }
+
+    private func timelapseCacheURL(printerId: String, video: TimelapseVideo) -> URL {
+        let safeId = String(printerId.map { ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_") ? $0 : "_" })
+        let persistent = Self.timelapseStorageRoot()
+            .appendingPathComponent(safeId, isDirectory: true)
             .appendingPathComponent(video.filename)
+        if FileManager.default.fileExists(atPath: persistent.path) { return persistent }
+        let legacy = Self.legacyTimelapseCacheRoot()
+            .appendingPathComponent(safeId, isDirectory: true)
+            .appendingPathComponent(video.filename)
+        if FileManager.default.fileExists(atPath: legacy.path) { return legacy }
+        return persistent
+    }
+
+    public func onLocalTimelapseDeleted(url: URL) {
+        timelapseLocalFiles = timelapseLocalFiles.filter { $0.value != url }
+        savedTimelapseCount += 1
     }
 
     public func clearTimelapseMessage() {
@@ -332,6 +353,7 @@ public final class PrinterViewModel: ObservableObject {
                 self.timelapseBusyId = nil
                 self.timelapseDownloadProgress = nil
                 self.timelapseLocalFiles[video.id] = savedURL
+                self.savedTimelapseCount += 1
                 self.timelapseMessage = String(localized: "Time-lapse downloaded.")
             } catch {
                 guard let self else { return }
@@ -355,6 +377,7 @@ public final class PrinterViewModel: ObservableObject {
                 self.timelapseVideos.removeAll { $0.id == video.id }
                 if let local = self.timelapseLocalFiles.removeValue(forKey: video.id) {
                     try? FileManager.default.removeItem(at: local)
+                    self.savedTimelapseCount += 1
                 }
                 self.timelapseMessage = String(localized: "Time-lapse removed from printer.")
             } catch {

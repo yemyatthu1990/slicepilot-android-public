@@ -1275,3 +1275,8 @@
 "Printer is busy. Wait for the print to finish before downloading." = "Stampante occupata. Attendi la fine della stampa prima di scaricare.";
 "Video is unavailable — wait if a print is running, or it may have been deleted on the printer." = "Video non disponibile — attendi se una stampa è in corso, oppure è stato eliminato sulla stampante.";
 "Downloaded video was empty." = "Il video scaricato era vuoto.";
+"From printer" = "Dalla stampante";
+"Media" = "Media";
+"Delete local video?" = "Eliminare il video locale?";
+"Remove \"%@\" from this device? Any copy on the printer is kept." = "Rimuovere \"%@\" da questo dispositivo? L’eventuale copia sulla stampante viene mantenuta.";
+"Download time-lapses from your Wi-Fi printer to view and share them here." = "Scarica i timelapse dalla stampante Wi-Fi per vederli e condividerli qui.";

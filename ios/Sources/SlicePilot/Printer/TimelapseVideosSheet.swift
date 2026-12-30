@@ -325,7 +325,7 @@ struct TimelapseVideosSheet: View {
     }
 }
 
-private struct TimelapsePlayerSheet: View {
+struct TimelapsePlayerSheet: View {
     let url: URL
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer? = nil
@@ -368,7 +368,7 @@ private struct TimelapsePlayerSheet: View {
 }
 
 @MainActor
-private func presentTimelapseShareSheet(url: URL) {
+func presentTimelapseShareSheet(url: URL) {
     #if canImport(UIKit)
     guard FileManager.default.fileExists(atPath: url.path) else { return }
     let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)

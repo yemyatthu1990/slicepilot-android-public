@@ -1428,6 +1428,7 @@ internal tailrec fun Context.findActivity(): Activity? =
 fun PhotosTab(
     vm: AppViewModel,
     modifier: Modifier = Modifier,
+    headerContent: (androidx.compose.foundation.lazy.grid.LazyGridScope.() -> Unit)? = null,
 ) {
     val photos by vm.photos.collectAsStateWithLifecycle()
     var opened by remember { mutableStateOf<AppViewModel.CameraPhoto?>(null) }
@@ -1442,7 +1443,7 @@ fun PhotosTab(
         return
     }
 
-    if (photos.isEmpty()) {
+    if (photos.isEmpty() && headerContent == null) {
         Column(
             modifier
                 .fillMaxSize()
@@ -1478,6 +1479,7 @@ fun PhotosTab(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                headerContent?.invoke(this)
                 items(photos, key = { it.name }) { item ->
                     PhotoCard(
                         vm = vm,

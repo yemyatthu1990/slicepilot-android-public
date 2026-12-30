@@ -460,6 +460,7 @@
     <string name="br_shelf_models">Models</string>
     <string name="br_shelf_gcode">G-code</string>
     <string name="br_shelf_photos">Photos</string>
+    <string name="br_shelf_media">Media</string>
     <string name="br_on_device">On device</string>
     <string name="br_loading_saved_models">Loading saved models…</string>
     <string name="br_no_saved_on_site">No saved or liked models on %1$s yet.</string>
@@ -1398,4 +1399,8 @@
     <string name="tl_err_save_failed">Could not save video to gallery.</string>
     <string name="tl_err_no_video_player">No app found to play this video.</string>
     <string name="tl_err_share_failed">Could not share video.</string>
+    <string name="tl_from_printer">From printer</string>
+    <string name="tl_delete_local_title">Delete local video?</string>
+    <string name="tl_delete_local_message">Remove \"%1$s\" from this device? Any copy on the printer is kept.</string>
+    <string name="tl_no_downloaded_hint">Download time-lapses from your Wi-Fi printer to view and share them here.</string>
 </resources>

@@ -2408,7 +2408,10 @@ class AppViewModel(
     fun openPhotos() = selectLibraryTab(LibraryTab.PHOTOS)
 
     fun selectLibraryTab(tab: LibraryTab) {
-        if (tab == LibraryTab.PHOTOS) refreshPhotos()
+        if (tab == LibraryTab.PHOTOS) {
+            refreshPhotos()
+            refreshSavedTimelapses()
+        }
         _libraryTab.value = tab
         _screen.value = Screen.Library
     }
@@ -3483,6 +3486,8 @@ class AppViewModel(
         }
         // viewModelScope is Main.immediate: a plain launch would run during init,
         // before properties declared later exist. Dispatch for real.
+        // Populate Files -> Photos count on startup so saved time-lapses appear immediately.
+        viewModelScope.launch(Dispatchers.Main) { refreshSavedTimelapses() }
         if (initialOpenDeviceStatus) viewModelScope.launch(Dispatchers.Main) { openDeviceStatus() }
         initialPrintAction?.let { openedByPrintAction(it) }
     }
@@ -4523,6 +4528,18 @@ class AppViewModel(
     private val _timelapseDownloadProgress = MutableStateFlow<Float?>(null)
     val timelapseDownloadProgress: StateFlow<Float?> = _timelapseDownloadProgress.asStateFlow()
 
+    /** A time-lapse video stored locally on this device (shown in Files -> Photos). */
+    data class SavedTimelapse(
+        val path: String,
+        val filename: String,
+        val title: String,
+        val sizeBytes: Long,
+        val savedAt: Long,
+    )
+
+    private val _savedTimelapses = MutableStateFlow<List<SavedTimelapse>>(emptyList())
+    val savedTimelapses: StateFlow<List<SavedTimelapse>> = _savedTimelapses.asStateFlow()
+
     private val _timelapseLocalFiles = MutableStateFlow<Map<String, String>>(emptyMap())
     val timelapseLocalFiles: StateFlow<Map<String, String>> = _timelapseLocalFiles.asStateFlow()
 
@@ -4531,9 +4548,55 @@ class AppViewModel(
 
     private var timelapsePrinterId: String? = null
 
+    private fun timelapseStorageDir(): File = File(context.filesDir, "timelapses")
+
+    private fun legacyTimelapseCacheDir(): File = File(context.cacheDir, "timelapses")
+
     private fun timelapseCacheFile(printerId: String, video: TimelapseVideo): File {
-        val dir = File(context.cacheDir, "timelapses/${printerId.replace(Regex("""[^\w.-]"""), "_")}")
-        return File(dir, video.filename)
+        val safeId = printerId.replace(Regex("""[^\w.-]"""), "_")
+        val persistent = File(File(timelapseStorageDir(), safeId), video.filename)
+        if (persistent.exists() && persistent.length() > 0L) return persistent
+        val legacy = File(File(legacyTimelapseCacheDir(), safeId), video.filename)
+        if (legacy.exists() && legacy.length() > 0L) return legacy
+        return persistent
+    }
+
+    fun refreshSavedTimelapses() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val videoExts = setOf("mp4", "avi", "mov", "m4v", "mkv", "webm", "mpg", "mpeg")
+            val found = mutableListOf<File>()
+            fun scan(root: File) {
+                if (!root.exists()) return
+                root.walkTopDown().forEach { f ->
+                    if (f.isFile && f.length() > 0L && f.extension.lowercase() in videoExts) {
+                        found += f
+                    }
+                }
+            }
+            scan(timelapseStorageDir())
+            val seenNames = found.mapTo(mutableSetOf()) { it.name }
+            val legacyRoot = legacyTimelapseCacheDir()
+            if (legacyRoot.exists()) {
+                legacyRoot.walkTopDown().forEach { f ->
+                    if (f.isFile && f.length() > 0L && f.extension.lowercase() in videoExts && seenNames.add(f.name)) {
+                        found += f
+                    }
+                }
+            }
+            val list =
+                found
+                    .sortedByDescending { it.lastModified() }
+                    .map { f ->
+                        SavedTimelapse(
+                            path = f.absolutePath,
+                            filename = f.name,
+                            title = f.name.substringBeforeLast('.').ifBlank { f.name },
+                            sizeBytes = f.length(),
+                            savedAt = f.lastModified(),
+                        )
+                    }
+            _savedTimelapses.value = list
+        }
     }
 
     fun clearTimelapseMessage() {
@@ -4635,6 +4698,7 @@ class AppViewModel(
                 is CloudResult.Ok -> {
                     _timelapseLocalFiles.update { it + (video.id to res.value.absolutePath) }
                     _timelapseMessage.value = AppStrings.get(R.string.tl_msg_downloaded)
+                    refreshSavedTimelapses()
                 }
                 is CloudResult.Err -> {
                     _timelapseMessage.value = res.message
@@ -4659,6 +4723,7 @@ class AppViewModel(
                     _timelapseLocalFiles.value[video.id]?.let { File(it).delete() }
                     _timelapseLocalFiles.update { it - video.id }
                     _timelapseMessage.value = AppStrings.get(R.string.tl_msg_deleted)
+                    refreshSavedTimelapses()
                 }
                 is CloudResult.Err -> {
                     _timelapseMessage.value = res.message
@@ -4737,7 +4802,14 @@ class AppViewModel(
 
     fun playTimelapseVideo(video: TimelapseVideo) {
         val path = _timelapseLocalFiles.value[video.id] ?: return
-        val file = File(path)
+        playLocalVideoFile(File(path))
+    }
+
+    fun playSavedTimelapse(item: SavedTimelapse) {
+        playLocalVideoFile(File(item.path))
+    }
+
+    private fun playLocalVideoFile(file: File) {
         if (!file.exists()) return
         try {
             val uri =
@@ -4760,7 +4832,14 @@ class AppViewModel(
 
     fun shareTimelapseVideo(video: TimelapseVideo) {
         val path = _timelapseLocalFiles.value[video.id] ?: return
-        val file = File(path)
+        shareLocalVideoFile(File(path), video.title)
+    }
+
+    fun shareSavedTimelapse(item: SavedTimelapse) {
+        shareLocalVideoFile(File(item.path), item.title)
+    }
+
+    private fun shareLocalVideoFile(file: File, title: String) {
         if (!file.exists()) return
         try {
             val uri =
@@ -4776,12 +4855,20 @@ class AppViewModel(
                     addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             val chooser =
-                android.content.Intent.createChooser(send, video.title).apply {
+                android.content.Intent.createChooser(send, title).apply {
                     addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
             context.startActivity(chooser)
         } catch (_: Exception) {
             _timelapseMessage.value = AppStrings.get(R.string.tl_err_share_failed)
+        }
+    }
+
+    fun deleteSavedTimelapse(item: SavedTimelapse) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { File(item.path).delete() }
+            _timelapseLocalFiles.update { map -> map.filterValues { it != item.path } }
+            refreshSavedTimelapses()
         }
     }
 

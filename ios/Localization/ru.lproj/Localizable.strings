@@ -1265,6 +1265,11 @@
 "Time-lapse rendered and ready to download." = "Таймлапс готов к скачиванию.";
 "Time-lapse downloaded." = "Таймлапс скачан.";
 "Time-lapse removed from printer." = "Таймлапс удалён с принтера.";
+"From printer" = "С принтера";
+"Media" = "Медиа";
+"Delete local video?" = "Удалить локальное видео?";
+"Remove \"%@\" from this device? Any copy on the printer is kept." = "Удалить «%@» с этого устройства? Копия на принтере сохранится.";
+"Download time-lapses from your Wi-Fi printer to view and share them here." = "Скачайте таймлапсы с Wi-Fi-принтера, чтобы смотреть и делиться ими здесь.";
 "Rendering is only needed on Elegoo Centauri Carbon 2." = "Рендеринг требуется только на Elegoo Centauri Carbon 2.";
 "This time-lapse has no raw frames to render." = "Для этого таймлапса нет исходных кадров для рендеринга.";
 "The printer could not start rendering this time-lapse." = "Принтер не смог запустить рендеринг этого таймлапса.";

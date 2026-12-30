@@ -555,11 +555,22 @@ private struct CameraPhotos: View {
     @Environment(\.appColorScheme) private var colors
     @State private var selectedPhoto: CameraPhoto?
     @State private var confirmDelete: CameraPhoto?
+    @State private var playingTimelapseURL: URL?
+    @State private var confirmDeleteTimelapse: SavedTimelapse?
+    @State private var timelapsesSheetOpen = false
+
+    private var canBrowsePrinterTimelapses: Bool {
+        vm.home.printer.timelapseCapabilities.canList
+    }
+
+    private var showTimelapseSection: Bool {
+        !vm.savedTimelapses.isEmpty || canBrowsePrinterTimelapses
+    }
 
     var body: some View {
         let gridCols = Array(repeating: GridItem(.flexible(), spacing: 8), count: max(2, columns))
         Group {
-            if vm.photos.isEmpty {
+            if vm.photos.isEmpty && !showTimelapseSection {
                 EmptyShelf(
                     icon: "camera",
                     title: String(localized: "No photos yet"),
@@ -568,10 +579,79 @@ private struct CameraPhotos: View {
                 )
             } else {
                 ScrollView {
-                    LazyVGrid(columns: gridCols, spacing: 8) {
-                        ForEach(vm.photos, id: \.name) { photo in
-                            PhotoGridCell(photo: photo) {
-                                selectedPhoto = photo
+                    VStack(alignment: .leading, spacing: Space.md) {
+                        if showTimelapseSection {
+                            HStack {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "film")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(colors.primary)
+                                    Text("Time-lapses")
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundStyle(colors.onSurface)
+                                }
+                                Spacer()
+                                if canBrowsePrinterTimelapses {
+                                    Button("From printer") {
+                                        timelapsesSheetOpen = true
+                                    }
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(colors.primary)
+                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            if vm.savedTimelapses.isEmpty {
+                                Text("Download time-lapses from your Wi-Fi printer to view and share them here.")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(colors.onSurfaceVariant)
+                            } else {
+                                VStack(spacing: 10) {
+                                    ForEach(vm.savedTimelapses) { video in
+                                        SavedTimelapseRow(
+                                            video: video,
+                                            onPlay: {
+                                                let ext = video.url.pathExtension.lowercased()
+                                                if ext == "mp4" || ext == "mov" || ext == "m4v" {
+                                                    playingTimelapseURL = video.url
+                                                } else {
+                                                    presentTimelapseShareSheet(url: video.url)
+                                                }
+                                            },
+                                            onShare: { presentTimelapseShareSheet(url: video.url) },
+                                            onDelete: { confirmDeleteTimelapse = video }
+                                        )
+                                    }
+                                }
+                            }
+
+                            if !vm.photos.isEmpty {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "camera")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(colors.primary)
+                                    Text("Photos")
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundStyle(colors.onSurface)
+                                }
+                                .padding(.top, 4)
+                            } else if vm.savedTimelapses.isEmpty {
+                                EmptyShelf(
+                                    icon: "camera",
+                                    title: String(localized: "No photos yet"),
+                                    message: String(localized: "Take one with the shutter on the printer camera."),
+                                    action: nil
+                                )
+                            }
+                        }
+
+                        if !vm.photos.isEmpty {
+                            LazyVGrid(columns: gridCols, spacing: 8) {
+                                ForEach(vm.photos, id: \.name) { photo in
+                                    PhotoGridCell(photo: photo) {
+                                        selectedPhoto = photo
+                                    }
+                                }
                             }
                         }
                     }
@@ -579,7 +659,24 @@ private struct CameraPhotos: View {
                 }
             }
         }
-        .onAppear { vm.refreshPhotos() }
+        .onAppear {
+            vm.refreshPhotos()
+            vm.refreshSavedTimelapses()
+        }
+        .sheet(isPresented: $timelapsesSheetOpen) {
+            TimelapseVideosSheet(vm: vm.home.printer) {
+                timelapsesSheetOpen = false
+                vm.refreshSavedTimelapses()
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { playingTimelapseURL != nil },
+            set: { if !$0 { playingTimelapseURL = nil } }
+        )) {
+            if let url = playingTimelapseURL {
+                TimelapsePlayerSheet(url: url)
+            }
+        }
         .fullScreenCover(item: Binding(
             get: { selectedPhoto.map { IdentifiablePhoto(photo: $0) } },
             set: { if $0 == nil { selectedPhoto = nil } }
@@ -607,6 +704,80 @@ private struct CameraPhotos: View {
         } message: { photo in
             Text("\"\(photo.name)\" will be permanently removed.")
         }
+        .alert(
+            "Delete local video?",
+            isPresented: Binding(get: { confirmDeleteTimelapse != nil }, set: { if !$0 { confirmDeleteTimelapse = nil } }),
+            presenting: confirmDeleteTimelapse
+        ) { video in
+            Button("Delete", role: .destructive) {
+                confirmDeleteTimelapse = nil
+                vm.deleteSavedTimelapse(video)
+            }
+            Button("Keep", role: .cancel) { confirmDeleteTimelapse = nil }
+        } message: { video in
+            Text("Remove \"\(video.title)\" from this device? Any copy on the printer is kept.")
+        }
+    }
+}
+
+private struct SavedTimelapseRow: View {
+    let video: SavedTimelapse
+    let onPlay: () -> Void
+    let onShare: () -> Void
+    let onDelete: () -> Void
+
+    @Environment(\.appColorScheme) private var colors
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.md, style: .circular)
+        HStack(spacing: 12) {
+            ZStack {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(colors.primary)
+            }
+            .frame(width: 60, height: 60)
+            .background(colors.surfaceVariant)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .circular))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(video.title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(colors.onSurface)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text("\(fileSize(video.sizeBytes)) · \(fileDate(video.savedAt))")
+                    .font(.system(size: 11))
+                    .foregroundStyle(colors.onSurfaceVariant)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button(action: onShare) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(colors.onSurface)
+                    .frame(width: 42, height: 42)
+                    .background(colors.surfaceVariant.opacity(0.65), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Save / Share")
+
+            BrandIconButton(
+                icon: "trash",
+                contentDescription: String(localized: "Delete"),
+                onClick: onDelete,
+                size: 42,
+                role: .Destructive
+            )
+        }
+        .padding(12)
+        .background(colors.surface.opacity(0.92), in: shape)
+        .overlay(
+            shape.strokeBorder(Color.LanternGold.opacity(0.22), lineWidth: 1)
+        )
+        .contentShape(shape)
+        .onTapGesture { onPlay() }
     }
 }
 
