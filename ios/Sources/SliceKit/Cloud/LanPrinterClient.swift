@@ -1716,62 +1716,30 @@ public enum LanPrinterClient {
         let token = printer.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? cc2DefaultToken
             : printer.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let md5 = md5Hex(fileData)
-        let fileName = gcodeURL.lastPathComponent
-        let total = fileData.count
-        let chunkSize = 1024 * 1024
+        // iOS stores a letter like "ü" in file names as two characters; the printer would show both.
+        let fileName = gcodeURL.lastPathComponent.precomposedStringWithCanonicalMapping
         let uploadBase = baseURL(host: ip, port: httpPort ?? printer.port)
         guard let uploadURL = URL(string: "\(uploadBase)/upload") else {
             throw LanPrinterError.message(String(localized: "Invalid CC2 upload URL."))
         }
+        var upload = URLRequest(url: uploadURL, timeoutInterval: 120)
+        upload.httpMethod = "PUT"
+        upload.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        upload.setValue(cc2FileNameHeader(fileName), forHTTPHeaderField: "X-File-Name")
+        upload.setValue(md5Hex(fileData), forHTTPHeaderField: "X-File-MD5")
+        upload.setValue(token, forHTTPHeaderField: "X-Token")
 
         onStatus?(String(localized: "Uploading G-code to \(printer.name.isEmpty ? ip : printer.name)…"))
-        var offset = 0
-        while offset < total {
-            let len = min(chunkSize, total - offset)
-            let chunk = fileData.subdata(in: offset..<(offset + len))
-            var chunkErr: String? = nil
-
-            for attempt in 0..<3 {
-                var req = URLRequest(url: uploadURL, timeoutInterval: 120)
-                req.httpMethod = "PUT"
-                req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-                req.setValue("bytes \(offset)-\(offset + len - 1)/\(total)", forHTTPHeaderField: "Content-Range")
-                req.setValue(fileName, forHTTPHeaderField: "X-File-Name")
-                req.setValue(md5, forHTTPHeaderField: "X-File-MD5")
-                req.setValue(token, forHTTPHeaderField: "X-Token")
-                req.httpBody = chunk
-
-                do {
-                    let (respData, resp) = try await URLSession.shared.data(for: req)
-                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                    if code == 401 {
-                        throw LanPrinterError.message(accessCodeRejectedMessage)
-                    }
-                    if (200...299).contains(code) {
-                        chunkErr = nil
-                        break
-                    }
-                    let body = String(data: respData, encoding: .utf8)?.prefix(180) ?? ""
-                    chunkErr = String(localized: "CC2 upload failed (HTTP \(code)): \(String(body))")
-                    if (400...499).contains(code) {
-                        throw LanPrinterError.message(chunkErr!)
-                    }
-                } catch let e as LanPrinterError {
-                    throw e
-                } catch {
-                    chunkErr = String(localized: "Couldn't reach printer on Wi-Fi (\(ip)): \(error.localizedDescription)")
-                }
-                if attempt < 2 {
-                    try? await Task.sleep(for: .milliseconds(500 * (attempt + 1)))
-                }
-            }
-            if let chunkErr {
-                throw LanPrinterError.message(chunkErr)
-            }
-            offset += len
-            let pct = Int(Double(offset) * 100.0 / Double(total))
-            onStatus?(String(localized: "Uploading G-code… \(pct)%"))
+        // An interrupted upload can't go on: the printer drops the file and then rejects the start (1021).
+        // It forgets an unfinished upload only after 5 to 10 seconds and takes no more than three (429).
+        var uploadError: String?
+        for pause in [0, 0.5, 10] {
+            try await Task.sleep(for: .seconds(pause))
+            uploadError = try await sendCC2File(fileData, with: upload, ip: ip, onStatus: onStatus)
+            if uploadError == nil { break }
+        }
+        if let uploadError {
+            throw LanPrinterError.message(uploadError)
         }
         StockPartSkip.sent(fileName, plan: StockPartSkip.read(gcodeURL))
 
@@ -1810,6 +1778,64 @@ public enum LanPrinterClient {
                 onStatus?(String(localized: "Starting print…"))
             }
         }
+    }
+
+    /// The printer decodes `%XX` in this header, as Elegoo's web client sends it. Without that, iOS cuts the
+    /// name off at the first character outside Latin-1: "Tom’s box" was saved as "Tom", and the start then
+    /// asked for a file that isn't there.
+    static func cc2FileNameHeader(_ name: String) -> String {
+        let plain = CharacterSet(charactersIn: " "..."~").subtracting(CharacterSet(charactersIn: "%"))
+        let coded = name.addingPercentEncoding(withAllowedCharacters: plain) ?? name
+        // A space at the start of a header is dropped.
+        return coded.hasPrefix(" ") ? "%20" + coded.dropFirst() : coded
+    }
+
+    /// Sends the file in 1 MiB pieces, all over one connection: the printer ties the upload to it.
+    /// Returns what went wrong when starting over may help, nil when the printer has the file.
+    private static func sendCC2File(
+        _ data: Data,
+        with request: URLRequest,
+        ip: String,
+        onStatus: (@Sendable (String) -> Void)?
+    ) async throws -> String? {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpMaximumConnectionsPerHost = 1
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+        let pieceSize = 1024 * 1024
+        for offset in stride(from: 0, to: data.count, by: pieceSize) {
+            let end = min(offset + pieceSize, data.count)
+            var piece = request
+            piece.setValue("bytes \(offset)-\(end - 1)/\(data.count)", forHTTPHeaderField: "Content-Range")
+            piece.httpBody = data.subdata(in: offset..<end)
+            let reply: Data
+            let code: Int
+            do {
+                let (body, response) = try await session.data(for: piece)
+                reply = body
+                code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            } catch {
+                return String(localized: "Couldn't reach printer on Wi-Fi (\(ip)): \(error.localizedDescription)")
+            }
+            if code == 401 {
+                throw LanPrinterError.message(accessCodeRejectedMessage)
+            }
+            // The printer reports a damaged upload with HTTP 200, too.
+            let json = try? JSONSerialization.jsonObject(with: reply) as? [String: Any]
+            let accepted = (ModelBrowserHTTP.intValue(json?["error_code"]) ?? 0) == 0
+            if !(200...299).contains(code) || !accepted {
+                let body = String(decoding: reply, as: UTF8.self).prefix(180)
+                let message = String(localized: "CC2 upload failed (HTTP \(code)): \(String(body))")
+                // 408: more than 5 seconds went by between two pieces. 429: too many unfinished uploads.
+                if (400...499).contains(code), code != 408, code != 429 {
+                    throw LanPrinterError.message(message)
+                }
+                return message
+            }
+            let pct = Int(Double(end) * 100.0 / Double(data.count))
+            onStatus?(String(localized: "Uploading G-code… \(pct)%"))
+        }
+        return nil
     }
 
     private static func startPrintCC2(
