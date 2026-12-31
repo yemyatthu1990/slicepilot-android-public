@@ -27,16 +27,16 @@ private final class PrintNotificationDelegateProxy: NSObject, UNUserNotification
         self.resultId = resultId
     }
 
+    /// C++ interop imports the options as `Int`. The selector turns a mismatch into an error; without it Swift only
+    /// warns, and iOS drops "Print completed" while the app is open.
+    @objc(userNotificationCenter:willPresentNotification:withCompletionHandler:)
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
-        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+        withCompletionHandler completionHandler: @escaping @Sendable (Int) -> Void
     ) {
-        if notification.request.identifier == resultId {
-            completionHandler([.banner, .sound, .list])
-        } else {
-            completionHandler([.list])
-        }
+        let options: UNNotificationPresentationOptions = notification.request.identifier == resultId ? [.banner, .sound, .list] : []
+        completionHandler(Int(options.rawValue))
     }
 
     func userNotificationCenter(

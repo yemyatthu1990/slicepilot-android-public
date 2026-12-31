@@ -182,6 +182,8 @@ public final class PrinterViewModel: ObservableObject {
         stopCamera(force: true)
         stopActiveMonitor()
         remainingTimeEstimator.reset()
+        // The print goes on, but is no longer followed: without this the other printer being idle reads as "Print completed".
+        printNotifications.reset(clearDelivered: true)
         if printer.id != "demo-cc2" { demoMode = false }
         selectedPrinter = printer
         printStatus = nil
@@ -1383,6 +1385,7 @@ public final class PrinterViewModel: ObservableObject {
         stopCamera(force: true)
         stopActiveMonitor()
         remainingTimeEstimator.reset()
+        printNotifications.reset(clearDelivered: true)
         let demo = ConnectedPrinter(
             id: "demo-cc2",
             name: "Centauri Carbon 2 (Demo)",
