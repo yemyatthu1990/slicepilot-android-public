@@ -1385,8 +1385,14 @@ public enum LanPrinterClient {
         public let streamURLs: [String]
         public let snapshotURLs: [String]
         public let needsSnapmakerWake: Bool
+        /// Tried after the streams: a Creality printer such as the SPARKX i7 has Moonraker open but
+        /// lists no webcam in it.
+        public let webRtcURL: String?
 
-        public init(streamURLs: [String], snapshotURLs: [String], needsSnapmakerWake: Bool = false) {
+        public init(
+            streamURLs: [String], snapshotURLs: [String], needsSnapmakerWake: Bool = false, webRtcURL: String? = nil
+        ) {
+            self.webRtcURL = webRtcURL
             self.streamURLs = streamURLs
             self.snapshotURLs = snapshotURLs
             self.needsSnapmakerWake = needsSnapmakerWake
@@ -1581,7 +1587,9 @@ public enum LanPrinterClient {
             appendUnique(&snapshots, snapmakerMonitorURLs)
         }
 
-        return MoonrakerCameraPlan(streamURLs: streams, snapshotURLs: snapshots, needsSnapmakerWake: needsWake)
+        return MoonrakerCameraPlan(
+            streamURLs: streams, snapshotURLs: snapshots, needsSnapmakerWake: needsWake,
+            webRtcURL: (cams ?? []).isEmpty && !isSnapmakerU1 ? WebRtcCamera.url(host: cleanHost) : nil)
     }
 
     /// Queries Moonraker `/server/webcams/list` and `/printer/objects/list` and builds the full

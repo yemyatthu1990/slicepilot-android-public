@@ -271,8 +271,32 @@ public enum PrinterProfileMatcher {
         return []
     }
 
+    /// The codes Creality OS reports instead of a model name (`"model":"F022"`), as OrcaSlicer maps them.
+    private static let crealityModelCodes: [String: String] = [
+        "F001": "Ender-3 V3",
+        "F002": "Ender-3 V3 Plus",
+        "F003": "CR-10 SE",
+        "F004": "Ender-5 Max",
+        "F005": "Ender-3 V3 KE",
+        "F008": "K2 Plus",
+        "F012": "K2 Pro",
+        "F016": "K2 SE",
+        "F021": "K2",
+        "F022": "SPARKX i7",
+    ]
+
+    /// `F022` -> `SPARKX i7`; anything that is not a known code comes back unchanged.
+    public static func crealityModelName(_ model: String) -> String {
+        crealityModelCodes[model.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()] ?? model
+    }
+
     private static func canonicalizeAlias(_ raw: String) -> String {
         let norm = normalizeText(raw)
+        if let name = crealityModelCodes[norm.uppercased()] { return "Creality \(name)" }
+        // The i7's host name: `i7-` and four characters of its serial number.
+        if norm.range(of: "^(creality )?i7 [0-9a-z]{4}$", options: .regularExpression) != nil {
+            return "Creality SPARKX i7"
+        }
         switch norm {
         case "cc2", "elegoo cc2", "ecc2": return "Elegoo Centauri Carbon 2"
         case "cc1", "cc", "elegoo cc", "ecc": return "Elegoo Centauri Carbon"

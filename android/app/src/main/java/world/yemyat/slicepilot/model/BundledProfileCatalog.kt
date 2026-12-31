@@ -30,6 +30,10 @@ object BundledProfileCatalog {
         val originY: Float = minY,
         /** The slicer preset the maker starts with. */
         val defaultProcess: String? = null,
+        /** The filament preset the maker starts with. */
+        val defaultFilament: String? = null,
+        /** The first nozzle, `0.4`: an imported profile's name need not say. */
+        val nozzle: String? = null,
     ) {
         val volume: Triple<Float, Float, Float>?
             get() =
@@ -43,38 +47,72 @@ object BundledProfileCatalog {
     @Volatile
     private var cachedMetadata: Map<String, MachineMetadata>? = null
 
+    /** The machines of [ImportedProfiles], which are no assets. */
+    @Volatile
+    var importedMachines: Map<String, MachineMetadata> = emptyMap()
+
+    /** The filaments of [ImportedProfiles]. */
+    @Volatile
+    var importedFilaments: Set<String> = emptySet()
+
+    private fun metadata(
+        context: Context,
+        profileName: String,
+    ): MachineMetadata? = normalizeKey(profileName).let { importedMachines[it] ?: loadMetadata(context)[it] }
+
+    /** The nozzle of an imported machine; the bundled ones have it in their name. */
+    fun importedNozzleFor(profileName: String): String? = importedMachines[normalizeKey(profileName)]?.nozzle
+
     fun printVolumeFor(
         context: Context,
         profileName: String,
     ): Triple<Float, Float, Float>? {
         if (profileName.isBlank()) return null
-        return loadMetadata(context)[normalizeKey(profileName)]?.volume
+        return metadata(context, profileName)?.volume
     }
 
     fun bedOriginFor(
         context: Context,
         profileName: String,
     ): Pair<Float, Float> =
-        loadMetadata(context)[normalizeKey(profileName)]?.let { Pair(it.originX, it.originY) } ?: Pair(0f, 0f)
+        metadata(context, profileName)?.let { Pair(it.originX, it.originY) } ?: Pair(0f, 0f)
 
     fun extruderCountFor(
         context: Context,
         profileName: String,
     ): Int {
         if (profileName.isBlank()) return 1
-        return loadMetadata(context)[normalizeKey(profileName)]?.extruderCount ?: 1
+        return metadata(context, profileName)?.extruderCount ?: 1
     }
 
     fun defaultProcessFor(
         context: Context,
         profileName: String,
-    ): String? = loadMetadata(context)[normalizeKey(profileName)]?.defaultProcess
+    ): String? = metadata(context, profileName)?.defaultProcess
+
+    /** [filaments] with the one to start with in front (many printers don't say what is loaded), then the user's own. */
+    fun withDefaultFirst(
+        context: Context,
+        profileName: String,
+        filaments: List<String>,
+    ): List<String> = withDefaultFirst(metadata(context, profileName)?.defaultFilament, filaments, importedFilaments)
+
+    internal fun withDefaultFirst(
+        makerDefault: String?,
+        filaments: List<String>,
+        imported: Set<String> = emptySet(),
+    ): List<String> {
+        val first =
+            makerDefault?.takeIf { it in filaments }
+                ?: filaments.firstOrNull { it.startsWith("Generic PLA @") }
+        return listOfNotNull(first) + (filaments - setOfNotNull(first)).sortedBy { it !in imported }
+    }
 
     /** Null for several nozzles, for machines whose filament is changed by hand, and for Bambu's. */
     fun toolGcodeFor(
         context: Context,
         profileName: String,
-    ): ToolGcode? = loadMetadata(context)[normalizeKey(profileName)]?.toolGcode
+    ): ToolGcode? = metadata(context, profileName)?.toolGcode
 
     private fun loadMetadata(context: Context): Map<String, MachineMetadata> {
         cachedMetadata?.let { return it }
@@ -212,6 +250,8 @@ object BundledProfileCatalog {
                     originX = if (hasBounds) minX - nozzleOffset[0] else 0f,
                     originY = if (hasBounds) minY - nozzleOffset[1] else 0f,
                     defaultProcess = resolveOpt(name, "default_print_profile") as? String,
+                    defaultFilament = (resolveOpt(name, "default_filament_profile") as? org.json.JSONArray)?.optString(0),
+                    nozzle = nozzles?.optString(0)?.takeIf { it.isNotBlank() },
                 )
         }
         return out

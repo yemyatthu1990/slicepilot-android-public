@@ -61,6 +61,7 @@ public final class PrinterViewModel: ObservableObject {
     public let cloudMqtt: CloudMqttManager
     public let cloudRtm: CloudRtmManager
     private let cloudRtc: CloudRtcCamera
+    private let webRtcCamera: WebRtcCamera
     public let bambuCloud: BambuCloudClient
     public let bambuCloudMqtt: BambuCloudMqttManager
     public let bambuCloudPrint: BambuCloudPrintManager
@@ -152,6 +153,7 @@ public final class PrinterViewModel: ObservableObject {
         self.cloudMqtt = CloudMqttManager()
         self.cloudRtm = CloudRtmManager(cloud: cloudClient)
         self.cloudRtc = CloudRtcCamera()
+        self.webRtcCamera = WebRtcCamera()
         self.bambuCloud = bambuCloud
         self.bambuCloudMqtt = BambuCloudMqttManager()
         self.bambuCloudPrint = BambuCloudPrintManager(cloud: bambuCloud)
@@ -1363,7 +1365,7 @@ public final class PrinterViewModel: ObservableObject {
 
             case .crealityWs:
                 onStatus?(String(localized: "Uploading G-code to Creality OS…"))
-                try await CrealityLanMonitor.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, timelapse: recordTimelapse)
+                try await CrealityLanMonitor.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, slots: slots, timelapse: recordTimelapse)
                 justStartedPrintUntil = Date().addingTimeInterval(30)
                 remainingTimeEstimator.reset(filename: gcodeURL.lastPathComponent, estimatedSeconds: estimatedSeconds)
                 activeLanMonitor?.resetForNewPrint(filename: gcodeURL.lastPathComponent, totalLayers: totalLayers, estimatedSeconds: estimatedSeconds)
@@ -2088,7 +2090,10 @@ public final class PrinterViewModel: ObservableObject {
                     }
                     await self.runSingleLanStream(url: streamURL, apiKey: "", gen: gen)
                     return
-                case .octoprint, .flashforge, .crealityWs, .bambuLan:
+                case .crealityWs:
+                    await self.runCrealityCameraLoop(printer: printer, monitor: monitor as? CrealityLanMonitor, gen: gen)
+                    return
+                case .octoprint, .flashforge, .bambuLan:
                     let streamURL = monitor?.cameraStreamURL ?? (printer.lanProtocol == .bambuLan ? "bambu6000://\(ip):6000" : "http://\(ip):8080/?action=stream")
                     let key = monitor?.cameraApiKey ?? printer.apiKey
                     await self.runSingleLanStream(url: streamURL, apiKey: key, gen: gen)
@@ -2178,6 +2183,7 @@ public final class PrinterViewModel: ObservableObject {
         for u in plan.streamURLs where seen.insert(u).inserted {
             targets.append((u, LanPrinterClient.isSnapshotLikeCameraURL(u)))
         }
+        if let webRtc = plan.webRtcURL { targets.append((webRtc, false)) }
         for u in plan.snapshotURLs where seen.insert(u).inserted {
             targets.append((u, true))
         }
@@ -2188,7 +2194,22 @@ public final class PrinterViewModel: ObservableObject {
         if plan.needsSnapmakerWake {
             startSnapmakerWakeHeartbeatIfNeeded(printer: printer, gen: gen)
         }
+        await runCameraTargets(targets, printer: printer, gen: gen)
+    }
 
+    /// The SPARKX i7 and the K2 family have a WebRTC camera, the K1 line an MJPEG one.
+    private func runCrealityCameraLoop(printer: ConnectedPrinter, monitor: CrealityLanMonitor?, gen: Int) async {
+        guard let ip = printer.ip, !ip.isEmpty else { return }
+        let webRtcFirst = await monitor?.awaitCameraIsWebRTC(timeout: 1.5) ?? false
+        guard !Task.isCancelled, cameraGen == gen, cameraOn else { return }
+        let mjpeg = ["http://\(ip):8080/?action=stream", "http://\(ip):8080/stream", "http://\(ip)/webcam/?action=stream"]
+        let webRtc = WebRtcCamera.url(host: ip)
+        let urls = webRtcFirst ? [webRtc] + mjpeg : mjpeg + [webRtc]
+        await runCameraTargets(urls.map { ($0, false) }, printer: printer, gen: gen)
+    }
+
+    /// Tries each address in turn, twice, and stays with the first that shows a picture.
+    private func runCameraTargets(_ targets: [(url: String, isSnapshot: Bool)], printer: ConnectedPrinter, gen: Int) async {
         var lastError: String = String(localized: "Couldn't load camera stream.")
         var snapmakerMonitorWarmupRetries = 0
         var targetIndex = 0
@@ -2210,8 +2231,27 @@ public final class PrinterViewModel: ObservableObject {
 
             var attemptFrames = 0
             var attemptError: Error? = nil
+            let isWebRtc = WebRtcCamera.isWebRtcURL(target.url)
             do {
-                let stream: AsyncThrowingStream<Data, Error> = target.isSnapshot
+                if isWebRtc {
+                    try await webRtcCamera.play(
+                        url: target.url,
+                        onView: { [weak self] view in
+                            guard let self, self.cameraGen == gen else { return }
+                            self.cameraVideoReady = false
+                            self.cameraRtcView = view
+                        },
+                        onPlaying: { [weak self] in
+                            guard let self, self.cameraGen == gen else { return }
+                            attemptFrames += 1
+                            self.cameraVideoReady = true
+                            self.cameraError = nil
+                        }
+                    )
+                }
+                let stream: AsyncThrowingStream<Data, Error> = isWebRtc
+                    ? AsyncThrowingStream { $0.finish() }
+                    : target.isSnapshot
                     ? CameraStreamClient.snapshotFrames(
                         from: target.url,
                         intervalMs: LanPrinterClient.isSnapmakerMonitorURL(target.url) ? 1000 : 500,
@@ -2231,10 +2271,18 @@ public final class PrinterViewModel: ObservableObject {
                 }
             } catch {
                 attemptError = error
-                lastError = error.localizedDescription
+                // Port 8000 is a guess on most printers: its refusal must not replace the answer an
+                // address that does exist gave.
+                var refused = false
+                if case .connectionFailed = error as? CameraStreamError { refused = true }
+                if !(isWebRtc && refused && targetIndex > 0) { lastError = error.localizedDescription }
             }
 
             if Task.isCancelled || cameraGen != gen || !cameraOn { return }
+            if isWebRtc {
+                cameraRtcView = nil
+                cameraVideoReady = false
+            }
 
             if attemptFrames > 0 {
                 // Working target dropped mid-stream; retry the same target briefly.
@@ -2402,16 +2450,14 @@ public final class PrinterViewModel: ObservableObject {
         if let monitor = activeLanMonitor, monitor.cameraNeedsArm {
             monitor.setCamera(enable: false)
         }
-        if cameraRtcView != nil || wasCloudSerial != nil {
+        if let serial = wasCloudSerial {
             cloudRtc.stop()
-            if let serial = wasCloudSerial {
-                var stopMap: [String: Any] = ["action": "stop"]
-                if let uid = wasCloudUid { stopMap["client_rtc_uid"] = uid }
-                let stopPayload = Self.encodeJSON(stopMap)
-                let rtm = cloudRtm
-                Task {
-                    _ = await rtm.publishRaw(serial: serial, payloadJSON: stopPayload)
-                }
+            var stopMap: [String: Any] = ["action": "stop"]
+            if let uid = wasCloudUid { stopMap["client_rtc_uid"] = uid }
+            let stopPayload = Self.encodeJSON(stopMap)
+            let rtm = cloudRtm
+            Task {
+                _ = await rtm.publishRaw(serial: serial, payloadJSON: stopPayload)
             }
         }
         cameraFrameData = nil
@@ -2458,6 +2504,20 @@ public final class PrinterViewModel: ObservableObject {
                 onSaved?(nil)
                 return nil
             }
+        }
+
+        if cameraRtcView != nil && cameraVideoReady && cloudCameraSerial == nil {
+            Task {
+                guard let data = await webRtcCamera.capture(),
+                      (try? data.write(to: dest, options: .atomic)) != nil
+                else {
+                    onSaved?(nil)
+                    return
+                }
+                capturedPhotoCount = Self.countSavedPhotos()
+                onSaved?(dest)
+            }
+            return dest
         }
 
         if cameraRtcView != nil && cameraVideoReady {

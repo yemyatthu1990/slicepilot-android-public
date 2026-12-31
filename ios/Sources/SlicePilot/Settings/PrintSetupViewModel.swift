@@ -68,6 +68,10 @@ final class PrintSetupViewModel: ObservableObject {
 
     /// `NativeLib.nativeGetPrinters()` - every machine profile the engine knows.
     @Published private(set) var printerProfiles: [String]
+    /// The OrcaSlicer profiles the user added.
+    @Published private(set) var importedProfiles: [ImportedProfiles.Item]
+    @Published private(set) var importingProfiles = false
+    @Published var profileImportResult: ImportedProfiles.ImportResult?
     /// `setupProcessOptions()` - `NativeLib.nativeGetCompatibleProcesses()`.
     @Published private(set) var processProfiles: [String]
     /// `NativeLib.nativeGetCompatibleFilaments()` for the selected printer.
@@ -247,6 +251,9 @@ final class PrintSetupViewModel: ObservableObject {
         let defaults = UserDefaults.standard
         let allPrinters = Self.stringArray(fromJSON: SliceEngine.printers())
         printerProfiles = allPrinters
+        let imported = SliceEngine.importedPresets()
+        Self.importedMachines = Self.parseMachines(ImportedProfiles.machines(fromJSON: imported))
+        importedProfiles = ImportedProfiles.items(fromJSON: imported)
         setupQuality = defaults.string(forKey: Prefs.quality) ?? "Standard"
         setupProcess = defaults.string(forKey: Prefs.process)
         setupPlate = Self.ownPlate
@@ -399,7 +406,7 @@ final class PrintSetupViewModel: ObservableObject {
         guard let selected = printerVM.selectedPrinter,
               let filament = printerVM.filament(for: selected)
         else {
-            return compatible.map { MaterialOption(label: Self.friendly($0), profile: $0, colorHex: nil) }
+            return allMaterials
         }
         let realTrays = filament.trays
         if !realTrays.isEmpty {
@@ -429,7 +436,20 @@ final class PrintSetupViewModel: ObservableObject {
                 return [MaterialOption(label: name, profile: profile, colorHex: filament.colorHex, spoolType: name)]
             }
         }
-        return compatible.map { MaterialOption(label: Self.friendly($0), profile: $0, colorHex: nil) }
+        return allMaterials
+    }
+
+    /// Every filament of the printer with the one to start with in front (many printers don't say what is
+    /// loaded), then the user's own (`BundledProfileCatalog.withDefaultFirst`).
+    private var allMaterials: [MaterialOption] {
+        let imported = Set(importedProfiles.filter { $0.kind == .filament }.map(\.name))
+        var names = filamentProfiles.filter(imported.contains) + filamentProfiles.filter { !imported.contains($0) }
+        let makerDefault = config.printer.flatMap { Self.machineMetadata(for: $0)?.defaultFilament }
+        if let first = names.firstIndex(where: { $0 == makerDefault })
+            ?? names.firstIndex(where: { $0.hasPrefix("Generic PLA @") }) {
+            names.insert(names.remove(at: first), at: 0)
+        }
+        return names.map { MaterialOption(label: Self.friendly($0), profile: $0, colorHex: nil) }
     }
 
     /// `spoolProfileKey` (AppViewModel.kt) - printer profile, canvas, tray and the spool's type.
@@ -567,7 +587,8 @@ final class PrintSetupViewModel: ObservableObject {
         let saved = UserDefaults.standard.string(forKey: prefKey)
             .flatMap { printerProfiles.contains($0) ? $0 : nil }
         let resolved: String?
-        if let saved, !preferNozzle {
+        if let saved,
+           !preferNozzle || Self.importedMachines[Self.normalizeProfileName(saved)]?.nozzle == selectedNozzle {
             resolved = saved
         } else {
             resolved = PrinterProfileMatcher.findProfile(
@@ -657,6 +678,90 @@ final class PrintSetupViewModel: ObservableObject {
 
     /// `setSetupPrinter(profile)` - select natively, remember per connected printer, sync nozzle
     /// diameter, and refresh compatible processes/filaments for the new machine.
+    /// Adds the presets in `urls`: `.json` files and the bundles OrcaSlicer exports (`importProfiles` in AppViewModel.kt).
+    func importProfiles(from urls: [URL]) {
+        guard !urls.isEmpty, SliceEngine.isLoaded, !importingProfiles else { return }
+        importingProfiles = true
+        Task {
+            var result = await Task.detached(priority: .userInitiated) { Self.importFiles(urls) }.value
+            importingProfiles = false
+            refreshImportedProfiles()
+            // One printer: that is what they want to slice for. A bundle with every nozzle size is their pick.
+            let printers = result.imported.filter { $0.kind == .printer }
+            if printers.count == 1 {
+                setSetupPrinter(printers[0].name)
+            } else if let current = config.printer, !result.imported.isEmpty {
+                // The same name again brings new settings, and the lists of the current printer can have grown.
+                setSetupPrinter(current, persistForPrinter: false)
+            }
+            result.imported.sort { $0.id < $1.id }
+            profileImportResult = result
+        }
+    }
+
+    nonisolated private static func importFiles(_ urls: [URL]) -> ImportedProfiles.ImportResult {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("profile_import", isDirectory: true)
+        try? fm.removeItem(at: folder)
+        defer { try? fm.removeItem(at: folder) }
+        var unread: [ImportedProfiles.Skipped] = []
+        var paths: [String] = []
+        for (index, url) in urls.enumerated() {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            // A folder each: two picks can have the same name.
+            let dir = folder.appendingPathComponent(String(index), isDirectory: true)
+            let name = url.lastPathComponent.replacingOccurrences(of: "\n", with: " ")
+            let copy = dir.appendingPathComponent(name)
+            do {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                try fm.copyItem(at: url, to: copy)
+                paths.append(copy.path)
+            } catch {
+                unread.append(ImportedProfiles.Skipped(name: name, reason: .unreadable))
+            }
+        }
+        var result = ImportedProfiles.result(fromJSON: SliceEngine.importPresets(paths))
+        result.skipped = unread + result.skipped
+        return result
+    }
+
+    private func refreshImportedProfiles() {
+        let imported = SliceEngine.importedPresets()
+        Self.importedMachines = Self.parseMachines(ImportedProfiles.machines(fromJSON: imported))
+        importedProfiles = ImportedProfiles.items(fromJSON: imported)
+        printerProfiles = Self.stringArray(fromJSON: SliceEngine.printers())
+        printerOptionsMemo = nil
+        nozzleSizesMemo = nil
+    }
+
+    func deleteImportedProfile(_ item: ImportedProfiles.Item) {
+        guard SliceEngine.deleteImportedPreset(item) else { return }
+        refreshImportedProfiles()
+        guard item.kind == .printer, config.printer == item.name else {
+            if let current = config.printer { setSetupPrinter(current, persistForPrinter: false) }
+            return
+        }
+        let connected = printerVM.selectedPrinter
+        let next = PrinterProfileMatcher.findProfile(
+            model: connected?.model ?? "",
+            nozzle: selectedNozzle,
+            catalog: printerProfiles,
+            name: connected?.name ?? "",
+            currentProfile: connected == nil ? defaultProfile : nil,
+            isKlipperProtocol: connected?.localProtocol == .moonraker,
+            isOctoPrintProtocol: connected?.lanProtocol == .octoprint
+        )
+        if let next { setSetupPrinter(next) }
+    }
+
+    /// What the app starts with when no printer was ever picked.
+    private var defaultProfile: String? {
+        printerProfiles.first {
+            $0.localizedCaseInsensitiveContains("Centauri Carbon 2") && $0.contains("0.4") && !$0.contains("+")
+        }
+    }
+
     func setSetupPrinter(_ profile: String, persistForPrinter: Bool = true) {
         guard SliceEngine.selectPrinter(profile) else { return }
         home.slicerProfile = profile
@@ -671,7 +776,8 @@ final class PrintSetupViewModel: ObservableObject {
         if let currentProc = setupProcess, !processProfiles.contains(currentProc) {
             setSetupProcess(nil)
         }
-        if let nozzle = PrinterProfileMatcher.extractNozzleSize(profile) ?? Self.nozzleDiameter(in: profile),
+        if let nozzle = Self.importedMachines[Self.normalizeProfileName(profile)]?.nozzle
+            ?? PrinterProfileMatcher.extractNozzleSize(profile) ?? Self.nozzleDiameter(in: profile),
            nozzle != selectedNozzle {
             selectedNozzle = nozzle
             UserDefaults.standard.set(nozzle, forKey: Prefs.nozzle)
@@ -700,7 +806,9 @@ final class PrintSetupViewModel: ObservableObject {
     func amsCapablePrinter() -> Bool {
         if printerVM.demoMode { return true }
         guard let selected = printerVM.selectedPrinter else { return false }
-        return printerVM.filament(for: selected) != nil
+        guard let filament = printerVM.filament(for: selected) else { return false }
+        // A Creality printer without a filament unit reports one spool, the one on its holder.
+        return selected.localProtocol != .crealityWs || filament.trays.count > 1
     }
 
     /// `supportMaterialAvailable()` (AppViewModel.kt:3204) - true when the current printer can print
@@ -2131,9 +2239,13 @@ final class PrintSetupViewModel: ObservableObject {
     private struct BundledMachineMetadata: Sendable {
         let volume: PrintVolume?
         let extruderCount: Int
+        /// The first nozzle, `0.4`: an imported profile's name need not say.
+        var nozzle: String?
         var toolGcode: CosmosGcodeOverrides.ToolGcode?
         /// The slicer preset the maker starts with.
         var defaultProcess: String?
+        /// The filament preset the maker starts with.
+        var defaultFilament: String?
     }
 
     private static let bundledMachineMetadata: [String: BundledMachineMetadata] = {
@@ -2163,102 +2275,118 @@ final class PrintSetupViewModel: ObservableObject {
                       let name = obj["name"] as? String else { continue }
                 rawByName[name] = obj
             }
-
-            func resolve(_ name: String, key: String, depth: Int = 0) -> Any? {
-                guard depth < 12, let obj = rawByName[name] else { return nil }
-                if let val = obj[key] { return val }
-                if let parent = obj["inherits"] as? String {
-                    return resolve(parent, key: key, depth: depth + 1)
-                }
-                return nil
-            }
-
-            for (name, obj) in rawByName {
-                var volume: PrintVolume? = nil
-                // A list of corners, or all of them in one text.
-                let area = resolve(name, key: "printable_area")
-                if let area = (area as? [String]) ?? (area as? String)?.components(separatedBy: ","), !area.isEmpty {
-                    var minX: Float = .greatestFiniteMagnitude
-                    var minY: Float = .greatestFiniteMagnitude
-                    var maxX: Float = -.greatestFiniteMagnitude
-                    var maxY: Float = -.greatestFiniteMagnitude
-                    for pt in area {
-                        let parts = pt.split(whereSeparator: { $0 == "x" || $0 == "X" })
-                        if parts.count == 2,
-                           let x = Float(parts[0].trimmingCharacters(in: .whitespaces)),
-                           let y = Float(parts[1].trimmingCharacters(in: .whitespaces)) {
-                            minX = min(minX, x)
-                            maxX = max(maxX, x)
-                            minY = min(minY, y)
-                            maxY = max(maxY, y)
-                        }
-                    }
-                    let hStr = (resolve(name, key: "printable_height") as? String)
-                        ?? (resolve(name, key: "printable_height") as? NSNumber)?.stringValue
-                        ?? "256"
-                    let maxZ = Float(hStr) ?? 256
-                    if maxX > minX && maxY > minY && maxZ > 0 {
-                        let offset = (resolve(name, key: "extruder_offset") as? [String])?.first?
-                            .split(whereSeparator: { $0 == "x" || $0 == "X" })
-                            .compactMap { Float($0.trimmingCharacters(in: .whitespaces)) } ?? []
-                        volume = PrintVolume(
-                            width: maxX - minX,
-                            depth: maxY - minY,
-                            height: maxZ,
-                            originX: minX - (offset.count == 2 ? offset[0] : 0),
-                            originY: minY - (offset.count == 2 ? offset[1] : 0)
-                        )
-                    }
-                }
-
-                let singleMulti =
-                    "\(resolve(name, key: "single_extruder_multi_material") ?? "")" == "1"
-                        || "\(resolve(name, key: "support_mms") ?? "")" == "1"
-                let nozzleCount = (resolve(name, key: "nozzle_diameter") as? [Any])?.count ?? 1
-                let extruders: Int
-                if nozzleCount > 1 {
-                    extruders = nozzleCount
-                } else if singleMulti {
-                    extruders = 4
-                } else {
-                    extruders = 1
-                }
-
-                // Bambu's machines `include` their G-code from template files, which isn't followed here.
-                var toolGcode: CosmosGcodeOverrides.ToolGcode?
-                if obj["instantiation"] as? String == "true", resolve(name, key: "include") == nil, nozzleCount == 1,
-                   "\(resolve(name, key: "manual_filament_change") ?? "")" != "1",
-                   let start = resolve(name, key: "machine_start_gcode") as? String,
-                   let change = (resolve(name, key: "change_filament_gcode") ?? "") as? String {
-                    toolGcode = CosmosGcodeOverrides.ToolGcode(start: start, change: change)
-                }
-                result[normalizeProfileName(name)] =
-                    BundledMachineMetadata(
-                        volume: volume,
-                        extruderCount: extruders,
-                        toolGcode: toolGcode,
-                        defaultProcess: resolve(name, key: "default_print_profile") as? String
-                    )
-            }
+            result.merge(parseMachines(rawByName)) { _, new in new }
         }
         return result
     }()
 
+    /// The machines of the profiles the user imported, which are not in the app's bundle.
+    private static var importedMachines: [String: BundledMachineMetadata] = [:]
+
+    private static func machineMetadata(for profile: String) -> BundledMachineMetadata? {
+        let key = normalizeProfileName(profile)
+        return importedMachines[key] ?? bundledMachineMetadata[key]
+    }
+
+    /// One vendor's machine profiles by name, `inherits` followed within them.
+    nonisolated private static func parseMachines(_ rawByName: [String: [String: Any]]) -> [String: BundledMachineMetadata] {
+        var result: [String: BundledMachineMetadata] = [:]
+        func resolve(_ name: String, key: String, depth: Int = 0) -> Any? {
+            guard depth < 12, let obj = rawByName[name] else { return nil }
+            if let val = obj[key] { return val }
+            if let parent = obj["inherits"] as? String {
+                return resolve(parent, key: key, depth: depth + 1)
+            }
+            return nil
+        }
+
+        for (name, obj) in rawByName {
+            var volume: PrintVolume? = nil
+            // A list of corners, or all of them in one text.
+            let area = resolve(name, key: "printable_area")
+            if let area = (area as? [String]) ?? (area as? String)?.components(separatedBy: ","), !area.isEmpty {
+                var minX: Float = .greatestFiniteMagnitude
+                var minY: Float = .greatestFiniteMagnitude
+                var maxX: Float = -.greatestFiniteMagnitude
+                var maxY: Float = -.greatestFiniteMagnitude
+                for pt in area {
+                    let parts = pt.split(whereSeparator: { $0 == "x" || $0 == "X" })
+                    if parts.count == 2,
+                       let x = Float(parts[0].trimmingCharacters(in: .whitespaces)),
+                       let y = Float(parts[1].trimmingCharacters(in: .whitespaces)) {
+                        minX = min(minX, x)
+                        maxX = max(maxX, x)
+                        minY = min(minY, y)
+                        maxY = max(maxY, y)
+                    }
+                }
+                let hStr = (resolve(name, key: "printable_height") as? String)
+                    ?? (resolve(name, key: "printable_height") as? NSNumber)?.stringValue
+                    ?? "256"
+                let maxZ = Float(hStr) ?? 256
+                if maxX > minX && maxY > minY && maxZ > 0 {
+                    let offset = (resolve(name, key: "extruder_offset") as? [String])?.first?
+                        .split(whereSeparator: { $0 == "x" || $0 == "X" })
+                        .compactMap { Float($0.trimmingCharacters(in: .whitespaces)) } ?? []
+                    volume = PrintVolume(
+                        width: maxX - minX,
+                        depth: maxY - minY,
+                        height: maxZ,
+                        originX: minX - (offset.count == 2 ? offset[0] : 0),
+                        originY: minY - (offset.count == 2 ? offset[1] : 0)
+                    )
+                }
+            }
+
+            let singleMulti =
+                "\(resolve(name, key: "single_extruder_multi_material") ?? "")" == "1"
+                    || "\(resolve(name, key: "support_mms") ?? "")" == "1"
+            let nozzleCount = (resolve(name, key: "nozzle_diameter") as? [Any])?.count ?? 1
+            let extruders: Int
+            if nozzleCount > 1 {
+                extruders = nozzleCount
+            } else if singleMulti {
+                extruders = 4
+            } else {
+                extruders = 1
+            }
+
+            // Bambu's machines `include` their G-code from template files, which isn't followed here.
+            var toolGcode: CosmosGcodeOverrides.ToolGcode?
+            if obj["instantiation"] as? String == "true", resolve(name, key: "include") == nil, nozzleCount == 1,
+               "\(resolve(name, key: "manual_filament_change") ?? "")" != "1",
+               let start = resolve(name, key: "machine_start_gcode") as? String,
+               let change = (resolve(name, key: "change_filament_gcode") ?? "") as? String {
+                toolGcode = CosmosGcodeOverrides.ToolGcode(start: start, change: change)
+            }
+            result[normalizeProfileName(name)] =
+                BundledMachineMetadata(
+                    volume: volume,
+                    extruderCount: extruders,
+                    nozzle: (resolve(name, key: "nozzle_diameter") as? [Any])?.first.map { "\($0)" },
+                    toolGcode: toolGcode,
+                    defaultProcess: resolve(name, key: "default_print_profile") as? String,
+                    defaultFilament: (resolve(name, key: "default_filament_profile") as? [String])?.first
+                )
+        }
+        return result
+    }
+
     /// Reads the bundled machine JSON across all vendors (with inheritance resolution) and falls
     /// back to 256×256×256 in callers when unknown.
     static func printVolume(for profile: String) -> PrintVolume? {
-        bundledMachineMetadata[Self.normalizeProfileName(profile)]?.volume
+        machineMetadata(for: profile)?.volume
     }
 
     static func defaultProcess(for profile: String) -> String? {
-        bundledMachineMetadata[Self.normalizeProfileName(profile)]?.defaultProcess
+        machineMetadata(for: profile)?.defaultProcess
     }
 
     /// Extruder / multi-material count from bundled machine metadata (e.g. 4 for Snapmaker U1 /
     /// Centauri Carbon 2 / AMS, 5 for Prusa XL 5T), with string fallback when metadata is absent.
     static func extruderCount(for profile: String) -> Int {
         let key = Self.normalizeProfileName(profile)
-        if let meta = bundledMachineMetadata[key], meta.extruderCount > 1 {
+        if let meta = machineMetadata(for: profile), meta.extruderCount > 1 {
             return meta.extruderCount
         }
         if key.contains("+") || key.contains("carbon 2") || key.contains("cc2") {
@@ -2441,7 +2569,7 @@ final class PrintSetupViewModel: ObservableObject {
             // Another printer that reports its spools gets the picked slots in its own G-code. Nil for
             // several nozzles, for machines whose filament is changed by hand, and for Bambu's.
             let ownGcode = hasAfc && spoolsAreInGcode
-                ? Self.bundledMachineMetadata[Self.normalizeProfileName(printerName)]?.toolGcode
+                ? Self.machineMetadata(for: printerName)?.toolGcode
                 : nil
             let filamentCount = multiColourActive ? multiAssignments.count : (dualSupport ? 2 : 1)
             let slots = (hasAfc || multiColourActive || dualSupport) ? activePrintSlots(filamentCount: filamentCount, supportsUseTool1: dualSupport) : []
@@ -2671,7 +2799,7 @@ final class PrintSetupViewModel: ObservableObject {
 
     // MARK: - Shared string/asset helpers
 
-    static func normalizeProfileName(_ profile: String) -> String {
+    nonisolated static func normalizeProfileName(_ profile: String) -> String {
         profile.trimmingCharacters(in: .whitespaces).lowercased()
     }
 

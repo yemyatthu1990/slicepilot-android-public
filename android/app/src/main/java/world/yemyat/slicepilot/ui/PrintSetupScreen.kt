@@ -138,7 +138,9 @@ fun PrintSetupScreen(vm: AppViewModel) {
     val timelapseRecording by vm.timelapseRecording.collectAsStateWithLifecycle()
     val timelapseCapabilities by vm.timelapseCapabilities.collectAsStateWithLifecycle()
     val spoolProfileOverrides by vm.spoolProfileOverrides.collectAsStateWithLifecycle()
-    val materials = remember(printer, filaments, config.printer, spoolProfileOverrides) { vm.printSetupMaterials() }
+    val importedProfiles by vm.importedProfiles.collectAsStateWithLifecycle()
+    val materials =
+        remember(printer, filaments, config.printer, spoolProfileOverrides, importedProfiles) { vm.printSetupMaterials() }
     val amsCapable = remember(printer, filaments, config.printer) { vm.amsCapablePrinter() }
     val reportedTrays = remember(printer, filaments) { vm.reportedPrinterTrays() }
     val multiAssignments =
@@ -157,9 +159,9 @@ fun PrintSetupScreen(vm: AppViewModel) {
     // Which machine to slice for and which slicer preset to use: the two rows Home's
     // "Configure print" sheet owned before that sheet folded into this page.
     val setupProcess by vm.setupProcess.collectAsStateWithLifecycle()
-    val printerOptions = remember(printer, config.printer) { vm.setupPrinterOptions() }
-    val allPrinterProfiles = remember(printer, config.printer) { vm.allPrinterProfiles() }
-    val processOptions = remember(config.printer) { vm.setupProcessOptions() }
+    val printerOptions = remember(printer, config.printer, importedProfiles) { vm.setupPrinterOptions() }
+    val allPrinterProfiles = remember(printer, config.printer, importedProfiles) { vm.allPrinterProfiles() }
+    val processOptions = remember(config.printer, importedProfiles) { vm.setupProcessOptions() }
     val process = setupProcess ?: vm.printSetupProcess(quality, processOptions)
 
     LaunchedEffect(materials) {
@@ -707,7 +709,9 @@ fun PrintSetupScreen(vm: AppViewModel) {
 
                     // When the printer reports its spools, the Material dropdown already lists them
                     // per tray; only pick a bare slot manually when an Elegoo LAN printer reported nothing.
-                    if (printer?.isLocal == true && !isMoonrakerPrinter && vm.lanSpools().isEmpty()) {
+                    val isCrealityPrinter =
+                        printer?.lanPrinter?.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.CREALITY_WS
+                    if (printer?.isLocal == true && !isMoonrakerPrinter && !isCrealityPrinter && vm.lanSpools().isEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                             BrandSectionLabel(stringResource(R.string.printer_spool))
                             Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
@@ -768,6 +772,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
                 // use, which is exactly what "Next: Slice" is about to do.
                 if (printerOptions.isNotEmpty() || allPrinterProfiles.isNotEmpty()) {
                     PrinterProfileSelectorRow(
+                        vm = vm,
                         label = stringResource(R.string.printer),
                         selected = config.printer,
                         recommended = printerOptions,

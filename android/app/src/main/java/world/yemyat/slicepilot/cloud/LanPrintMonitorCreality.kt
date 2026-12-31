@@ -2,6 +2,7 @@ package world.yemyat.slicepilot.cloud
 
 import world.yemyat.slicepilot.AppStrings
 import world.yemyat.slicepilot.R
+import world.yemyat.slicepilot.model.PrinterProfileMatcher
 import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -12,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,6 +59,7 @@ class LanPrintMonitorCreality : PrintMonitor {
     @Volatile private var currentPort: Int = DEFAULT_WS_PORT
     @Volatile private var detectedModel: String = ""
     @Volatile private var hasExcludeObjects: Boolean = false
+    @Volatile private var webRtcCamera: Boolean = false
 
     fun configurePort(port: Int) {
         configuredPort = if (port in 1..65535) port else DEFAULT_WS_PORT
@@ -77,6 +80,18 @@ class LanPrintMonitorCreality : PrintMonitor {
         return listOf("http://$clean:8080/stream", "http://$clean/webcam/?action=stream")
     }
 
+    override fun cameraWebRtcUrl(ip: String): String {
+        val (h, _) = LanPrintMonitorMoonraker.parseHostAndPort(ip)
+        return WebRtcCamera.url(h.ifBlank { currentHost })
+    }
+
+    override val cameraPrefersWebRtc: Boolean get() = webRtcCamera
+
+    /** The first full report says which kind of camera this is. */
+    override suspend fun awaitCameraReady(timeoutMs: Long) {
+        withTimeoutOrNull(timeoutMs) { _status.first { it?.live == true } }
+    }
+
     override suspend fun start(ip: String, serial: String, accessCode: String): Boolean =
         withContext(Dispatchers.IO) {
             val (parsedHost, parsedPort) = LanPrintMonitorMoonraker.parseHostAndPort(ip)
@@ -86,6 +101,7 @@ class LanPrintMonitorCreality : PrintMonitor {
             currentHost = parsedHost
             currentPort = parsedPort ?: configuredPort
             hasExcludeObjects = false
+            webRtcCamera = false
 
             val ok = connectOnce(currentHost, currentPort)
             if (!ok) scheduleReconnect()
@@ -188,6 +204,7 @@ class LanPrintMonitorCreality : PrintMonitor {
         }
         val model = json.optString("model", "").trim()
         if (model.isNotBlank()) detectedModel = model
+        if (json.has("webrtcSupport")) webRtcCamera = json.optInt("webrtcSupport", 0) == 1
 
         parseCfsFilament(json)?.let { _filament.value = it }
 
@@ -278,33 +295,80 @@ class LanPrintMonitorCreality : PrintMonitor {
         private const val POLL_INTERVAL_MS = 8000L
         private val SPEED_PRESETS = intArrayOf(50, 100, 150, 200)
 
-        fun parseCfsFilament(json: JSONObject): FilamentInfo? {
-            val boxs = json.optJSONArray("boxsInfo") ?: return null
-            val trays = mutableListOf<LoadedTray>()
-            for (i in 0 until boxs.length()) {
-                val box = boxs.optJSONObject(i) ?: continue
-                val boxId = box.optInt("boxId", i + 1) - 1
-                val mats = box.optJSONArray("materials") ?: box.optJSONArray("slots") ?: continue
-                for (j in 0 until mats.length()) {
-                    val m = mats.optJSONObject(j) ?: continue
+        /** A spool as the printer lists it. Box 0 is the holder on the printer itself, 1 and up are filament units. */
+        internal data class Spool(val box: Int, val slot: Int, val type: String, val color: String, val loaded: Boolean)
+
+        /**
+         * The spools in a `boxsInfo` report: `{"materialBoxs":[{"id":1,"state":1,"materials":[...]}]}`.
+         * Null when [json] has none. Older code expected a bare list of boxes, so that still works.
+         */
+        internal fun parseSpools(json: JSONObject): List<Spool>? {
+            val info = json.opt("boxsInfo")
+            val boxes = (info as? JSONObject)?.optJSONArray("materialBoxs") ?: info as? JSONArray ?: return null
+            val spools = mutableListOf<Spool>()
+            for (i in 0 until boxes.length()) {
+                val box = boxes.optJSONObject(i) ?: continue
+                val id = box.optInt("id", box.optInt("boxId", i + 1))
+                // A unit that is not plugged in keeps its old spools. The holder has no such flag to trust.
+                if (id > 0 && box.optInt("state", 1) == 0) continue
+                val materials = box.optJSONArray("materials") ?: box.optJSONArray("slots") ?: continue
+                for (j in 0 until materials.length()) {
+                    val m = materials.optJSONObject(j) ?: continue
                     val type = m.optString("type", "").ifBlank { m.optString("material", "") }.trim()
-                    val color = LanPrintManager.normalizeColorHex(m.optString("color", ""))
-                    if (type.isBlank() && color == null) continue
-                    val slotIdx = m.optInt("id", j)
-                    trays.add(
-                        LoadedTray(
-                            trayId = slotIdx,
-                            name = type.ifBlank { "PLA" },
-                            type = type.ifBlank { "PLA" },
-                            colorHex = color,
-                            canvasId = boxId.coerceAtLeast(0),
-                        ),
-                    )
+                    val color = m.optString("color", "").trim()
+                    val loaded = m.optInt("state", 1) != 0 && (type.isNotEmpty() || color.isNotEmpty())
+                    spools.add(Spool(id, m.optInt("id", j), type, color, loaded))
                 }
             }
-            if (trays.isEmpty()) return null
-            val first = trays.first()
+            return spools
+        }
+
+        /** Creality writes a colour with a digit in front: `#0ff8800`. */
+        internal fun spoolColor(raw: String): String? {
+            val hex = raw.removePrefix("#")
+            return LanPrintManager.normalizeColorHex(if (hex.length == 7) hex.drop(1) else hex)
+        }
+
+        fun parseCfsFilament(json: JSONObject): FilamentInfo? {
+            val loaded = parseSpools(json)?.filter { it.loaded } ?: return null
+            // With a filament unit connected, prints come from the unit and not from the holder.
+            val shown = loaded.filter { it.box > 0 }.ifEmpty { loaded }
+            val trays =
+                shown.map {
+                    val type = it.type.ifEmpty { "PLA" }
+                    LoadedTray(trayId = it.slot, name = type, type = type, colorHex = spoolColor(it.color), canvasId = (it.box - 1).coerceAtLeast(0))
+                }
+            val first = trays.firstOrNull() ?: return null
             return FilamentInfo(present = true, name = first.name, colorHex = first.colorHex, trays = trays)
+        }
+
+        /**
+         * What starts the uploaded file at [path]. [spools] is what the printer has now, null when it didn't say.
+         * Only a filament unit is told which spool is which; without one the holder's spool prints.
+         */
+        internal fun startCommands(path: String, slots: List<PrintSlot>, spools: List<Spool>?): List<JSONObject> {
+            val units = spools.orEmpty().filter { it.box > 0 }
+            val chosen = slots.map { s -> s to units.firstOrNull { it.box == s.canvasId + 1 && it.slot == s.trayId } }
+            val fromUnit = if (slots.size > 1) units.isNotEmpty() else chosen.singleOrNull()?.second?.loaded == true
+            if (!fromUnit) {
+                return listOf(JSONObject().put("opGcodeFile", "printprt:$path").put("enableSelfTest", 0))
+            }
+            val list = JSONArray()
+            for ((s, spool) in chosen) {
+                list.put(
+                    JSONObject()
+                        // The tool in the file, not the spool: T1A is T0, T1B is T1.
+                        .put("id", "T${s.t / 4 + 1}${"ABCD"[s.t % 4]}")
+                        .put("type", spool?.type?.ifEmpty { null } ?: "PLA")
+                        .put("color", spool?.color?.ifEmpty { null } ?: "#0ffffff")
+                        .put("boxId", s.canvasId + 1)
+                        .put("materialId", s.trayId),
+                )
+            }
+            return listOf(
+                JSONObject().put("colorMatch", JSONObject().put("path", path).put("list", list)),
+                JSONObject().put("multiColorPrint", JSONObject().put("gcode", path).put("enableSelfTest", 0)),
+            )
         }
 
         fun mergeCrealityStatus(base: PrintStatus, json: JSONObject): PrintStatus {
@@ -317,6 +381,11 @@ class LanPrintMonitorCreality : PrintMonitor {
                     4 -> PrintJobState.STOPPED
                     3 -> PrintJobState.ERROR
                     0 -> PrintJobState.IDLE
+                    // Creality OS (SPARKX, Hi, K2, K3) also says what it is on its way to.
+                    6 -> PrintJobState.PAUSING
+                    7 -> PrintJobState.STOPPING
+                    8 -> PrintJobState.RESUMING
+                    9 -> PrintJobState.PRINTING
                     else -> null
                 }
                 if (mapped != null) state = LanPrintMonitor.latchState(mapped, state)
@@ -395,7 +464,8 @@ class LanPrintMonitorCreality : PrintMonitor {
                 state = state,
                 filename = filename,
                 progress = if (state == PrintJobState.IDLE) 0 else progress,
-                currentLayer = if (state == PrintJobState.IDLE) 0 else currentLayer,
+                // The i7 counts a layer twice when it was paused at its start.
+                currentLayer = if (state == PrintJobState.IDLE) 0 else if (totalLayer > 0) minOf(currentLayer, totalLayer) else currentLayer,
                 totalLayer = totalLayer,
                 elapsedSec = if (state == PrintJobState.IDLE) 0 else elapsed,
                 remainingSec = if (state == PrintJobState.IDLE) null else remaining,
@@ -418,13 +488,23 @@ class LanPrintMonitorCreality : PrintMonitor {
             )
         }
 
+        private val UNKNOWN_CODE = Regex("F\\d{3}")
+
+        /**
+         * Where the printer keeps uploaded G-code; a print started from the wrong folder never starts.
+         * The K1, Ender and CR lines and the K2 SE use `/usr/data`, everything newer `/mnt/UDISK`
+         * (OrcaSlicer's `stores_gcode_in_usr_data`).
+         */
         internal fun defaultGcodeDir(model: String): String {
-            val m = model.uppercase()
-            return if (m.contains("K2") && !m.contains("SE") || m.contains("HI") || m.contains("K3")) {
-                "/mnt/UDISK/printer_data/gcodes"
-            } else {
-                "/usr/data/printer_data/gcodes"
-            }
+            val m = PrinterProfileMatcher.crealityModelName(model).uppercase()
+            val onUdisk =
+                m.contains("K2") && !m.contains("SE") ||
+                    m.contains("HI") ||
+                    m.contains("K3") ||
+                    m.contains("SPARKX") ||
+                    m.trim() == "I7" ||
+                    UNKNOWN_CODE.matches(m.trim())
+            return if (onUdisk) "/mnt/UDISK/printer_data/gcodes" else "/usr/data/printer_data/gcodes"
         }
 
         suspend fun probe(rawHost: String): CloudResult<LanPrintManager.DiscoveredPrinter> =
@@ -473,7 +553,7 @@ class LanPrintMonitorCreality : PrintMonitor {
                 if (info == null) {
                     return@withContext CloudResult.Err(AppStrings.get(R.string.lan_creality_no_printer, host, port))
                 }
-                val model = info.optString("model", "").trim().ifBlank { "Creality OS" }
+                val model = PrinterProfileMatcher.crealityModelName(info.optString("model", "").trim()).ifBlank { "Creality OS" }
                 val hostname = info.optString("hostname", "").trim().ifBlank { "$model ($host)" }
                 CloudResult.Ok(
                     LanPrintManager.DiscoveredPrinter(
@@ -533,7 +613,8 @@ class LanPrintMonitorCreality : PrintMonitor {
                 onStatus(AppStrings.get(R.string.cl_bambu_status_starting_print_on, printer.name.ifBlank { printer.ip }))
                 val wsPort = if (printer.port in 1..65535) printer.port else DEFAULT_WS_PORT
                 val path = "${defaultGcodeDir(printer.model)}/$fname"
-                val started = CompletableDeferred<Boolean>()
+                val opened = CompletableDeferred<Boolean>()
+                val listed = CompletableDeferred<List<Spool>>()
                 val wsReq = Request.Builder()
                     .url("ws://${printer.ip}:$wsPort/")
                     .header("Sec-WebSocket-Protocol", "wsslicer")
@@ -543,67 +624,33 @@ class LanPrintMonitorCreality : PrintMonitor {
                     wsReq,
                     object : WebSocketListener() {
                         override fun onOpen(webSocket: WebSocket, response: Response) {
-                            webSocket.send(
-                                JSONObject()
-                                    .put("method", "set")
-                                    .put("params", JSONObject().put("videoElapse", if (timelapse) 1 else 0))
-                                    .toString(),
-                            )
-                            if (slots.size > 1) {
-                                val list = JSONArray()
-                                val letters = "ABCD"
-                                for (s in slots) {
-                                    val id = "T${s.t / 4 + 1}${letters[s.t % 4]}"
-                                    list.put(
-                                        JSONObject()
-                                            .put("id", id)
-                                            .put("type", "PLA")
-                                            .put("color", "#FFFFFF")
-                                            .put("boxId", s.canvasId + 1)
-                                            .put("materialId", s.trayId % 4),
-                                    )
-                                }
-                                webSocket.send(
-                                    JSONObject()
-                                        .put("method", "set")
-                                        .put("params", JSONObject().put("colorMatch", JSONObject().put("path", path).put("list", list)))
-                                        .toString(),
-                                )
-                                webSocket.send(
-                                    JSONObject()
-                                        .put("method", "set")
-                                        .put(
-                                            "params",
-                                            JSONObject().put(
-                                                "multiColorPrint",
-                                                JSONObject().put("gcode", path).put("enableSelfTest", 0),
-                                            ),
-                                        )
-                                        .toString(),
-                                )
-                            } else {
-                                webSocket.send(
-                                    JSONObject()
-                                        .put("method", "set")
-                                        .put(
-                                            "params",
-                                            JSONObject()
-                                                .put("opGcodeFile", "printprt:$path")
-                                                .put("enableSelfTest", 0),
-                                        )
-                                        .toString(),
-                                )
-                            }
-                            started.complete(true)
+                            opened.complete(true)
+                        }
+
+                        override fun onMessage(webSocket: WebSocket, text: String) {
+                            val json = try { JSONObject(text) } catch (_: Exception) { return }
+                            parseSpools(json)?.let { listed.complete(it) }
                         }
 
                         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                            if (!started.isCompleted) started.complete(false)
+                            opened.complete(false)
                         }
                     },
                 )
-                val ok = withTimeoutOrNull(8_000) { started.await() } == true
-                delay(500)
+                var ok = withTimeoutOrNull(8_000) { opened.await() } == true
+                if (ok) {
+                    fun send(method: String, params: JSONObject) =
+                        sock.send(JSONObject().put("method", method).put("params", params).toString())
+
+                    send("set", JSONObject().put("videoElapse", if (timelapse) 1 else 0))
+                    var spools: List<Spool>? = null
+                    if (slots.isNotEmpty()) {
+                        send("get", JSONObject().put("boxsInfo", 1))
+                        spools = withTimeoutOrNull(3_000) { listed.await() }
+                    }
+                    ok = startCommands(path, slots, spools).all { send("set", it) }
+                    delay(500)
+                }
                 try { sock.close(1000, null) } catch (_: Exception) {}
                 if (ok) CloudResult.Ok(Unit)
                 else CloudResult.Err(AppStrings.get(R.string.lan_creality_start_failed))

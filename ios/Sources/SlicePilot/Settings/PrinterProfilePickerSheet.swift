@@ -1,9 +1,12 @@
+import SliceKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Selector row styled like `DropdownRow` that opens a searchable `PrinterProfilePickerSheet`
 /// so users can choose across all bundled multi-vendor slicer profiles (Snapmaker, Bambu Lab,
 /// Creality, Prusa, FlashForge, Anycubic, Elegoo, Voron, Qidi, Generic Klipper/Marlin).
 struct PrinterProfileSelectorRow: View {
+    @ObservedObject var setup: PrintSetupViewModel
     let label: String
     let selected: String?
     let recommended: [String]
@@ -47,6 +50,7 @@ struct PrinterProfileSelectorRow: View {
         }
         .sheet(isPresented: $open) {
             PrinterProfilePickerSheet(
+                setup: setup,
                 selected: selected,
                 recommended: recommended,
                 allProfiles: allProfiles,
@@ -62,6 +66,7 @@ struct PrinterProfileSelectorRow: View {
 /// Searchable modal sheet listing recommended profiles for the connected printer alongside all
 /// bundled OrcaSlicer profiles.
 struct PrinterProfilePickerSheet: View {
+    @ObservedObject var setup: PrintSetupViewModel
     let selected: String?
     let recommended: [String]
     let allProfiles: [String]
@@ -70,45 +75,55 @@ struct PrinterProfilePickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appColorScheme) private var colors
     @State private var query = ""
+    @State private var pickingFiles = false
+    @State private var confirmDelete: ImportedProfiles.Item?
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var recommendedSet: Set<String> { Set(recommended) }
+    private var importedPrinters: Set<String> {
+        Set(setup.importedProfiles.filter { $0.kind == .printer }.map(\.name))
+    }
+
+    private var filteredImported: [ImportedProfiles.Item] {
+        setup.importedProfiles.filter { matches($0.name, query: trimmedQuery) }
+    }
 
     private var filteredRecommended: [String] {
-        guard !trimmedQuery.isEmpty else { return recommended }
-        return recommended.filter { matches($0, query: trimmedQuery) }
+        let imported = importedPrinters
+        return recommended.filter { !imported.contains($0) && matches($0, query: trimmedQuery) }
     }
 
     private var filteredOther: [String] {
-        let base = allProfiles.filter { !recommendedSet.contains($0) }
-        guard !trimmedQuery.isEmpty else { return base }
-        return base.filter { matches($0, query: trimmedQuery) }
+        let listed = Set(recommended).union(importedPrinters)
+        return allProfiles.filter { !listed.contains($0) && matches($0, query: trimmedQuery) }
     }
 
     var body: some View {
         NavigationStack {
             List {
-                if !filteredRecommended.isEmpty && filteredRecommended.count < allProfiles.count {
+                Section { importRow }
+                if !filteredImported.isEmpty {
+                    Section("Imported") {
+                        ForEach(filteredImported) { importedRow($0) }
+                    }
+                }
+                let recommended = filteredRecommended
+                let other = filteredOther
+                if !recommended.isEmpty && !other.isEmpty {
                     Section("For this printer") {
-                        ForEach(filteredRecommended, id: \.self) { profile in
+                        ForEach(recommended, id: \.self) { profile in
                             row(profile)
                         }
                     }
-                    if !filteredOther.isEmpty {
-                        Section("All profiles") {
-                            ForEach(filteredOther, id: \.self) { profile in
-                                row(profile)
-                            }
+                    Section("All profiles") {
+                        ForEach(other, id: \.self) { profile in
+                            row(profile)
                         }
                     }
                 } else {
-                    let list = filteredRecommended.count == allProfiles.count
-                        ? filteredRecommended
-                        : filteredOther
-                    ForEach(list, id: \.self) { profile in
+                    ForEach(other.isEmpty ? recommended : other, id: \.self) { profile in
                         row(profile)
                     }
                 }
@@ -122,7 +137,113 @@ struct PrinterProfilePickerSheet: View {
                     Button("Close") { dismiss() }
                 }
             }
+            // OrcaSlicer's own file endings have no type iOS knows, so nothing can be filtered here.
+            .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { picked in
+                if case .success(let urls) = picked { setup.importProfiles(from: urls) }
+            }
+            .alert(
+                "Delete this profile?",
+                isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+                presenting: confirmDelete
+            ) { item in
+                Button("Delete", role: .destructive) { setup.deleteImportedProfile(item) }
+                Button("Cancel", role: .cancel) {}
+            } message: { item in
+                Text(verbatim: item.name)
+            }
+            .alert(
+                resultTitle,
+                isPresented: Binding(
+                    get: { setup.profileImportResult != nil },
+                    set: { if !$0 { setup.profileImportResult = nil } }
+                ),
+                presenting: setup.profileImportResult
+            ) { _ in
+                Button("OK") {}
+            } message: { result in
+                Text(verbatim: Self.message(for: result))
+            }
         }
+    }
+
+    private var importRow: some View {
+        Button {
+            pickingFiles = true
+        } label: {
+            HStack(spacing: 12) {
+                if setup.importingProfiles {
+                    ProgressView()
+                } else {
+                    Image(systemName: "plus.circle.fill").foregroundStyle(colors.primary)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Import OrcaSlicer profiles")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(colors.primary)
+                    Text("Preset files (.json) or the bundles OrcaSlicer exports")
+                        .font(.system(size: 12))
+                        .foregroundStyle(colors.onSurfaceVariant)
+                }
+            }
+        }
+        .disabled(setup.importingProfiles)
+    }
+
+    private func importedRow(_ item: ImportedProfiles.Item) -> some View {
+        HStack(spacing: 10) {
+            if item.kind == .printer {
+                row(item.name)
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: item.name)
+                        .font(.system(size: 14))
+                        .foregroundStyle(colors.onSurface)
+                    Text(item.kind == .filament ? String(localized: "Filament") : String(localized: "Process"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(colors.onSurfaceVariant)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button {
+                confirmDelete = item
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 14))
+                    .foregroundStyle(colors.onSurfaceVariant)
+                    .frame(width: 32, height: 32)
+            }
+            .accessibilityLabel("Delete")
+        }
+        // Two buttons in one row: without a style of their own a tap would press both.
+        .buttonStyle(.borderless)
+    }
+
+    private var resultTitle: String {
+        setup.profileImportResult?.imported.isEmpty == false
+            ? String(localized: "Profiles imported")
+            : String(localized: "Nothing was imported")
+    }
+
+    /// An alert has no scrolling list, so a big bundle is shortened.
+    private static func message(for result: ImportedProfiles.ImportResult) -> String {
+        let limit = 8
+        func shortened(_ lines: [String]) -> [String] {
+            lines.count > limit ? Array(lines.prefix(limit)) + ["… (+\(lines.count - limit))"] : lines
+        }
+        var parts = shortened(result.imported.map(\.name))
+        if !result.imported.isEmpty && !result.skipped.isEmpty {
+            parts += ["", String(localized: "Left out") + ":"]
+        }
+        parts += shortened(result.skipped.map { left in
+            let reason = switch left.reason {
+            case .builtIn: String(localized: "Already included in SlicePilot")
+            case .missingParent: String(localized: "Builds on “\(left.parent)”, which SlicePilot doesn’t have")
+            case .unsupported: String(localized: "Not a printer, filament or process profile")
+            case .unreadable: String(localized: "This file couldn’t be read")
+            }
+            return "\(left.name): \(reason)"
+        })
+        return parts.joined(separator: "\n")
     }
 
     @ViewBuilder

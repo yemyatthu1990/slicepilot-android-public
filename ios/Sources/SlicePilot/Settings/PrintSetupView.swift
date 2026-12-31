@@ -847,7 +847,9 @@ struct PrintSetupView: View {
                         }
                     }
 
-                    if vm.selectedPrinter?.isLocal == true && vm.lanSpools().isEmpty {
+                    // Klipper and Creality printers have no access code and no slots to pick by hand.
+                    let handPicked = ![.moonraker, .crealityWs].contains(vm.selectedPrinter?.localProtocol)
+                    if vm.selectedPrinter?.isLocal == true && handPicked && vm.lanSpools().isEmpty {
                         VStack(alignment: .leading, spacing: Space.xs) {
                             BrandSectionLabel(text: String(localized: "Printer spool"))
                             HStack(spacing: Space.xs) {
@@ -909,6 +911,7 @@ struct PrintSetupView: View {
 
                 if !printerOptions.isEmpty || !vm.allPrinterProfiles.isEmpty {
                     PrinterProfileSelectorRow(
+                        setup: vm,
                         label: String(localized: "Printer"),
                         selected: vm.config.printer,
                         recommended: printerOptions,

@@ -3,6 +3,7 @@ package world.yemyat.slicepilot.ui.components
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 
@@ -24,17 +25,22 @@ import androidx.compose.ui.viewinterop.AndroidView
  * Wrapping the old slot in `if (!fullscreen)` is not the fix: the two slots are still
  * exchanged in one frame, so the order never changes. Detaching the View from its old
  * parent here, before handing it to the new holder, is.
+ *
+ * `factory` runs once per slot, so the slot is keyed by the View: a camera that reconnects
+ * at once swaps its View within one frame, and the old, closed one stayed on screen.
  */
 @Composable
 fun SharedAndroidView(
     view: View,
     modifier: Modifier = Modifier,
 ) {
-    AndroidView(
-        factory = {
-            (view.parent as? ViewGroup)?.removeView(view)
-            view
-        },
-        modifier = modifier,
-    )
+    key(view) {
+        AndroidView(
+            factory = {
+                (view.parent as? ViewGroup)?.removeView(view)
+                view
+            },
+            modifier = modifier,
+        )
+    }
 }

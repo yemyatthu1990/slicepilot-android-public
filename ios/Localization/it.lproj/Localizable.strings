@@ -39,6 +39,7 @@
 "< 1m left" = "< 1 min rimanente";
 "A plate holds %lld parts at most. Nothing was added." = "Un piatto può contenere al massimo %1$lld parti. Non è stato aggiunto nulla.";
 "A sign-in code was emailed to your address." = "È stato inviato un codice di accesso al tuo indirizzo email.";
+"Already included in SlicePilot" = "Già incluso in SlicePilot";
 "AMS filament map" = "Mappa filamenti AMS";
 "API key" = "Chiave API";
 "API key rejected by %@. Check your Moonraker API key." = "Chiave API rifiutata da %@. Controlla la chiave API di Moonraker.";
@@ -162,6 +163,7 @@
 "Browse fonts" = "Sfoglia font";
 "Browser sign-in for Printables isn't configured in this build." = "L'accesso a Printables via browser non è configurato in questa build.";
 "Build plate" = "Piatto di stampa";
+"Builds on “%@”, which SlicePilot doesn’t have" = "Si basa su “%@”, che SlicePilot non ha";
 "By continuing with Google, you agree to the ELEGOO Terms of Service and Privacy Policy." = "Continuando con Google accetti i Termini e l'Informativa sulla privacy di ELEGOO.";
 "CC1 upload failed (HTTP %lld): %@" = "Caricamento su CC1 non riuscito (HTTP %lld): %@";
 "CC2 upload failed (HTTP %lld): %@" = "Caricamento su CC2 non riuscito (HTTP %lld): %@";
@@ -173,6 +175,7 @@
 "Camera snapshot closed before delivering a frame." = "L'istantanea della videocamera si è chiusa prima di fornire un fotogramma.";
 "Camera stream closed before delivering a frame." = "Il flusso della videocamera si è chiuso prima di fornire un fotogramma.";
 "Camera stream closed before sending any frames." = "Lo stream della fotocamera si è chiuso prima di inviare fotogrammi.";
+"Camera stream disconnected." = "Streaming della fotocamera disconnesso.";
 "Camera token expired — tap Retry camera (%lld)" = "Token della fotocamera scaduto — tocca Riprova fotocamera (%lld)";
 "Cancel" = "Annulla";
 "Cancel a detached or failed part without stopping the rest of the build plate." = "Annulla una parte staccata o fallita senza fermare il resto del piatto.";
@@ -298,6 +301,7 @@
 "Delete text" = "Elimina testo";
 "Delete this g-code?" = "Eliminare questo G-code?";
 "Delete this photo?" = "Eliminare questa foto?";
+"Delete this profile?" = "Eliminare questo profilo?";
 "Demo mode — printing is simulated" = "Modalità demo: la stampa è simulata";
 "Demo printer — %lld photo(s), no live feed" = "Stampante demo: foto: %lld, nessun video live";
 "Demo printer — no camera feed" = "Stampante demo — nessun video";
@@ -431,6 +435,8 @@
 "Honeycomb" = "Nido d'ape";
 "I agree to the [ELEGOO Terms of Service](%@) and [Privacy Policy](%@)." = "Accetto i [Termini di servizio ELEGOO](%1$@) e l'[Informativa sulla privacy](%2$@).";
 "I don't have one yet" = "Non ne ho ancora una";
+"Import OrcaSlicer profiles" = "Importa profili OrcaSlicer";
+"Imported" = "Importati";
 "IMPROVED" = "MIGLIORATO";
 "IP address or hostname" = "Indirizzo IP o hostname";
 "Idle" = "Inattivo";
@@ -495,6 +501,7 @@
 "Layer height" = "Altezza layer";
 "Layers" = "Layer";
 "Leave on Auto to use the selected filament preset's temperatures." = "Lascia su Auto per usare le temperature del profilo filamento.";
+"Left out" = "Esclusi";
 "Length" = "Lunghezza";
 "Level bed" = "Livella piatto";
 "Level bed now?" = "Livellare il piatto ora?";
@@ -642,12 +649,14 @@
 "No room for another copy" = "Non c'è spazio per un'altra copia";
 "No room on the plate, skipped for now: %@" = "Nessuno spazio sul piatto, per ora saltato: %@";
 "None" = "Nessuno";
+"Not a printer, filament or process profile" = "Non è un profilo di stampante, filamento o processo";
 "Not now" = "Non ora";
 "Not set" = "Non impostato";
 "Not signed in to Bambu Lab Cloud" = "Accesso a Bambu Lab Cloud non effettuato";
 "Not signed in." = "Accesso non effettuato.";
 "Nothing kept yet" = "Nulla salvato";
 "Nothing sliced yet" = "Nulla tagliato";
+"Nothing was imported" = "Non è stato importato nulla";
 "Notifications" = "Notifiche";
 "Nozzle" = "Ugello";
 "Nozzle %@° · Bed %@°%@" = "Ugello %1$@° · Piatto %2$@°%3$@";
@@ -741,6 +750,7 @@
 "Preparing slice…" = "Preparazione dello slicing…";
 "Preset" = "Preset";
 "Preset defaults" = "Valori del preset";
+"Preset files (.json) or the bundles OrcaSlicer exports" = "File di profilo (.json) o i pacchetti esportati da OrcaSlicer";
 "Preset name" = "Nome preset";
 "Preview 3D" = "Anteprima 3D";
 "Preview your customized MakerWorld model in interactive 3D with filament colours right above the form, then reuse it to slice in one tap." = "Visualizza in anteprima il tuo modello MakerWorld personalizzato in 3D interattivo con i colori del filamento proprio sopra il modulo, poi riutilizzalo per lo slicing con un tocco.";
@@ -797,6 +807,7 @@
 "Pro subscriptions are coming later. Unlock 3D Text Engraving free today — no payment or card needed." = "Gli abbonamenti Pro arriveranno più avanti. Sblocca gratis l'incisione testo 3D oggi — senza carta.";
 "Probe bed before printing (~3 min)" = "Sonda il piatto prima di stampare (~3 min)";
 "Process" = "Processo";
+"Profiles imported" = "Profili importati";
 "Prusa Account did not finish the sign-in." = "Prusa Account non ha completato l'accesso.";
 "Prusa Account email" = "Email del Prusa Account";
 "Prusa MK4 / CORE One / XL / MINI+ with PrusaLink. Enter your PrusaLink password (or user:password)." = "Prusa MK4 / CORE One / XL / MINI+ con PrusaLink. Inserisci la password di PrusaLink (o utente:password).";
@@ -1076,6 +1087,7 @@
 "Thingiverse API token required" = "Token API Thingiverse richiesto";
 "This 3MF uses %lld colours, but this printer has no AMS/Canvas — it will slice in one colour." = "Questo 3MF usa %lld colori, ma la stampante non ha AMS/Canvas: verrà eseguito lo slicing in un colore.";
 "This Cults model is no longer available." = "Questo modello Cults non è più disponibile.";
+"This file couldn’t be read" = "Impossibile leggere questo file";
 "This G-code contains no printable extrusion moves." = "Questo G-code non contiene movimenti di estrusione stampabili.";
 "This G-code triggered safety checks. Inspect the preview before starting:" = "Questo G-code ha attivato controlli di sicurezza. Controlla l'anteprima prima di avviare:";
 "This G-code was sliced for %@. Slice again for %@ before printing." = "Questo G-code è stato elaborato per %1$@. Esegui di nuovo lo slice per %2$@ prima di stampare.";
@@ -1119,7 +1131,7 @@
 "Unexpected response from MakerWorld customizer." = "Risposta imprevista dal personalizzatore MakerWorld.";
 "Uniform" = "Uniforme";
 "Unknown" = "Sconosciuto";
-"Unrooted Creality OS (K1 / K2 / Hi / Ender-3 V3 / K3) over WebSocket port 9999." = "Creality OS senza root (K1 / K2 / Hi / Ender-3 V3 / K3) tramite WebSocket sulla porta 9999.";
+"Unrooted Creality OS (K1 / K2 / Hi / Ender-3 V3 / K3 / SPARKX i7) over WebSocket port 9999." = "Creality OS senza root (K1 / K2 / Hi / Ender-3 V3 / K3 / SPARKX i7) tramite WebSocket sulla porta 9999.";
 "Unsupported camera format (%@)." = "Formato della fotocamera non supportato (%@).";
 "Unsupported protocol." = "Protocollo non supportato.";
 "Unsupported sign-in provider: %@" = "Provider di accesso non supportato: %@";

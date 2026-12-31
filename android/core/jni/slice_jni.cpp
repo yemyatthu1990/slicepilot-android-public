@@ -31,6 +31,7 @@
 #include "libslic3r/FlushVolCalc.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 
+#include "libslic3r/SlicePilotPresetImport.hpp"
 #include "preview_parse.h"
 #include "text_emboss.h"
 
@@ -1615,7 +1616,9 @@ JNIEXPORT jstring JNICALL
 Java_world_yemyat_slicepilot_NativeLib_nativeGetCompatibleProcesses(JNIEnv *env, jclass) {
     std::lock_guard<std::mutex> lock(g_preset_mutex);
     if (!g_preset_bundle) return env->NewStringUTF("[]");
-    return env->NewStringUTF(presets_to_json(g_preset_bundle->prints, true).c_str());
+    std::string names = presets_to_json(g_preset_bundle->prints, true);
+    if (names == "[]") names = preset_import::stand_in_processes(*g_preset_bundle);
+    return env->NewStringUTF(names.c_str());
 }
 
 JNIEXPORT jstring JNICALL
@@ -1623,6 +1626,52 @@ Java_world_yemyat_slicepilot_NativeLib_nativeGetCompatibleFilaments(JNIEnv *env,
     std::lock_guard<std::mutex> lock(g_preset_mutex);
     if (!g_preset_bundle) return env->NewStringUTF("[]");
     return env->NewStringUTF(presets_to_json(g_preset_bundle->filaments, true).c_str());
+}
+
+// OrcaSlicer profiles the user brings in; the JSON is described in SlicePilotPresetImport.hpp.
+JNIEXPORT jstring JNICALL
+Java_world_yemyat_slicepilot_NativeLib_nativeImportPresets(JNIEnv *env, jclass, jobjectArray files) {
+    std::vector<std::string> paths;
+    const jsize count = files ? env->GetArrayLength(files) : 0;
+    for (jsize i = 0; i < count; ++i) {
+        jstring path = static_cast<jstring>(env->GetObjectArrayElement(files, i));
+        paths.push_back(jstring_to_string(env, path));
+        if (path) env->DeleteLocalRef(path);
+    }
+    std::lock_guard<std::mutex> lock(g_preset_mutex);
+    if (!g_preset_bundle) return env->NewStringUTF("{}");
+    try {
+        return env->NewStringUTF(preset_import::run(*g_preset_bundle, *g_app_config, paths).c_str());
+    } catch (const std::exception &e) {
+        LOGE("nativeImportPresets failed: %s", e.what());
+        return env->NewStringUTF("{}");
+    }
+}
+
+JNIEXPORT jstring JNICALL
+Java_world_yemyat_slicepilot_NativeLib_nativeGetImportedPresets(JNIEnv *env, jclass) {
+    std::lock_guard<std::mutex> lock(g_preset_mutex);
+    if (!g_preset_bundle) return env->NewStringUTF("{}");
+    try {
+        return env->NewStringUTF(preset_import::list(*g_preset_bundle).c_str());
+    } catch (const std::exception &e) {
+        LOGE("nativeGetImportedPresets failed: %s", e.what());
+        return env->NewStringUTF("{}");
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_world_yemyat_slicepilot_NativeLib_nativeDeleteImportedPreset(JNIEnv *env, jclass, jstring type, jstring name) {
+    const std::string preset_type = jstring_to_string(env, type);
+    const std::string preset_name = jstring_to_string(env, name);
+    std::lock_guard<std::mutex> lock(g_preset_mutex);
+    if (!g_preset_bundle) return JNI_FALSE;
+    try {
+        return preset_import::remove(*g_preset_bundle, preset_type, preset_name) ? JNI_TRUE : JNI_FALSE;
+    } catch (const std::exception &e) {
+        LOGE("nativeDeleteImportedPreset failed: %s", e.what());
+        return JNI_FALSE;
+    }
 }
 
 // Report the filament list baked into a 3MF plate config (Bambu Studio / OrcaSlicer / PrusaSlicer):

@@ -303,6 +303,12 @@ interface PrintMonitor {
     /** Ordered list of single-frame JPEG snapshot endpoints for polling fallback. */
     fun cameraSnapshotUrls(ip: String): List<String> = listOfNotNull(cameraSnapshotUrl(ip))
 
+    /** [WebRtcCamera] endpoint, for printers that may have one. */
+    fun cameraWebRtcUrl(ip: String): String? = null
+
+    /** The printer said its camera is WebRTC: try that before the MJPEG addresses, not after them. */
+    val cameraPrefersWebRtc: Boolean get() = false
+
     /** Optional API key header (`X-Api-Key`) for authenticated camera/snapshot endpoints. */
     fun cameraApiKey(): String = ""
 

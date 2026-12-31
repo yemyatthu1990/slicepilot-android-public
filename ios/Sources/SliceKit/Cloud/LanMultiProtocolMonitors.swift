@@ -1055,6 +1055,19 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
     public var cameraWarmupMs: Int { 0 }
     public var cameraStreamURL: String { "http://\(ip):8080/?action=stream" }
 
+    /// What `webrtcSupport` said in the printer's first full report; nil until that arrives.
+    private var cameraIsWebRTC: Bool?
+
+    /// Whether the camera is WebRTC (SPARKX i7, K2) rather than MJPEG, waiting for the printer to say so.
+    func awaitCameraIsWebRTC(timeout: Double) async -> Bool {
+        let until = Date().addingTimeInterval(timeout)
+        while !Task.isCancelled && Date() < until {
+            if let known = lock.withLock({ cameraIsWebRTC }) { return known }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return lock.withLock { cameraIsWebRTC } ?? false
+    }
+
     public init(ip: String, port: Int = 9999) {
         self.ip = ip
         self.port = port
@@ -1062,29 +1075,13 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
 
     public func start() async -> Bool {
         shutdown()
-        guard let url = URL(string: "ws://\(ip):\(port)/") else { return false }
-        var req = URLRequest(url: url, timeoutInterval: 8)
-        req.setValue("wsslicer", forHTTPHeaderField: "Sec-WebSocket-Protocol")
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 10
-        let sess = URLSession(configuration: cfg)
-        let ws = sess.webSocketTask(with: req)
         lock.withLock {
             running = true
-            session = sess
-            wsTask = ws
             currentStatus = PrintStatus(state: .connecting)
         }
         onStatus?(PrintStatus(state: .connecting))
-        ws.resume()
-
-        do {
-            try await sendJSONAsync(["method": "get", "params": ["ReqPrinterPara": 1]])
-            try? await sendJSONAsync(["method": "get", "params": ["boxsInfo": 1]])
-        } catch {
-            shutdown()
-            return false
-        }
+        // A printer that is off or still starting is picked up by the reader once it answers.
+        let ok = await connect()
 
         let reader = Task.detached(priority: .utility) { [weak self] in
             while !Task.isCancelled {
@@ -1099,7 +1096,7 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
                     }
                     self.handleMessage(text)
                 } catch {
-                    break
+                    guard await self.reconnect() else { break }
                 }
             }
         }
@@ -1117,7 +1114,56 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
             }
         }
         lock.withLock { readTask = reader; pollTask = poller }
-        return true
+        return ok
+    }
+
+    /// Opens the socket and asks for everything. The reader and the poller use whichever socket is current.
+    private func connect() async -> Bool {
+        guard let url = URL(string: "ws://\(ip):\(port)/") else { return false }
+        var req = URLRequest(url: url, timeoutInterval: 8)
+        req.setValue("wsslicer", forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 10
+        let sess = URLSession(configuration: cfg)
+        let ws = sess.webSocketTask(with: req)
+        let (wanted, old) = lock.withLock { () -> (Bool, URLSession?) in
+            guard running else { return (false, sess) }
+            let old = session
+            session = sess
+            wsTask = ws
+            return (true, old)
+        }
+        old?.invalidateAndCancel()
+        guard wanted else { return false }
+        ws.resume()
+
+        do {
+            try await sendJSONAsync(["method": "get", "params": ["ReqPrinterPara": 1]])
+            try? await sendJSONAsync(["method": "get", "params": ["boxsInfo": 1]])
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// The connection dropped: what is on screen is old now, and it is tried again until it is back or
+    /// [shutdown] cancels the reader (`scheduleReconnect` in LanPrintMonitorCreality.kt).
+    private func reconnect() async -> Bool {
+        if Task.isCancelled { return false }
+        let stale = lock.withLock { () -> PrintStatus? in
+            guard running else { return nil }
+            currentStatus.live = false
+            return currentStatus
+        }
+        guard let stale else { return false }
+        onStatus?(stale)
+        var waits: [Double] = [2, 4, 8, 15]
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(waits.count > 1 ? waits.removeFirst() : waits[0]))
+            if Task.isCancelled { return false }
+            if await connect() { return true }
+        }
+        return false
     }
 
     private func handleMessage(_ text: String) {
@@ -1134,6 +1180,11 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
         let next: PrintStatus = lock.withLock {
             let m = Self.mergeStatus(base: currentStatus, json: j)
             currentStatus = m
+            if let support = j["webrtcSupport"] as? Int {
+                cameraIsWebRTC = support == 1
+            } else if cameraIsWebRTC == nil && j["model"] != nil {
+                cameraIsWebRTC = false
+            }
             return m
         }
         onStatus?(next)
@@ -1210,22 +1261,95 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
         sess?.invalidateAndCancel()
     }
 
-    public static func parseCfsFilament(_ j: [String: Any]) -> FilamentInfo? {
-        guard let boxes = j["boxsInfo"] as? [[String: Any]] else { return nil }
-        var trays: [LoadedTray] = []
+    /// A spool as the printer lists it. Box 0 is the holder on the printer itself, 1 and up are filament units.
+    struct Spool: Equatable {
+        let box: Int, slot: Int, type: String, color: String, loaded: Bool
+    }
+
+    /// The spools in a `boxsInfo` report: `{"materialBoxs":[{"id":1,"state":1,"materials":[...]}]}`.
+    /// Nil when [j] has none. Older code expected a bare list of boxes, so that still works.
+    static func parseSpools(_ j: [String: Any]) -> [Spool]? {
+        let info = j["boxsInfo"]
+        guard let boxes = (info as? [String: Any])?["materialBoxs"] as? [[String: Any]] ?? info as? [[String: Any]] else { return nil }
+        var spools: [Spool] = []
         for (i, box) in boxes.enumerated() {
-            let boxId = max(0, (ModelBrowserHTTP.intValue(box["boxId"]) ?? (i + 1)) - 1)
-            let mats = (box["materials"] as? [[String: Any]]) ?? (box["slots"] as? [[String: Any]]) ?? []
-            for (idx, m) in mats.enumerated() {
-                let type = ((m["type"] as? String) ?? (m["material"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let color = MultiProtoUtil.normalizeHexColor(m["color"] as? String)
-                if type.isEmpty && color == nil { continue }
-                let mat = type.isEmpty ? "PLA" : type
-                trays.append(LoadedTray(trayId: ModelBrowserHTTP.intValue(m["id"]) ?? idx, name: mat, type: mat, colorHex: color, canvasId: boxId))
+            let id = ModelBrowserHTTP.intValue(box["id"]) ?? ModelBrowserHTTP.intValue(box["boxId"]) ?? (i + 1)
+            // A unit that is not plugged in keeps its old spools. The holder has no such flag to trust.
+            if id > 0, ModelBrowserHTTP.intValue(box["state"]) == 0 { continue }
+            let materials = (box["materials"] as? [[String: Any]]) ?? (box["slots"] as? [[String: Any]]) ?? []
+            for (idx, m) in materials.enumerated() {
+                var type = (m["type"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if type.isEmpty { type = (m["material"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+                let color = (m["color"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let loaded = ModelBrowserHTTP.intValue(m["state"]) != 0 && !(type.isEmpty && color.isEmpty)
+                spools.append(Spool(box: id, slot: ModelBrowserHTTP.intValue(m["id"]) ?? idx, type: type, color: color, loaded: loaded))
             }
+        }
+        return spools
+    }
+
+    /// Creality writes a colour with a digit in front: `#0ff8800`.
+    static func spoolColor(_ raw: String) -> String? {
+        let hex = raw.hasPrefix("#") ? String(raw.dropFirst()) : raw
+        return MultiProtoUtil.normalizeHexColor(hex.count == 7 ? String(hex.dropFirst()) : hex)
+    }
+
+    public static func parseCfsFilament(_ j: [String: Any]) -> FilamentInfo? {
+        guard let loaded = parseSpools(j)?.filter(\.loaded) else { return nil }
+        // With a filament unit connected, prints come from the unit and not from the holder.
+        let units = loaded.filter { $0.box > 0 }
+        let trays = (units.isEmpty ? loaded : units).map { spool -> LoadedTray in
+            let type = spool.type.isEmpty ? "PLA" : spool.type
+            return LoadedTray(trayId: spool.slot, name: type, type: type, colorHex: spoolColor(spool.color), canvasId: max(0, spool.box - 1))
         }
         guard let first = trays.first else { return nil }
         return FilamentInfo(present: true, name: first.name, colorHex: first.colorHex, trays: trays)
+    }
+
+    /// What starts the uploaded file at [path]. [spools] is what the printer has now, nil when it didn't say.
+    /// Only a filament unit is told which spool is which; without one the holder's spool prints.
+    static func startCommands(path: String, slots: [PrintSlot], spools: [Spool]?) -> [[String: Any]] {
+        let units = (spools ?? []).filter { $0.box > 0 }
+        let chosen = slots.map { s in (s, units.first { $0.box == s.canvasId + 1 && $0.slot == s.trayId }) }
+        let fromUnit = slots.count > 1 ? !units.isEmpty : chosen.first?.1?.loaded == true
+        guard fromUnit else { return [["opGcodeFile": "printprt:\(path)", "enableSelfTest": 0]] }
+        let list = chosen.map { s, spool -> [String: Any] in
+            [
+                // The tool in the file, not the spool: T1A is T0, T1B is T1.
+                "id": "T\(s.t / 4 + 1)\(["A", "B", "C", "D"][s.t % 4])",
+                "type": spool.flatMap { $0.type.isEmpty ? nil : $0.type } ?? "PLA",
+                "color": spool.flatMap { $0.color.isEmpty ? nil : $0.color } ?? "#0ffffff",
+                "boxId": s.canvasId + 1,
+                "materialId": s.trayId,
+            ]
+        }
+        return [
+            ["colorMatch": ["path": path, "list": list] as [String: Any]],
+            ["multiColorPrint": ["gcode": path, "enableSelfTest": 0] as [String: Any]],
+        ]
+    }
+
+    /// Asks a printer that was just connected to for its spools; nil when it doesn't say within 3 seconds.
+    private static func askForSpools(_ ws: URLSessionWebSocketTask) async -> [Spool]? {
+        guard (try? await ws.send(.string(#"{"method":"get","params":{"boxsInfo":1}}"#))) != nil else { return nil }
+        return await withTaskGroup(of: [Spool]?.self) { group in
+            group.addTask {
+                while !Task.isCancelled, let message = try? await ws.receive() {
+                    guard case let .string(text) = message,
+                          let j = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+                    else { continue }
+                    if let spools = parseSpools(j) { return spools }
+                }
+                return nil
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(3))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
     }
 
     public static func mergeStatus(base: PrintStatus, json: [String: Any]) -> PrintStatus {
@@ -1243,6 +1367,11 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
             case 4: s.state = .stopped
             case 3: s.state = .error
             case 0: s.state = .idle
+            // Creality OS (SPARKX, Hi, K2, K3) also says what it is on its way to.
+            case 6: s.state = .pausing
+            case 7: s.state = .stopping
+            case 8: s.state = .resuming
+            case 9: s.state = .printing
             default: break
             }
         }
@@ -1254,6 +1383,8 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
         if let p = ModelBrowserHTTP.intValue(json["printProgress"]) { s.progress = min(100, max(0, p)) }
         if let l = ModelBrowserHTTP.intValue(json["layer"]) { s.currentLayer = max(0, l) }
         if let tl = ModelBrowserHTTP.intValue(json["TotalLayer"]) { s.totalLayer = max(0, tl) }
+        // The i7 counts a layer twice when it was paused at its start.
+        if s.totalLayer > 0 { s.currentLayer = min(s.currentLayer, s.totalLayer) }
         if let e = ModelBrowserHTTP.intValue(json["printJobTime"]) { s.elapsedSec = max(0, e) }
         if let r = ModelBrowserHTTP.intValue(json["printLeftTime"]) { s.remainingSec = max(0, r) }
         if let fn = json["printFileName"] as? String, !fn.isEmpty { s.filename = (fn as NSString).lastPathComponent }
@@ -1301,7 +1432,9 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
                     continue
                 }
                 if j["state"] != nil || j["nozzleTemp"] != nil || j["model"] != nil {
-                    let model = (j["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Creality OS"
+                    let model = PrinterProfileMatcher.crealityModelName(
+                        (j["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Creality OS"
+                    )
                     let name = (j["hostname"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "\(model) (\(host))"
                     return DiscoveredPrinter(
                         id: "creality:\(host):\(port)", ip: host, port: port, serial: "creality:\(host):\(port)",
@@ -1314,7 +1447,7 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
         throw LanPrinterError.message(String(localized: "No Creality OS printer answered on ws://\(host):\(port)."))
     }
 
-    public static func uploadAndPrint(printer: ConnectedPrinter, gcodeURL: URL, timelapse: Bool = false) async throws {
+    public static func uploadAndPrint(printer: ConnectedPrinter, gcodeURL: URL, slots: [PrintSlot] = [], timelapse: Bool = false) async throws {
         guard let ip = printer.ip, !ip.isEmpty else { throw LanPrinterError.message(String(localized: "Missing printer IP.")) }
         let fileData = try Data(contentsOf: gcodeURL)
         guard !fileData.isEmpty else { throw LanPrinterError.message(String(localized: "Sliced G-code file is empty.")) }
@@ -1339,9 +1472,7 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
         guard code == 200 && text.lowercased().contains("ok") else {
             throw LanPrinterError.message(String(localized: "Creality upload failed (HTTP \(code))."))
         }
-        let m = printer.model.uppercased()
-        let dir = ((m.contains("K2") && !m.contains("SE")) || m.contains("HI") || m.contains("K3"))
-            ? "/mnt/UDISK/printer_data/gcodes" : "/usr/data/printer_data/gcodes"
+        let dir = defaultGcodeDir(model: printer.model)
         let wsPort = printer.port == 80 ? 9999 : printer.port
         guard let wsURL = URL(string: "ws://\(ip):\(wsPort)/") else { return }
         var req = URLRequest(url: wsURL, timeoutInterval: 8)
@@ -1354,11 +1485,24 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
         if let d = try? JSONSerialization.data(withJSONObject: tlObj), let s = String(data: d, encoding: .utf8) {
             try? await ws.send(.string(s))
         }
-        let startObj: [String: Any] = ["method": "set", "params": ["opGcodeFile": "printprt:\(dir)/\(fname)", "enableSelfTest": 0]]
-        if let d = try? JSONSerialization.data(withJSONObject: startObj), let s = String(data: d, encoding: .utf8) {
-            try await ws.send(.string(s))
+        let spools = slots.isEmpty ? nil : await askForSpools(ws)
+        for params in startCommands(path: "\(dir)/\(fname)", slots: slots, spools: spools) {
+            let d = try JSONSerialization.data(withJSONObject: ["method": "set", "params": params])
+            try await ws.send(.string(String(decoding: d, as: UTF8.self)))
         }
         try? await Task.sleep(for: .milliseconds(400))
+    }
+
+    /// Where the printer keeps uploaded G-code; a print started from the wrong folder never starts.
+    /// The K1, Ender and CR lines and the K2 SE use `/usr/data`, everything newer `/mnt/UDISK`
+    /// (OrcaSlicer's `stores_gcode_in_usr_data`).
+    static func defaultGcodeDir(model: String) -> String {
+        let m = PrinterProfileMatcher.crealityModelName(model).uppercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let onUdisk = (m.contains("K2") && !m.contains("SE"))
+            || m.contains("HI") || m.contains("K3") || m.contains("SPARKX") || m == "I7"
+            || m.range(of: "^F[0-9]{3}$", options: .regularExpression) != nil
+        return onUdisk ? "/mnt/UDISK/printer_data/gcodes" : "/usr/data/printer_data/gcodes"
     }
 
     /// Queries Creality OS time-lapse video list via WebSocket `reqElapseVideoList`.

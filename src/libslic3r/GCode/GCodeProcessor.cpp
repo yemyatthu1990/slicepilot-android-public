@@ -1507,8 +1507,11 @@ void GCodeProcessor::run_post_process()
     for (const auto& machine : m_time_processor.machines)
         g1_times_cache_it.emplace_back(machine.g1_times_cache.begin());
 
+    // SlicePilot: the SPARKX i7 takes its progress from these notes and ignores M73.
+    const bool time_notes = boost::algorithm::icontains(m_printer_model, "SPARKX");
+
     // add lines M73 to exported gcode
-    auto process_line_move = [
+    auto process_line_move = [time_notes,
         // Lambdas, mostly for string formatting, all with an empty capture block.
         time_in_minutes, format_time_float, format_line_M73_main, format_line_M73_stop_int, format_line_M73_stop_float, time_in_last_minute,
         &self = std::as_const(m_time_processor),
@@ -1532,6 +1535,8 @@ void GCodeProcessor::run_post_process()
                     if (last_exported_main[i] != to_export_main) {
                         export_line.append_line(format_line_M73_main(machine.line_m73_main_mask.c_str(),
                             to_export_main.first, to_export_main.second), true);
+                        if (time_notes && i == static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal))
+                            export_line.append_line(";TIME_ELAPSED:" + std::to_string(it->elapsed_time) + "\n", true);
                         last_exported_main[i] = to_export_main;
                     }
                     // export remaining time to next printer stop

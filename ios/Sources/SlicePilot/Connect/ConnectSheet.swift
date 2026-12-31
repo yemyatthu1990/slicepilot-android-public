@@ -1394,7 +1394,7 @@ struct ConnectSheet: View {
         case .flashforge:
             return String(localized: "FlashForge Adventurer 5M / 5M Pro / AD5X / Creator 5 LAN mode (port 8898). Enter Serial Number and Check Code.")
         case .crealityWs:
-            return String(localized: "Unrooted Creality OS (K1 / K2 / Hi / Ender-3 V3 / K3) over WebSocket port 9999.")
+            return String(localized: "Unrooted Creality OS (K1 / K2 / Hi / Ender-3 V3 / K3 / SPARKX i7) over WebSocket port 9999.")
         case .bambuLan:
             return String(localized: "Bambu Lab LAN-Only Developer Mode (P1 / A1 / X1 / H2 / P2S). Serial auto-detects from the printer if left blank.")
         case .anycubicLan:

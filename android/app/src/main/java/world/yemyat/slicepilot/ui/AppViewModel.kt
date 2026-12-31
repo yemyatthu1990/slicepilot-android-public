@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -53,6 +54,7 @@ import world.yemyat.slicepilot.cloud.TimelapseVideo
 import world.yemyat.slicepilot.cloud.auth.CloudAuthResult
 import world.yemyat.slicepilot.cloud.auth.CloudSocialLogin
 import world.yemyat.slicepilot.model.BundledProfileCatalog
+import world.yemyat.slicepilot.model.ImportedProfiles
 import world.yemyat.slicepilot.model.GcodePreview
 import world.yemyat.slicepilot.model.GcodePreviewParser
 import world.yemyat.slicepilot.model.LayerHeights
@@ -1353,8 +1355,8 @@ class AppViewModel(
                         world.yemyat.slicepilot.cloud.PrintStatus(
                             state = world.yemyat.slicepilot.cloud.PrintJobState.CONNECTING,
                         )
-                    // The CC1 is still reconnecting: show its status once the printer answers.
-                    if (isCc1) {
+                    // These two are still reconnecting: show the status once the printer answers.
+                    if (isCc1 || monitor === lanPrintMonitorCreality) {
                         monitor.status.filterNotNull().collectLatest { incoming ->
                             newPrint.await(incoming.state)
                             _printStatus.value = applyStatusHolds(_printStatus.value, incoming)
@@ -2390,7 +2392,10 @@ class AppViewModel(
         world.yemyat.slicepilot.cloud
             .CloudRtcCamera(context)
     }
-    private val _cameraSurface = MutableStateFlow<android.view.TextureView?>(null)
+    private val webRtcCamera by lazy { world.yemyat.slicepilot.cloud.WebRtcCamera(context) }
+
+    /** The live video, when it comes as a view of its own rather than as pictures in [cameraFrame]. */
+    private val _cameraSurface = MutableStateFlow<android.view.View?>(null)
     val cameraSurface = _cameraSurface.asStateFlow()
     private val _cameraVideoReady = MutableStateFlow(false)
     val cameraVideoReady = _cameraVideoReady.asStateFlow()
@@ -2793,7 +2798,17 @@ class AppViewModel(
         }
         // Cloud printers render into a TextureView, which hands back its current frame directly.
         val surface = _cameraSurface.value
-        val shot = surface?.takeIf { it.isAvailable && it.width > 0 && it.height > 0 }?.bitmap
+        if (surface is android.webkit.WebView) {
+            viewModelScope.launch {
+                val shot = webRtcCamera.capture()
+                withContext(Dispatchers.IO) { onDone(shot?.let { writeCameraPhoto(it) }) }
+            }
+            return
+        }
+        val shot =
+            (surface as? android.view.TextureView)
+                ?.takeIf { it.isAvailable && it.width > 0 && it.height > 0 }
+                ?.bitmap
         if (shot == null) {
             onDone(null)
             return
@@ -3058,11 +3073,14 @@ class AppViewModel(
                         val targets =
                             buildList {
                                 val seen = LinkedHashSet<String>()
+                                val webRtc = monitor.cameraWebRtcUrl(ip)
+                                if (webRtc != null && monitor.cameraPrefersWebRtc && seen.add(webRtc)) add(webRtc to false)
                                 for (u in monitor.cameraStreamUrls(ip)) {
                                     if (seen.add(u)) {
                                         add(u to world.yemyat.slicepilot.cloud.LanPrintMonitorMoonraker.isSnapshotLikeUrl(u))
                                     }
                                 }
+                                if (webRtc != null && seen.add(webRtc)) add(webRtc to false)
                                 for (u in monitor.cameraSnapshotUrls(ip)) {
                                     if (seen.add(u)) {
                                         add(u to true)
@@ -3081,8 +3099,50 @@ class AppViewModel(
                         var attemptOutcome: world.yemyat.slicepilot.cloud.CameraStream.StreamOutcome? = null
                         var attemptFrames = 0
                         val digestCreds = monitor.cameraDigestCredentials()
+                        val isWebRtc = world.yemyat.slicepilot.cloud.WebRtcCamera.isWebRtcUrl(url)
+
+                        fun reportFirstFrame(mode: String) {
+                            if (reportedFirstFrame) return
+                            reportedFirstFrame = true
+                            EventNotifier.trackEvent(
+                                "camera_first_frame",
+                                buildMap {
+                                    put("protocol", protocol.name)
+                                    put("model", sp.model)
+                                    put("mode", mode)
+                                    put("endpoint", world.yemyat.slicepilot.cloud.CameraStream.sanitizeEndpoint(url))
+                                    put("first_frame_ms", System.currentTimeMillis() - sessionStartedAt)
+                                    put("attempts", totalAttempts)
+                                    putAll(monitor.cameraDiagnostics())
+                                },
+                            )
+                        }
+
+                        if (isWebRtc) {
+                            attemptOutcome =
+                                webRtcCamera.play(
+                                    url = url,
+                                    onView = {
+                                        _cameraVideoReady.value = false
+                                        _cameraSurface.value = it
+                                    },
+                                    onPlaying = {
+                                        attemptFrames++
+                                        totalFrames++
+                                        workingTarget = currentTarget
+                                        _cameraVideoReady.value = true
+                                        reportFirstFrame("webrtc")
+                                    },
+                                )
+                            if (gen == cameraGen) {
+                                _cameraSurface.value = null
+                                _cameraVideoReady.value = false
+                            }
+                        }
                         val frameFlow =
-                            if (useSnapshot) {
+                            if (isWebRtc) {
+                                emptyFlow<android.graphics.Bitmap>()
+                            } else if (useSnapshot) {
                                 world.yemyat.slicepilot.cloud.CameraStream.snapshotFrames(
                                     url = url,
                                     intervalMs =
@@ -3108,24 +3168,13 @@ class AppViewModel(
                                 attemptFrames++
                                 totalFrames++
                                 workingTarget = currentTarget
-                                if (!reportedFirstFrame) {
-                                    reportedFirstFrame = true
-                                    EventNotifier.trackEvent(
-                                        "camera_first_frame",
-                                        buildMap {
-                                            put("protocol", protocol.name)
-                                            put("model", sp.model)
-                                            put("mode", if (useSnapshot) "snapshot" else "mjpeg")
-                                            put("endpoint", world.yemyat.slicepilot.cloud.CameraStream.sanitizeEndpoint(url))
-                                            put("first_frame_ms", System.currentTimeMillis() - sessionStartedAt)
-                                            put("attempts", totalAttempts)
-                                            putAll(monitor.cameraDiagnostics())
-                                        },
-                                    )
-                                }
+                                reportFirstFrame(if (useSnapshot) "snapshot" else "mjpeg")
                             }
                         attemptOutcome?.let { out ->
-                            lastOutcome = out
+                            // Port 8000 is a guess on most printers: its refusal must not replace the
+                            // answer an address that does exist gave.
+                            val guessed = isWebRtc && !monitor.cameraPrefersWebRtc && attemptFrames == 0
+                            if (!guessed || lastOutcome == null || !out.reason.isExpectedNetworkUnreachable) lastOutcome = out
                             totalDecodeFailures += out.decodeFailures
                             totalBytes += out.bytesRead
                         }
@@ -3190,7 +3239,7 @@ class AppViewModel(
                                 put("reason", out?.reason?.name ?: "UNKNOWN")
                                 put("http_code", out?.httpCode ?: -1)
                                 put("content_type", out?.contentType.orEmpty())
-                                put("endpoint", world.yemyat.slicepilot.cloud.CameraStream.sanitizeEndpoint(lastUrl))
+                                put("endpoint", world.yemyat.slicepilot.cloud.CameraStream.sanitizeEndpoint(out?.url ?: lastUrl))
                                 put("frames_decoded", totalFrames)
                                 put("decode_failures", totalDecodeFailures)
                                 put("bytes_read", totalBytes)
@@ -5371,6 +5420,9 @@ class AppViewModel(
 
     fun allPrinterProfiles(): List<String> = parseJsonStringArray(NativeLib.nativeGetPrinters()).sorted()
 
+    private fun nozzleOf(profile: String): String? =
+        BundledProfileCatalog.importedNozzleFor(profile) ?: PrinterProfileMatcher.extractNozzleSize(profile)
+
     private fun printerProfilePrefKey(p: ConnectedPrinter): String = "printer_profile_${p.id}"
 
     private fun savedProfileFor(p: ConnectedPrinter): String? =
@@ -5436,7 +5488,7 @@ class AppViewModel(
         if (localCatalog.isEmpty()) return
         val saved = savedProfileFor(p)?.takeIf { it in localCatalog }
         var local =
-            if (saved != null && !preferNozzle) {
+            if (saved != null && (!preferNozzle || BundledProfileCatalog.importedNozzleFor(saved) == _selectedNozzle.value)) {
                 saved
             } else {
                 findLocalProfile(
@@ -5454,7 +5506,7 @@ class AppViewModel(
             prefs.edit().putString(printerProfilePrefKey(p), local).apply()
         }
         NativeLib.nativeSelectPrinter(local)
-        PrinterProfileMatcher.extractNozzleSize(local)?.let { resolvedNozzle ->
+        nozzleOf(local)?.let { resolvedNozzle ->
             if (resolvedNozzle != _selectedNozzle.value) {
                 _selectedNozzle.value = resolvedNozzle
                 prefs.edit().putString("nozzle_size", resolvedNozzle).apply()
@@ -5527,7 +5579,12 @@ class AppViewModel(
     val amsSlotOverrides: StateFlow<Map<Int, FilamentSlot>> = _amsSlotOverrides.asStateFlow()
 
     /** True when the selected printer supports multi-colour AMS/Canvas printing. */
-    fun amsCapablePrinter(): Boolean = _demoMode.value || supportMaterialAvailable()
+    fun amsCapablePrinter(): Boolean = _demoMode.value || supportMaterialAvailable() || hasCrealityFilamentUnit()
+
+    /** A Creality printer without a filament unit reports one spool, the one on its holder. */
+    private fun hasCrealityFilamentUnit(): Boolean =
+        selectedPrinter?.lanPrinter?.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.CREALITY_WS &&
+            reportedPrinterTrays().size > 1
 
     /** True when the loaded model is multi-colour and the user is slicing it in AMS multi-colour mode. */
     fun isMultiColourActive(): Boolean =
@@ -5761,7 +5818,9 @@ class AppViewModel(
                 return listOf(MaterialOption(name, profile, presentSingle.colorHex, spoolType = name))
             }
         }
-        return compatible.map { MaterialOption(friendlyMaterial(it), it, null) }
+        return BundledProfileCatalog
+            .withDefaultFirst(context, _config.value.printer.orEmpty(), compatible)
+            .map { MaterialOption(friendlyMaterial(it), it, null) }
     }
 
     /** Every slicer preset the selected printer offers - what the Process row lists. */
@@ -5837,6 +5896,116 @@ class AppViewModel(
         )
     }
 
+    // ---- OrcaSlicer profiles the user added ----
+
+    private val _importedProfiles = MutableStateFlow(ImportedProfiles())
+    val importedProfiles: StateFlow<ImportedProfiles> = _importedProfiles.asStateFlow()
+
+    private val _profileImportResult = MutableStateFlow<ImportedProfiles.ImportResult?>(null)
+    val profileImportResult: StateFlow<ImportedProfiles.ImportResult?> = _profileImportResult.asStateFlow()
+
+    private val _importingProfiles = MutableStateFlow(false)
+    val importingProfiles: StateFlow<Boolean> = _importingProfiles.asStateFlow()
+
+    init {
+        if (NativeLib.isReady) refreshImportedProfiles()
+    }
+
+    private fun refreshImportedProfiles() {
+        val now = ImportedProfiles.parse(NativeLib.nativeGetImportedPresets())
+        BundledProfileCatalog.importedMachines = now.machines
+        BundledProfileCatalog.importedFilaments =
+            now.items.filter { it.kind == ImportedProfiles.Kind.FILAMENT }.mapTo(HashSet()) { it.name }
+        _importedProfiles.value = now
+    }
+
+    fun dismissProfileImportResult() {
+        _profileImportResult.value = null
+    }
+
+    /** Adds the presets in [uris]: `.json` files and the bundles OrcaSlicer exports. */
+    fun importProfiles(uris: List<android.net.Uri>) {
+        if (uris.isEmpty() || !NativeLib.isReady || _importingProfiles.value) return
+        _importingProfiles.value = true
+        viewModelScope.launch {
+            val result =
+                withContext(Dispatchers.IO) {
+                    val folder = File(context.cacheDir, "profile_import")
+                    folder.deleteRecursively()
+                    val unread = mutableListOf<ImportedProfiles.Skipped>()
+                    val files =
+                        uris.mapIndexedNotNull { index, uri ->
+                            // A folder each: two picks can have the same name.
+                            val name = displayName(uri).replace(Regex("[/\\\\\u0000]"), "_")
+                            val file = File(File(folder, index.toString()).apply { mkdirs() }, name)
+                            try {
+                                context.contentResolver.openInputStream(uri)?.use { input ->
+                                    file.outputStream().use { input.copyTo(it) }
+                                } ?: throw java.io.FileNotFoundException()
+                                file.absolutePath
+                            } catch (e: Exception) {
+                                android.util.Log.w("AppViewModel", "Can't read a picked profile", e)
+                                unread += ImportedProfiles.Skipped(name, ImportedProfiles.Reason.UNREADABLE)
+                                null
+                            }
+                        }
+                    val answer = ImportedProfiles.parseResult(NativeLib.nativeImportPresets(files.toTypedArray()))
+                    folder.deleteRecursively()
+                    refreshImportedProfiles()
+                    answer.copy(skipped = unread + answer.skipped)
+                }
+            _importingProfiles.value = false
+            _profileImportResult.value = result
+            EventNotifier.trackEvent(
+                "profiles_imported",
+                ImportedProfiles.Kind.entries.associate { kind -> kind.key to result.imported.count { it.kind == kind } } +
+                    ImportedProfiles.Reason.entries.associate { reason ->
+                        "skipped_${reason.name.lowercase()}" to result.skipped.count { it.reason == reason }
+                    },
+            )
+            // One printer: that is what they want to slice for. A bundle with every nozzle size is their pick.
+            val printers = result.imported.filter { it.kind == ImportedProfiles.Kind.PRINTER }
+            val current = _config.value.printer
+            if (printers.size == 1) {
+                setSetupPrinter(printers.single().name)
+            } else if (current != null && result.imported.isNotEmpty()) {
+                // The same name again brings new settings, and the lists of the current printer can have grown.
+                setSetupPrinter(current)
+            }
+        }
+    }
+
+    private fun displayName(uri: android.net.Uri): String =
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "profile"
+
+    fun deleteImportedProfile(item: ImportedProfiles.Item) {
+        viewModelScope.launch {
+            val deleted =
+                withContext(Dispatchers.IO) {
+                    NativeLib.nativeDeleteImportedPreset(item.kind.key, item.name).also { refreshImportedProfiles() }
+                }
+            if (!deleted) return@launch
+            EventNotifier.trackEvent("imported_profile_deleted", mapOf("type" to item.kind.key))
+            val current = _config.value.printer
+            if (item.kind != ImportedProfiles.Kind.PRINTER || current != item.name) {
+                current?.let { setSetupPrinter(it) }
+                return@launch
+            }
+            val p = selectedPrinter
+            val next =
+                if (p != null) {
+                    findLocalProfile(p.model, _selectedNozzle.value, p.name, protocol = p.lanPrinter?.protocol)
+                } else {
+                    defaultProfileWithoutPrinter()
+                }
+            next?.let { setSetupPrinter(it) }
+        }
+    }
+
     /**
      * Slice for [profile]: make it the native selection and remember it (per printer when
      * connected), plus take the nozzle the profile name carries and refresh compatible materials /
@@ -5848,7 +6017,7 @@ class AppViewModel(
             prefs.edit().putString(printerProfilePrefKey(p), profile).apply()
         }
         updateConfig { it.copy(printer = profile) }
-        PrinterProfileMatcher.extractNozzleSize(profile)?.let { nozzle ->
+        nozzleOf(profile)?.let { nozzle ->
             if (nozzle != _selectedNozzle.value) {
                 _selectedNozzle.value = nozzle
                 prefs.edit().putString("nozzle_size", nozzle).apply()

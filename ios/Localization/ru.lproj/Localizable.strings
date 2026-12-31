@@ -39,6 +39,7 @@
 "< 1m left" = "осталось < 1 мин";
 "A plate holds %lld parts at most. Nothing was added." = "На столе может быть не больше %1$lld деталей. Ничего не добавлено.";
 "A sign-in code was emailed to your address." = "Код для входа отправлен на вашу эл. почту.";
+"Already included in SlicePilot" = "Уже есть в SlicePilot";
 "AMS filament map" = "Сопоставление филамента AMS";
 "API key" = "Ключ API";
 "API key rejected by %@. Check your Moonraker API key." = "%@ отклонил API-ключ. Проверьте API-ключ Moonraker.";
@@ -162,6 +163,7 @@
 "Browse fonts" = "Выбрать шрифт";
 "Browser sign-in for Printables isn't configured in this build." = "Вход в Printables через браузер не настроен в этой сборке.";
 "Build plate" = "Платформа печати";
+"Builds on “%@”, which SlicePilot doesn’t have" = "Основан на профиле «%@», которого нет в SlicePilot";
 "By continuing with Google, you agree to the ELEGOO Terms of Service and Privacy Policy." = "Продолжая через Google, вы принимаете Условия и Политику конфиденциальности ELEGOO.";
 "CC1 upload failed (HTTP %lld): %@" = "Ошибка загрузки на CC1 (HTTP %lld): %@";
 "CC2 upload failed (HTTP %lld): %@" = "Ошибка загрузки на CC2 (HTTP %lld): %@";
@@ -173,6 +175,7 @@
 "Camera snapshot closed before delivering a frame." = "Снимок камеры закрылся, не передав ни одного кадра.";
 "Camera stream closed before delivering a frame." = "Видеопоток камеры закрылся, не передав ни одного кадра.";
 "Camera stream closed before sending any frames." = "Видеопоток камеры закрылся, не передав ни одного кадра.";
+"Camera stream disconnected." = "Видеопоток камеры прерван.";
 "Camera token expired — tap Retry camera (%lld)" = "Токен камеры истёк — нажмите «Повторить камеру» (%lld)";
 "Cancel" = "Отмена";
 "Cancel a detached or failed part without stopping the rest of the build plate." = "Отмените отклеившуюся или неудачную деталь, не останавливая остальную печать.";
@@ -298,6 +301,7 @@
 "Delete text" = "Удалить текст";
 "Delete this g-code?" = "Удалить этот G-code?";
 "Delete this photo?" = "Удалить это фото?";
+"Delete this profile?" = "Удалить этот профиль?";
 "Demo mode — printing is simulated" = "Демо-режим — печать имитируется";
 "Demo printer — %lld photo(s), no live feed" = "Демо-принтер — фото: %lld, нет трансляции";
 "Demo printer — no camera feed" = "Демо-принтер — нет видео";
@@ -431,6 +435,8 @@
 "Honeycomb" = "Соты";
 "I agree to the [ELEGOO Terms of Service](%@) and [Privacy Policy](%@)." = "Я принимаю [Условия использования ELEGOO](%1$@) и [Политику конфиденциальности](%2$@).";
 "I don't have one yet" = "У меня его пока нет";
+"Import OrcaSlicer profiles" = "Импорт профилей OrcaSlicer";
+"Imported" = "Импортированные";
 "IMPROVED" = "УЛУЧШЕНО";
 "IP address or hostname" = "IP-адрес или имя хоста";
 "Idle" = "Ожидание";
@@ -495,6 +501,7 @@
 "Layer height" = "Высота слоя";
 "Layers" = "Слои";
 "Leave on Auto to use the selected filament preset's temperatures." = "Оставьте Авто для использования температур выбранного профиля филамента.";
+"Left out" = "Пропущено";
 "Length" = "Длина";
 "Level bed" = "Выровнять стол";
 "Level bed now?" = "Выровнять стол сейчас?";
@@ -642,12 +649,14 @@
 "No room for another copy" = "Нет места для ещё одной копии";
 "No room on the plate, skipped for now: %@" = "Нет места на столе, пока пропущено: %@";
 "None" = "Нет";
+"Not a printer, filament or process profile" = "Это не профиль принтера, филамента или процесса";
 "Not now" = "Не сейчас";
 "Not set" = "Не задано";
 "Not signed in to Bambu Lab Cloud" = "Вход в Bambu Lab Cloud не выполнен";
 "Not signed in." = "Вход не выполнен.";
 "Nothing kept yet" = "Пока ничего не сохранено";
 "Nothing sliced yet" = "Пока ничего не нарезано";
+"Nothing was imported" = "Ничего не импортировано";
 "Notifications" = "Уведомления";
 "Nozzle" = "Сопло";
 "Nozzle %@° · Bed %@°%@" = "Сопло %1$@° · Стол %2$@°%3$@";
@@ -741,6 +750,7 @@
 "Preparing slice…" = "Подготовка нарезки…";
 "Preset" = "Пресет";
 "Preset defaults" = "Значения пресета";
+"Preset files (.json) or the bundles OrcaSlicer exports" = "Файлы профилей (.json) или наборы, экспортированные из OrcaSlicer";
 "Preset name" = "Название пресета";
 "Preview 3D" = "3D-превью";
 "Preview your customized MakerWorld model in interactive 3D with filament colours right above the form, then reuse it to slice in one tap." = "Смотрите настроенную модель MakerWorld в интерактивном 3D с цветами филамента прямо над формой, а затем нарежьте её одним касанием.";
@@ -797,6 +807,7 @@
 "Pro subscriptions are coming later. Unlock 3D Text Engraving free today — no payment or card needed." = "Подписка Pro появится позже. Разблокируйте 3D-гравировку текста бесплатно — без карты.";
 "Probe bed before printing (~3 min)" = "Зондировать стол перед печатью (~3 мин)";
 "Process" = "Процесс";
+"Profiles imported" = "Профили импортированы";
 "Prusa Account did not finish the sign-in." = "Prusa Account не завершил вход.";
 "Prusa Account email" = "E-mail Prusa Account";
 "Prusa MK4 / CORE One / XL / MINI+ with PrusaLink. Enter your PrusaLink password (or user:password)." = "Prusa MK4 / CORE One / XL / MINI+ с PrusaLink. Введите пароль PrusaLink (или пользователь:пароль).";
@@ -1076,6 +1087,7 @@
 "Thingiverse API token required" = "Требуется API-токен Thingiverse";
 "This 3MF uses %lld colours, but this printer has no AMS/Canvas — it will slice in one colour." = "В этом 3MF цветов: %lld, но у принтера нет AMS/Canvas — нарезка будет одноцветной.";
 "This Cults model is no longer available." = "Эта модель Cults больше недоступна.";
+"This file couldn’t be read" = "Не удалось прочитать этот файл";
 "This G-code contains no printable extrusion moves." = "В этом G-коде нет движений с экструзией.";
 "This G-code triggered safety checks. Inspect the preview before starting:" = "Этот G-code вызвал предупреждения безопасности. Проверьте предпросмотр:";
 "This G-code was sliced for %@. Slice again for %@ before printing." = "Этот G-код нарезан для %1$@. Перед печатью нарежьте заново для %2$@.";
@@ -1119,7 +1131,7 @@
 "Unexpected response from MakerWorld customizer." = "Неожиданный ответ конструктора MakerWorld.";
 "Uniform" = "Равномерно";
 "Unknown" = "Неизвестно";
-"Unrooted Creality OS (K1 / K2 / Hi / Ender-3 V3 / K3) over WebSocket port 9999." = "Creality OS без root (K1 / K2 / Hi / Ender-3 V3 / K3) через WebSocket, порт 9999.";
+"Unrooted Creality OS (K1 / K2 / Hi / Ender-3 V3 / K3 / SPARKX i7) over WebSocket port 9999." = "Creality OS без root (K1 / K2 / Hi / Ender-3 V3 / K3 / SPARKX i7) через WebSocket, порт 9999.";
 "Unsupported camera format (%@)." = "Неподдерживаемый формат камеры (%@).";
 "Unsupported protocol." = "Неподдерживаемый протокол.";
 "Unsupported sign-in provider: %@" = "Неподдерживаемый способ входа: %@";

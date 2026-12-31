@@ -655,7 +655,7 @@ public final class LanBlockingSocket: @unchecked Sendable {
                     if !done.get() {
                         done.set(true)
                         timer.cancel()
-                        cont.resume(throwing: CameraStreamError.connectionFailed("\(e)"))
+                        cont.resume(throwing: CameraStreamError.connectionFailed(String(localized: "Couldn't load camera stream.")))
                     }
                 case .waiting(let e):
                     self?.markClosed("\(e)")
@@ -663,7 +663,7 @@ public final class LanBlockingSocket: @unchecked Sendable {
                         done.set(true)
                         timer.cancel()
                         self?.conn.cancel()
-                        cont.resume(throwing: CameraStreamError.connectionFailed("\(e)"))
+                        cont.resume(throwing: CameraStreamError.connectionFailed(String(localized: "Couldn't load camera stream.")))
                     }
                 case .cancelled:
                     self?.markClosed("closed")

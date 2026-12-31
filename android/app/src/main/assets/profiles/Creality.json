@@ -51,6 +51,10 @@
         {
             "name": "Creality K2 Pro",
             "sub_path": "machine/Creality K2 Pro.json"
+        },
+        {
+            "name": "Creality SPARKX i7",
+            "sub_path": "machine/Creality SPARKX i7.json"
         }
     ],
     "process_list": [
@@ -81,6 +85,10 @@
         {
             "name": "0.08mm HueForge @Creality K2 Pro 0.4 nozzle",
             "sub_path": "process/0.08mm HueForge @Creality K2 Pro 0.4 nozzle.json"
+        },
+        {
+            "name": "0.08mm HueForge @Creality SPARKX i7 0.4 nozzle",
+            "sub_path": "process/0.08mm HueForge @Creality SPARKX i7 0.4 nozzle.json"
         },
         {
             "name": "0.08mm SuperDetail @Creality Hi",
@@ -115,8 +123,16 @@
             "sub_path": "process/0.08mm SuperDetail @Creality K2 Pro 0.4 nozzle.json"
         },
         {
+            "name": "0.08mm SuperDetail @Creality SPARKX i7 0.4 nozzle",
+            "sub_path": "process/0.08mm SuperDetail @Creality SPARKX i7 0.4 nozzle.json"
+        },
+        {
             "name": "0.10mm HighDetail @Creality K2 Plus 0.2 nozzle",
             "sub_path": "process/0.10mm HighDetail @Creality K2 Plus 0.2 nozzle.json"
+        },
+        {
+            "name": "0.10mm HighDetail @Creality SPARKX i7 0.2 nozzle",
+            "sub_path": "process/0.10mm HighDetail @Creality SPARKX i7 0.2 nozzle.json"
         },
         {
             "name": "0.12mm Detail @Creality K2 0.4 nozzle",
@@ -153,6 +169,10 @@
         {
             "name": "0.12mm Fine @Creality Hi",
             "sub_path": "process/0.12mm Fine @Creality Hi 0.4 nozzle.json"
+        },
+        {
+            "name": "0.12mm Fine @Creality SPARKX i7 0.4 nozzle",
+            "sub_path": "process/0.12mm Fine @Creality SPARKX i7 0.4 nozzle.json"
         },
         {
             "name": "0.14mm Optimal @Creality K2 Plus 0.2 nozzle",
@@ -205,6 +225,10 @@
         {
             "name": "0.16mm Optimal @Creality K2 Pro 0.4 nozzle",
             "sub_path": "process/0.16mm Optimal @Creality K2 Pro 0.4 nozzle.json"
+        },
+        {
+            "name": "0.16mm Optimal @Creality SPARKX i7 0.4 nozzle",
+            "sub_path": "process/0.16mm Optimal @Creality SPARKX i7 0.4 nozzle.json"
         },
         {
             "name": "0.18mm Detail @Creality K2 Plus 0.6 nozzle",
@@ -267,6 +291,10 @@
             "sub_path": "process/0.20mm Standard @Creality K2 Pro 0.4 nozzle.json"
         },
         {
+            "name": "0.20mm Standard @Creality SPARKX i7 0.4 nozzle",
+            "sub_path": "process/0.20mm Standard @Creality SPARKX i7 0.4 nozzle.json"
+        },
+        {
             "name": "0.20mm Strength @Creality K2 Plus 0.4 nozzle",
             "sub_path": "process/0.20mm Strength @Creality K2 Plus 0.4 nozzle.json"
         },
@@ -323,6 +351,10 @@
             "sub_path": "process/0.24mm Draft @Creality K2 Pro 0.4 nozzle.json"
         },
         {
+            "name": "0.24mm Draft @Creality SPARKX i7 0.4 nozzle",
+            "sub_path": "process/0.24mm Draft @Creality SPARKX i7 0.4 nozzle.json"
+        },
+        {
             "name": "0.24mm Optimal @Creality K2 Plus 0.6 nozzle",
             "sub_path": "process/0.24mm Optimal @Creality K2 Plus 0.6 nozzle.json"
         },
@@ -345,6 +377,10 @@
         {
             "name": "0.28mm SuperDraft @Creality K2 Pro 0.4 nozzle",
             "sub_path": "process/0.28mm SuperDraft @Creality K2 Pro 0.4 nozzle.json"
+        },
+        {
+            "name": "0.28mm SuperDraft @Creality SPARKX i7 0.4 nozzle",
+            "sub_path": "process/0.28mm SuperDraft @Creality SPARKX i7 0.4 nozzle.json"
         },
         {
             "name": "0.30mm Standard @Creality Hi",
@@ -377,6 +413,10 @@
         {
             "name": "0.30mm Standard @Creality K2 Pro 0.6 nozzle",
             "sub_path": "process/0.30mm Standard @Creality K2 Pro 0.6 nozzle.json"
+        },
+        {
+            "name": "0.30mm Standard @Creality SPARKX i7 0.6 nozzle",
+            "sub_path": "process/0.30mm Standard @Creality SPARKX i7 0.6 nozzle.json"
         },
         {
             "name": "0.30mm Strength @Creality K2 Plus 0.6 nozzle",
@@ -433,6 +473,10 @@
         {
             "name": "0.40mm Standard @Creality K2 Pro 0.8 nozzle",
             "sub_path": "process/0.40mm Standard @Creality K2 Pro 0.8 nozzle.json"
+        },
+        {
+            "name": "0.40mm Standard @Creality SPARKX i7 0.8 nozzle",
+            "sub_path": "process/0.40mm Standard @Creality SPARKX i7 0.8 nozzle.json"
         },
         {
             "name": "0.40mm Strength @Creality K2 Plus 0.8 nozzle",
@@ -841,6 +885,10 @@
             "sub_path": "filament/Generic HIPS @K2 Plus-all.json"
         },
         {
+            "name": "CR-PETG @SPARKX i7-all",
+            "sub_path": "filament/CR-PETG @SPARKX i7-all.json"
+        },
+        {
             "name": "Generic PETG @Ender-3 V3 Plus-all",
             "sub_path": "filament/Generic PETG @Ender-3 V3 Plus-all.json"
         },
@@ -877,6 +925,10 @@
             "sub_path": "filament/Generic PETG @K2-all.json"
         },
         {
+            "name": "Generic PETG @SPARKX i7-all",
+            "sub_path": "filament/Generic PETG @SPARKX i7-all.json"
+        },
+        {
             "name": "Generic PETG-CF @Ender-3 V3 Plus-all",
             "sub_path": "filament/Generic PETG-CF @Ender-3 V3 Plus-all.json"
         },
@@ -895,6 +947,22 @@
         {
             "name": "Generic PETG-CF @K2-all",
             "sub_path": "filament/Generic PETG-CF @K2-all.json"
+        },
+        {
+            "name": "Generic PETG-CF @SPARKX i7-all",
+            "sub_path": "filament/Generic PETG-CF @SPARKX i7-all.json"
+        },
+        {
+            "name": "Hyper PETG @SPARKX i7-all",
+            "sub_path": "filament/Hyper PETG @SPARKX i7-all.json"
+        },
+        {
+            "name": "Hyper PETG-CF @SPARKX i7-all",
+            "sub_path": "filament/Hyper PETG-CF @SPARKX i7-all.json"
+        },
+        {
+            "name": "Soleyin Basic PETG @SPARKX i7-all",
+            "sub_path": "filament/Soleyin Basic PETG @SPARKX i7-all.json"
         },
         {
             "name": "Generic PP @Ender-3 V3 Plus-all",
@@ -1149,6 +1217,34 @@
             "sub_path": "filament/Generic PETG @Creality.json"
         },
         {
+            "name": "CR-PLA @SPARKX i7-all",
+            "sub_path": "filament/CR-PLA @SPARKX i7-all.json"
+        },
+        {
+            "name": "CR-PLA Fluo @SPARKX i7-all",
+            "sub_path": "filament/CR-PLA Fluo @SPARKX i7-all.json"
+        },
+        {
+            "name": "CR-PLA Matte @SPARKX i7-all",
+            "sub_path": "filament/CR-PLA Matte @SPARKX i7-all.json"
+        },
+        {
+            "name": "CR-Silk @SPARKX i7-all",
+            "sub_path": "filament/CR-Silk @SPARKX i7-all.json"
+        },
+        {
+            "name": "EN-PLA+ @SPARKX i7-all",
+            "sub_path": "filament/EN-PLA+ @SPARKX i7-all.json"
+        },
+        {
+            "name": "ENDER FAST PLA @SPARKX i7-all",
+            "sub_path": "filament/ENDER FAST PLA @SPARKX i7-all.json"
+        },
+        {
+            "name": "Ender-PLA @SPARKX i7-all",
+            "sub_path": "filament/Ender-PLA @SPARKX i7-all.json"
+        },
+        {
             "name": "Generic PLA @Creality",
             "sub_path": "filament/Generic PLA @Creality.json"
         },
@@ -1183,6 +1279,10 @@
         {
             "name": "Generic PLA @K2-all",
             "sub_path": "filament/Generic PLA @K2-all.json"
+        },
+        {
+            "name": "Generic PLA @SPARKX i7-all",
+            "sub_path": "filament/Generic PLA @SPARKX i7-all.json"
         },
         {
             "name": "Generic PLA HF @Creality",
@@ -1221,6 +1321,10 @@
             "sub_path": "filament/Generic PLA-CF @K2-all.json"
         },
         {
+            "name": "Generic PLA-CF @SPARKX i7-all",
+            "sub_path": "filament/Generic PLA-CF @SPARKX i7-all.json"
+        },
+        {
             "name": "Generic PLA-Silk @Ender-3 V3 Plus-all",
             "sub_path": "filament/Generic PLA-Silk @Ender-3 V3 Plus-all.json"
         },
@@ -1253,6 +1357,10 @@
             "sub_path": "filament/Generic PLA-Silk @K2-all.json"
         },
         {
+            "name": "Generic PLA-Silk @SPARKX i7-all",
+            "sub_path": "filament/Generic PLA-Silk @SPARKX i7-all.json"
+        },
+        {
             "name": "Generic Speed PLA @Creality HF",
             "sub_path": "filament/Generic Speed PLA @Creality HF.json"
         },
@@ -1261,8 +1369,40 @@
             "sub_path": "filament/Generic Support for PLA @K2 Plus-all.json"
         },
         {
+            "name": "Hyper Luminous @SPARKX i7-all",
+            "sub_path": "filament/Hyper Luminous @SPARKX i7-all.json"
+        },
+        {
+            "name": "Hyper Marble @SPARKX i7-all",
+            "sub_path": "filament/Hyper Marble @SPARKX i7-all.json"
+        },
+        {
+            "name": "Hyper PLA @SPARKX i7-all",
+            "sub_path": "filament/Hyper PLA @SPARKX i7-all.json"
+        },
+        {
+            "name": "Hyper PLA-CF @SPARKX i7-all",
+            "sub_path": "filament/Hyper PLA-CF @SPARKX i7-all.json"
+        },
+        {
+            "name": "Hyper Stardust @SPARKX i7-all",
+            "sub_path": "filament/Hyper Stardust @SPARKX i7-all.json"
+        },
+        {
+            "name": "Soleyin Ultra PLA @SPARKX i7-all",
+            "sub_path": "filament/Soleyin Ultra PLA @SPARKX i7-all.json"
+        },
+        {
+            "name": "CR-TPU @SPARKX i7-all",
+            "sub_path": "filament/CR-TPU @SPARKX i7-all.json"
+        },
+        {
             "name": "Generic TPU 64D @K2 Plus-all",
             "sub_path": "filament/Generic TPU 64D @K2 Plus-all.json"
+        },
+        {
+            "name": "Generic TPU 64D @SPARKX i7-all",
+            "sub_path": "filament/Generic TPU 64D @SPARKX i7-all.json"
         },
         {
             "name": "Generic TPU @Creality",
@@ -1299,6 +1439,14 @@
         {
             "name": "Generic TPU @K2-all",
             "sub_path": "filament/Generic TPU @K2-all.json"
+        },
+        {
+            "name": "Generic TPU @SPARKX i7-all",
+            "sub_path": "filament/Generic TPU @SPARKX i7-all.json"
+        },
+        {
+            "name": "HP-TPU @SPARKX i7-all",
+            "sub_path": "filament/HP-TPU @SPARKX i7-all.json"
         },
         {
             "name": "Generic ABS @Creality Ender-3V3-all",
@@ -1645,6 +1793,22 @@
         {
             "name": "Creality K2 Pro 0.8 nozzle",
             "sub_path": "machine/Creality K2 Pro 0.8 nozzle.json"
+        },
+        {
+            "name": "Creality SPARKX i7 0.2 nozzle",
+            "sub_path": "machine/Creality SPARKX i7 0.2 nozzle.json"
+        },
+        {
+            "name": "Creality SPARKX i7 0.4 nozzle",
+            "sub_path": "machine/Creality SPARKX i7 0.4 nozzle.json"
+        },
+        {
+            "name": "Creality SPARKX i7 0.6 nozzle",
+            "sub_path": "machine/Creality SPARKX i7 0.6 nozzle.json"
+        },
+        {
+            "name": "Creality SPARKX i7 0.8 nozzle",
+            "sub_path": "machine/Creality SPARKX i7 0.8 nozzle.json"
         }
     ]
 }

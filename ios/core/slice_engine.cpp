@@ -50,6 +50,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r_version.h"
 
+#include "libslic3r/SlicePilotPresetImport.hpp"
 #include "jni/preview_parse.h"
 #include "jni/text_emboss.h"
 
@@ -1646,7 +1647,8 @@ std::string compatiblePrintersJson() {
 std::string compatibleProcessesJson() {
     std::lock_guard<std::mutex> lock(g_preset_mutex);
     if (!g_preset_bundle) return "[]";
-    return presets_to_json(g_preset_bundle->prints, true);
+    const std::string names = presets_to_json(g_preset_bundle->prints, true);
+    return names == "[]" ? preset_import::stand_in_processes(*g_preset_bundle) : names;
 }
 
 std::string compatibleFilamentsJson() {
@@ -1677,6 +1679,41 @@ bool selectProcess(const std::string &processName) {
         return ok;
     } catch (const std::exception &e) {
         SLICE_LOGE("selectProcess failed: %s", e.what());
+        return false;
+    }
+}
+
+std::string importPresets(const std::string &paths) {
+    std::lock_guard<std::mutex> lock(g_preset_mutex);
+    if (!g_preset_bundle) return "{}";
+    try {
+        std::vector<std::string> files;
+        if (!paths.empty()) boost::split(files, paths, boost::is_any_of("\n"));
+        return preset_import::run(*g_preset_bundle, *g_app_config, files);
+    } catch (const std::exception &e) {
+        SLICE_LOGE("importPresets failed: %s", e.what());
+        return "{}";
+    }
+}
+
+std::string importedPresetsJson() {
+    std::lock_guard<std::mutex> lock(g_preset_mutex);
+    if (!g_preset_bundle) return "{}";
+    try {
+        return preset_import::list(*g_preset_bundle);
+    } catch (const std::exception &e) {
+        SLICE_LOGE("importedPresets failed: %s", e.what());
+        return "{}";
+    }
+}
+
+bool deleteImportedPreset(const std::string &type, const std::string &name) {
+    std::lock_guard<std::mutex> lock(g_preset_mutex);
+    if (!g_preset_bundle) return false;
+    try {
+        return preset_import::remove(*g_preset_bundle, type, name);
+    } catch (const std::exception &e) {
+        SLICE_LOGE("deleteImportedPreset failed: %s", e.what());
         return false;
     }
 }

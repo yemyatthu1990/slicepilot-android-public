@@ -39,6 +39,7 @@
 "< 1m left" = "< 1m left";
 "A plate holds %lld parts at most. Nothing was added." = "A plate holds %lld parts at most. Nothing was added.";
 "A sign-in code was emailed to your address." = "A sign-in code was emailed to your address.";
+"Already included in SlicePilot" = "Already included in SlicePilot";
 "AMS filament map" = "AMS filament map";
 "API key" = "API key";
 "API key rejected by %@. Check your Moonraker API key." = "API key rejected by %@. Check your Moonraker API key.";
@@ -162,6 +163,7 @@
 "Browse fonts" = "Browse fonts";
 "Browser sign-in for Printables isn't configured in this build." = "Browser sign-in for Printables isn't configured in this build.";
 "Build plate" = "Build plate";
+"Builds on “%@”, which SlicePilot doesn’t have" = "Builds on “%@”, which SlicePilot doesn’t have";
 "By continuing with Google, you agree to the ELEGOO Terms of Service and Privacy Policy." = "By continuing with Google, you agree to the ELEGOO Terms of Service and Privacy Policy.";
 "CC1 upload failed (HTTP %lld): %@" = "CC1 upload failed (HTTP %lld): %@";
 "CC2 upload failed (HTTP %lld): %@" = "CC2 upload failed (HTTP %lld): %@";
@@ -173,6 +175,7 @@
 "Camera snapshot closed before delivering a frame." = "Camera snapshot closed before delivering a frame.";
 "Camera stream closed before delivering a frame." = "Camera stream closed before delivering a frame.";
 "Camera stream closed before sending any frames." = "Camera stream closed before sending any frames.";
+"Camera stream disconnected." = "Camera stream disconnected.";
 "Camera token expired — tap Retry camera (%lld)" = "Camera token expired — tap Retry camera (%lld)";
 "Cancel" = "Cancel";
 "Cancel a detached or failed part without stopping the rest of the build plate." = "Cancel a detached or failed part without stopping the rest of the build plate.";
@@ -298,6 +301,7 @@
 "Delete text" = "Delete text";
 "Delete this g-code?" = "Delete this g-code?";
 "Delete this photo?" = "Delete this photo?";
+"Delete this profile?" = "Delete this profile?";
 "Demo mode — printing is simulated" = "Demo mode — printing is simulated";
 "Demo printer — %lld photo(s), no live feed" = "Demo printer — %lld photo(s), no live feed";
 "Demo printer — no camera feed" = "Demo printer — no camera feed";
@@ -431,6 +435,8 @@
 "Honeycomb" = "Honeycomb";
 "I agree to the [ELEGOO Terms of Service](%@) and [Privacy Policy](%@)." = "I agree to the [ELEGOO Terms of Service](%@) and [Privacy Policy](%@).";
 "I don't have one yet" = "I don't have one yet";
+"Import OrcaSlicer profiles" = "Import OrcaSlicer profiles";
+"Imported" = "Imported";
 "IMPROVED" = "IMPROVED";
 "IP address or hostname" = "IP address or hostname";
 "Idle" = "Idle";
@@ -495,6 +501,7 @@
 "Layer height" = "Layer height";
 "Layers" = "Layers";
 "Leave on Auto to use the selected filament preset's temperatures." = "Leave on Auto to use the selected filament preset's temperatures.";
+"Left out" = "Left out";
 "Length" = "Length";
 "Level bed" = "Level bed";
 "Level bed now?" = "Level bed now?";
@@ -642,12 +649,14 @@
 "No room for another copy" = "No room for another copy";
 "No room on the plate, skipped for now: %@" = "No room on the plate, skipped for now: %@";
 "None" = "None";
+"Not a printer, filament or process profile" = "Not a printer, filament or process profile";
 "Not now" = "Not now";
 "Not set" = "Not set";
 "Not signed in to Bambu Lab Cloud" = "Not signed in to Bambu Lab Cloud";
 "Not signed in." = "Not signed in.";
 "Nothing kept yet" = "Nothing kept yet";
 "Nothing sliced yet" = "Nothing sliced yet";
+"Nothing was imported" = "Nothing was imported";
 "Notifications" = "Notifications";
 "Nozzle" = "Nozzle";
 "Nozzle %@° · Bed %@°%@" = "Nozzle %@° · Bed %@°%@";
@@ -741,6 +750,7 @@
 "Preparing slice…" = "Preparing slice…";
 "Preset" = "Preset";
 "Preset defaults" = "Preset defaults";
+"Preset files (.json) or the bundles OrcaSlicer exports" = "Preset files (.json) or the bundles OrcaSlicer exports";
 "Preset name" = "Preset name";
 "Preview 3D" = "Preview 3D";
 "Preview your customized MakerWorld model in interactive 3D with filament colours right above the form, then reuse it to slice in one tap." = "Preview your customized MakerWorld model in interactive 3D with filament colours right above the form, then reuse it to slice in one tap.";
@@ -797,6 +807,7 @@
 "Pro subscriptions are coming later. Unlock 3D Text Engraving free today — no payment or card needed." = "Pro subscriptions are coming later. Unlock 3D Text Engraving free today — no payment or card needed.";
 "Probe bed before printing (~3 min)" = "Probe bed before printing (~3 min)";
 "Process" = "Process";
+"Profiles imported" = "Profiles imported";
 "Prusa Account did not finish the sign-in." = "Prusa Account did not finish the sign-in.";
 "Prusa Account email" = "Prusa Account email";
 "Prusa MK4 / CORE One / XL / MINI+ with PrusaLink. Enter your PrusaLink password (or user:password)." = "Prusa MK4 / CORE One / XL / MINI+ with PrusaLink. Enter your PrusaLink password (or user:password).";
@@ -1076,6 +1087,7 @@
 "Thingiverse API token required" = "Thingiverse API token required";
 "This 3MF uses %lld colours, but this printer has no AMS/Canvas — it will slice in one colour." = "This 3MF uses %lld colours, but this printer has no AMS/Canvas — it will slice in one colour.";
 "This Cults model is no longer available." = "This Cults model is no longer available.";
+"This file couldn’t be read" = "This file couldn’t be read";
 "This G-code contains no printable extrusion moves." = "This G-code contains no printable extrusion moves.";
 "This G-code triggered safety checks. Inspect the preview before starting:" = "This G-code triggered safety checks. Inspect the preview before starting:";
 "This G-code was sliced for %@. Slice again for %@ before printing." = "This G-code was sliced for %@. Slice again for %@ before printing.";
@@ -1119,7 +1131,7 @@
 "Unexpected response from MakerWorld customizer." = "Unexpected response from MakerWorld customizer.";
 "Uniform" = "Uniform";
 "Unknown" = "Unknown";
-"Unrooted Creality OS (K1 / K2 / Hi / Ender-3 V3 / K3) over WebSocket port 9999." = "Unrooted Creality OS (K1 / K2 / Hi / Ender-3 V3 / K3) over WebSocket port 9999.";
+"Unrooted Creality OS (K1 / K2 / Hi / Ender-3 V3 / K3 / SPARKX i7) over WebSocket port 9999." = "Unrooted Creality OS (K1 / K2 / Hi / Ender-3 V3 / K3 / SPARKX i7) over WebSocket port 9999.";
 "Unsupported camera format (%@)." = "Unsupported camera format (%@).";
 "Unsupported protocol." = "Unsupported protocol.";
 "Unsupported sign-in provider: %@" = "Unsupported sign-in provider: %@";

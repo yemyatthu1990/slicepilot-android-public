@@ -141,6 +141,13 @@ class LanPrintMonitorMoonraker : PrintMonitor {
 
     override fun cameraSnapshotUrls(ip: String): List<String> = effectiveCameraPlan(ip).snapshotUrls
 
+    /** A Creality printer such as the SPARKX i7 has Moonraker open but lists no webcam in it. */
+    override fun cameraWebRtcUrl(ip: String): String? {
+        if (webcamCount > 0 || isSnapmakerU1) return null
+        val (host, _) = parseHostAndPort(ip)
+        return WebRtcCamera.url(host.ifBlank { currentHost })
+    }
+
     override fun cameraApiKey(): String = currentApiKey
 
     override suspend fun awaitCameraReady(timeoutMs: Long) {

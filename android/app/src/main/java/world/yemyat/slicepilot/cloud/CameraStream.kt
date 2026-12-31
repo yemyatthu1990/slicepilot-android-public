@@ -120,6 +120,9 @@ object CameraStream {
                 // Anycubic: the path is `/live/<LAN token>` - keep the token out of telemetry.
                 val u = URL(rawUrl.substring(4))
                 "flv+${u.protocol}://<host>:${if (u.port > 0) u.port else 80}/live/<token>"
+            } else if (WebRtcCamera.isWebRtcUrl(rawUrl)) {
+                val u = URI(rawUrl)
+                "webrtc://<host>:${u.port}${u.path}"
             } else {
                 val u = URL(rawUrl)
                 val portPart = if (u.port > 0) ":${u.port}" else ""

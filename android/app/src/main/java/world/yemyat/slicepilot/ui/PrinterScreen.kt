@@ -137,8 +137,9 @@ fun PrinterScreen(
     }
 
     val nozzleSizes = remember(printer, config.printer) { vm.nozzleSizesFor(printer?.model ?: "") }
-    val recommendedProfiles = remember(printer, config.printer) { vm.setupPrinterOptions() }
-    val allPrinterProfiles = remember(printer, config.printer) { vm.allPrinterProfiles() }
+    val importedProfiles by vm.importedProfiles.collectAsStateWithLifecycle()
+    val recommendedProfiles = remember(printer, config.printer, importedProfiles) { vm.setupPrinterOptions() }
+    val allPrinterProfiles = remember(printer, config.printer, importedProfiles) { vm.allPrinterProfiles() }
     val filaments by vm.filaments.collectAsStateWithLifecycle()
     val filament =
         remember(printer, filaments) {
@@ -325,6 +326,7 @@ fun PrinterScreen(
 
     if (profilePickerOpen) {
         PrinterProfilePickerSheet(
+            vm = vm,
             selected = config.printer,
             recommended = recommendedProfiles,
             allProfiles = allPrinterProfiles.ifEmpty { recommendedProfiles },

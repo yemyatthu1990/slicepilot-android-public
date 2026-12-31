@@ -21,6 +21,7 @@ import SwiftUI
 /// `ui/PrinterControlsSheet.kt`'s `CameraStage` (the Agora view the live camera card hosts).
 struct PrinterView: View {
     @ObservedObject var vm: PrinterViewModel
+    @ObservedObject var setup: PrintSetupViewModel
     var isTabActive: Bool = true
     var darkTheme: Bool = false
     var animateBackground: Bool = true
@@ -161,6 +162,7 @@ struct PrinterView: View {
         }
         .sheet(isPresented: $profilePickerOpen) {
             PrinterProfilePickerSheet(
+                setup: setup,
                 selected: selectedProfile,
                 recommended: recommendedProfiles,
                 allProfiles: allProfiles.isEmpty ? recommendedProfiles : allProfiles,

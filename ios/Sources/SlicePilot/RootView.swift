@@ -100,6 +100,7 @@ struct RootView: View {
 
                 PrinterView(
                     vm: printer,
+                    setup: printSetup,
                     isTabActive: !showPrintSetup
                         && expandedSource == nil
                         && !showHistoryGcodePreview

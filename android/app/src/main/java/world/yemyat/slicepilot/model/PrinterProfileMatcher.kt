@@ -34,6 +34,27 @@ object PrinterProfileMatcher {
             "snapmaker",
         )
 
+    /** The codes Creality OS reports instead of a model name (`"model":"F022"`), as OrcaSlicer maps them. */
+    private val CREALITY_MODEL_CODES =
+        mapOf(
+            "F001" to "Ender-3 V3",
+            "F002" to "Ender-3 V3 Plus",
+            "F003" to "CR-10 SE",
+            "F004" to "Ender-5 Max",
+            "F005" to "Ender-3 V3 KE",
+            "F008" to "K2 Plus",
+            "F012" to "K2 Pro",
+            "F016" to "K2 SE",
+            "F021" to "K2",
+            "F022" to "SPARKX i7",
+        )
+
+    /** The i7's host name: `i7-` and four characters of its serial number. */
+    private val SPARKX_I7_HOSTNAME = Regex("(creality )?i7 [0-9a-z]{4}")
+
+    /** `F022` -> `SPARKX i7`; anything that is not a known code comes back unchanged. */
+    fun crealityModelName(model: String): String = CREALITY_MODEL_CODES[model.trim().uppercase()] ?: model
+
     /** Extract a standalone nozzle diameter (e.g. "0.4", "0.25") from a machine profile name. */
     fun extractNozzleSize(profileName: String): String? =
         SINGLE_NOZZLE_REGEX.find(profileName)?.groupValues?.get(1)
@@ -307,6 +328,8 @@ object PrinterProfileMatcher {
             norm == "ad5m" || norm == "a5m" -> "Flashforge Adventurer 5M"
             norm == "ad5m pro" || norm == "a5m pro" -> "Flashforge Adventurer 5M Pro"
             norm == "ad5x" -> "Flashforge AD5X"
+            norm.uppercase() in CREALITY_MODEL_CODES -> "Creality ${crealityModelName(norm)}"
+            SPARKX_I7_HOSTNAME.matches(norm) -> "Creality SPARKX i7"
             norm.contains("centauri") && norm.contains("carbon") && norm.contains("2") -> "Elegoo Centauri Carbon 2"
             norm.contains("centauri") && norm.contains("carbon") -> "Elegoo Centauri Carbon"
             norm.contains("centauri") && norm.contains("2") -> "Elegoo Centauri 2"

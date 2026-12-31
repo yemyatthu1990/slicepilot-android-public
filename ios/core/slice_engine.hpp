@@ -54,6 +54,12 @@ std::string compatibleFilamentsJson();
 bool selectPrinter(const std::string &printerName);
 bool selectProcess(const std::string &processName);
 
+// OrcaSlicer profiles the user brings in; the JSON is described in `SlicePilotPresetImport.hpp`.
+// `paths` has one file per line.
+std::string importPresets(const std::string &paths);
+std::string importedPresetsJson();
+bool deleteImportedPreset(const std::string &type, const std::string &name);
+
 std::string inspectModel(const std::string &modelPath);
 
 PreviewMeshResult parsePreview(const std::string &modelPath, int targetTris);

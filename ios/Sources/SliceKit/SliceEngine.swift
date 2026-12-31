@@ -103,6 +103,22 @@ public enum SliceEngine {
         name.withCString { slicepilot.selectProcess(std.string($0)) }
     }
 
+    /// OrcaSlicer profiles the user brings in; `ImportedProfiles` reads the answers.
+    public static func importPresets(_ paths: [String]) -> String {
+        paths.joined(separator: "\n").withCString { swiftString(slicepilot.importPresets(std.string($0))) }
+    }
+
+    public static func importedPresets() -> String { swiftString(slicepilot.importedPresetsJson()) }
+
+    @discardableResult
+    public static func deleteImportedPreset(_ item: ImportedProfiles.Item) -> Bool {
+        item.kind.rawValue.withCString { type in
+            item.name.withCString { name in
+                slicepilot.deleteImportedPreset(std.string(type), std.string(name))
+            }
+        }
+    }
+
     public static func inspectModel(at path: String) -> String {
         path.withCString { swiftString(slicepilot.inspectModel(std.string($0))) }
     }

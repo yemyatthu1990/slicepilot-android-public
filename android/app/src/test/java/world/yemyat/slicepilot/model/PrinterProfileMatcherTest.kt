@@ -191,6 +191,9 @@ class PrinterProfileMatcherTest {
         assertEquals("0.16mm Optimal @Creality K2 Plus 0.4 nozzle", k2Plus!!.defaultProcess)
         assertEquals(350f, k2Plus.volume!!.first, 0.5f)
         assertEquals(350f, k2Plus.volume!!.third, 0.5f)
+        val i7 = creality["creality sparkx i7 0.4 nozzle"]
+        assertNotNull(i7)
+        assertEquals(260f, i7!!.volume!!.first, 0.5f)
         // Writes its corners as one text.
         assertEquals(220f, creality["creality ender-3 v3 0.8 nozzle"]!!.volume!!.first, 0.5f)
         for (file in File(root, "").listFiles().orEmpty().filter { File(it, "machine").isDirectory }) {
@@ -320,6 +323,26 @@ class PrinterProfileMatcherTest {
         // Unknown DIY printer gets all bundled options, never locked to 1 CC2 entry
         val unknownOpts = PrinterProfileMatcher.setupPrinterOptions("DIY CoreXY 300", catalog)
         assertEquals(catalog.size, unknownOpts.size)
+    }
+
+    @Test
+    fun crealityModelCodesFindTheirProfiles() {
+        val catalog = loadBundledMachineCatalog()
+
+        for (reported in listOf("F022", "f022", "SPARKX i7", "SparkX i7", "Creality SPARKX i7", "i7")) {
+            assertEquals(reported, "Creality SPARKX i7 0.4 nozzle", PrinterProfileMatcher.findProfile(reported, "0.4", catalog))
+        }
+        assertEquals(listOf("0.2", "0.4", "0.6", "0.8"), PrinterProfileMatcher.nozzleSizesFor("F022", catalog))
+        // Over Moonraker the model is unknown and the name is the printer's host name.
+        assertEquals(
+            "Creality SPARKX i7 0.6 nozzle",
+            PrinterProfileMatcher.findProfile("Klipper (Moonraker)", "0.6", catalog, name = "i7-1A2B", isKlipperProtocol = true),
+        )
+        assertEquals("Creality K2 Plus 0.4 nozzle", PrinterProfileMatcher.findProfile("F008", "0.4", catalog))
+        assertEquals("Creality K2 0.4 nozzle", PrinterProfileMatcher.findProfile("F021", "0.4", catalog))
+        assertEquals("K2 SE has no profile here and must not get the bigger K2's", emptyList<String>(), PrinterProfileMatcher.strictMatches("F016", catalog))
+        assertEquals("SPARKX i7", PrinterProfileMatcher.crealityModelName("F022"))
+        assertEquals("K1 Max", PrinterProfileMatcher.crealityModelName("K1 Max"))
     }
 
     @Test

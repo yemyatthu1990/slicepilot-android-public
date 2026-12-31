@@ -384,6 +384,12 @@ class MultiPrinterProtocolsTest {
         assertEquals("/usr/data/printer_data/gcodes", LanPrintMonitorCreality.defaultGcodeDir("K1 Max"))
         assertEquals("/mnt/UDISK/printer_data/gcodes", LanPrintMonitorCreality.defaultGcodeDir("K2 Plus"))
         assertEquals("/usr/data/printer_data/gcodes", LanPrintMonitorCreality.defaultGcodeDir("K2 SE"))
+        for (udisk in listOf("F022", "SPARKX i7", "F008", "F012", "F021", "K2", "Creality Hi")) {
+            assertEquals(udisk, "/mnt/UDISK/printer_data/gcodes", LanPrintMonitorCreality.defaultGcodeDir(udisk))
+        }
+        for (usrData in listOf("F001", "F002", "F003", "F004", "F005", "F016", "K1C", "K1 SE", "Ender-3 V3 KE", "Creality OS", "")) {
+            assertEquals(usrData, "/usr/data/printer_data/gcodes", LanPrintMonitorCreality.defaultGcodeDir(usrData))
+        }
 
         val frame = JSONObject()
             .put("state", 1)
@@ -416,6 +422,77 @@ class MultiPrinterProtocolsTest {
         assertNotNull(fil)
         assertEquals(1, fil!!.trays.size)
         assertEquals("#1E88E5", fil.trays[0].colorHex)
+    }
+
+    /** What an Ender-3 V4 with a CFS sends; the i7's web server is the same program. */
+    private fun crealityBoxes(unit: Int = 1) =
+        JSONObject(
+            """{"boxsInfo":{"same_material":[["000003","0D4C8AA",[{"boxId":1,"materialId":0}],"PETG"]],"materialBoxs":[
+            {"id":0,"state":0,"type":1,"materials":[{"id":0,"vendor":"Generic","type":"PLA","color":"#0ff00ff","state":1,"selected":0}]},
+            {"id":1,"state":$unit,"type":0,"temp":27,"humidity":45,"materials":[
+            {"id":0,"vendor":"Generic","type":"PETG","color":"#0d4c8aa","rfid":"00003","state":1},
+            {"id":1,"vendor":"Hyper","type":"PLA","color":"#0ff5722","rfid":"0","state":0},
+            {"id":2,"vendor":"Creality","type":"PLA","color":"#0ff8b1f","rfid":"01001","state":2},
+            {"id":3,"vendor":"Generic","type":"HIPS","color":"#0c8a4d6","rfid":"0","state":0}]}]}}""",
+        )
+
+    @Test
+    fun crealitySpoolsComeFromTheFilamentUnit() {
+        val fil = LanPrintMonitorCreality.parseCfsFilament(crealityBoxes())!!
+        assertEquals(listOf(0, 2), fil.trays.map { it.trayId })
+        assertEquals(listOf("#d4c8aa", "#ff8b1f"), fil.trays.map { it.colorHex })
+        assertEquals(listOf("PETG", "PLA"), fil.trays.map { it.type })
+        assertTrue(fil.trays.all { it.canvasId == 0 })
+
+        // Unplugged, the unit keeps its old list: only the holder on the printer counts.
+        val holder = LanPrintMonitorCreality.parseCfsFilament(crealityBoxes(unit = 0))!!
+        assertEquals(listOf("#ff00ff"), holder.trays.map { it.colorHex })
+        assertEquals(null, LanPrintMonitorCreality.parseCfsFilament(JSONObject("""{"nozzleTemp":"24.1"}""")))
+    }
+
+    @Test
+    fun crealityPrintNamesTheSpoolOnlyWhenAUnitHasIt() {
+        val path = "/mnt/UDISK/printer_data/gcodes/a.gcode"
+        val spools = LanPrintMonitorCreality.parseSpools(crealityBoxes())
+        fun start(spools: List<LanPrintMonitorCreality.Companion.Spool>?, vararg slots: PrintSlot) =
+            LanPrintMonitorCreality.startCommands(path, slots.toList(), spools)
+
+        val two = start(spools, PrintSlot(0, 0, 2), PrintSlot(1, 0, 0))
+        assertEquals(listOf("colorMatch", "multiColorPrint"), two.map { it.keys().next() })
+        val list = two[0].getJSONObject("colorMatch").getJSONArray("list")
+        assertEquals("T1A PLA #0ff8b1f 1 2", list.getJSONObject(0).run { "${get("id")} ${get("type")} ${get("color")} ${get("boxId")} ${get("materialId")}" })
+        assertEquals("T1B PETG #0d4c8aa 1 0", list.getJSONObject(1).run { "${get("id")} ${get("type")} ${get("color")} ${get("boxId")} ${get("materialId")}" })
+        assertEquals(path, two[1].getJSONObject("multiColorPrint").getString("gcode"))
+
+        val one = start(spools, PrintSlot(0, 0, 2))
+        assertEquals(1, one[0].getJSONObject("colorMatch").getJSONArray("list").length())
+        // An empty slot, no unit, no answer, no choice: the way it always started.
+        val holderOnly = LanPrintMonitorCreality.parseSpools(crealityBoxes(unit = 0))
+        for (plain in listOf(start(spools, PrintSlot(0, 0, 1)), start(holderOnly, PrintSlot(0, 0, 0), PrintSlot(1, 0, 1)), start(null, PrintSlot(0, 0, 0)), start(spools))) {
+            assertEquals("printprt:$path", plain.single().getString("opGcodeFile"))
+        }
+    }
+
+    @Test
+    fun crealityNeverShowsMoreLayersThanThereAre() {
+        val printing = PrintStatus(state = PrintJobState.PRINTING)
+        fun layer(n: Int, total: Int) =
+            LanPrintMonitorCreality.mergeCrealityStatus(printing, JSONObject().put("layer", n).put("TotalLayer", total)).currentLayer
+        assertEquals(4, layer(5, 4))
+        assertEquals(3, layer(3, 4))
+        assertEquals(5, layer(5, 0))
+    }
+
+    @Test
+    fun crealityOsSaysWhatItIsDoing() {
+        fun state(n: Int, before: PrintJobState) =
+            LanPrintMonitorCreality.mergeCrealityStatus(PrintStatus(state = before), JSONObject().put("state", n)).state
+        assertEquals(PrintJobState.PRINTING, state(9, PrintJobState.IDLE))
+        assertEquals(PrintJobState.PAUSING, state(6, PrintJobState.PRINTING))
+        assertEquals(PrintJobState.RESUMING, state(8, PrintJobState.PAUSED))
+        assertEquals(PrintJobState.STOPPING, state(7, PrintJobState.PRINTING))
+        // Loading or unloading a spool is no print.
+        assertEquals(PrintJobState.IDLE, state(10, PrintJobState.IDLE))
     }
 
     // ---- 5. Bambu Lab ----

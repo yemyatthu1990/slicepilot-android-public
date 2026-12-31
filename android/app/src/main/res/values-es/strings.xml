@@ -606,7 +606,7 @@
     <string name="cn_hint_octoprint">Conéctate a OctoPrint por HTTP (puerto 80 o 5000) con tu clave API de aplicación.</string>
     <string name="cn_hint_prusalink">Prusa MK4 / CORE One / XL / MINI+ con PrusaLink. Introduce tu contraseña de PrusaLink (o usuario:contraseña).</string>
     <string name="cn_hint_flashforge">FlashForge Adventurer 5M / 5M Pro / AD5X / Creator 5 en modo LAN (puerto 8898). Introduce el número de serie y el código de comprobación.</string>
-    <string name="cn_hint_creality">Creality OS sin root (K1 / K2 / Hi / Ender-3 V3 / K3) por el puerto WebSocket 9999.</string>
+    <string name="cn_hint_creality">Creality OS sin root (K1 / K2 / Hi / Ender-3 V3 / K3 / SPARKX i7) por el puerto WebSocket 9999.</string>
     <string name="cn_hint_bambu_lan">Modo desarrollador solo LAN de Bambu Lab (P1 / A1 / X1 / H2 / P2S). Si lo dejas en blanco, el número de serie se detecta automáticamente.</string>
     <string name="cn_hint_anycubic">Modo LAN de Anycubic (Kobra 3 / S1 / X, firmware de serie) en el puerto 18910.</string>
     <string name="cn_host_hint_octoprint">192.168.1.42 u octopi.local:5000</string>
@@ -1424,4 +1424,19 @@
     <string name="tl_notif_channel">Descargas de timelapse</string>
     <string name="tl_notif_downloading">Descargando timelapse</string>
     <string name="tl_notif_downloaded">Timelapse descargado</string>
+    <string name="pi_import">Importar perfiles de OrcaSlicer</string>
+    <string name="pi_import_hint">Archivos de perfil (.json) o los paquetes que exporta OrcaSlicer</string>
+    <string name="pi_imported">Importados</string>
+    <string name="pi_nothing_imported">No se importó nada</string>
+    <string name="pi_left_out">Omitidos</string>
+    <string name="pi_reason_built_in">Ya incluido en SlicePilot</string>
+    <string name="pi_reason_missing_parent">Se basa en «%1$s», que SlicePilot no tiene</string>
+    <string name="pi_reason_unsupported">No es un perfil de impresora, filamento o proceso</string>
+    <string name="pi_reason_unreadable">No se pudo leer este archivo</string>
+    <string name="pi_delete_title">¿Eliminar este perfil?</string>
+    <plurals name="pi_imported_count">
+        <item quantity="one">%1$d perfil importado</item>
+        <item quantity="many">%1$d perfiles importados</item>
+        <item quantity="other">%1$d perfiles importados</item>
+    </plurals>
 </resources>

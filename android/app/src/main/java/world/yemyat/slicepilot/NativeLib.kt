@@ -2,6 +2,8 @@ package world.yemyat.slicepilot
 
 import android.content.Context
 import android.os.Process
+import world.yemyat.slicepilot.model.BundledProfileCatalog
+import world.yemyat.slicepilot.model.ImportedProfiles
 import world.yemyat.slicepilot.tracking.EventNotifier
 import java.io.File
 import kotlin.concurrent.thread
@@ -68,6 +70,7 @@ object NativeLib {
             EventNotifier.trackError("bundled_files_unpack_failed", e)
         }
         nativeInit(dataDir, resDir)
+        BundledProfileCatalog.importedMachines = ImportedProfiles.parse(nativeGetImportedPresets()).machines
         isReady = true
         thread(name = "old-profiles") {
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
@@ -168,6 +171,16 @@ object NativeLib {
     external fun nativeGetCompatibleProcesses(): String
 
     external fun nativeGetCompatibleFilaments(): String
+
+    /** `{"imported":[{"type","name"}],"skipped":[{"name","reason","detail"}]}`, see [world.yemyat.slicepilot.model.ImportedProfiles]. */
+    external fun nativeImportPresets(paths: Array<String>): String
+
+    external fun nativeGetImportedPresets(): String
+
+    external fun nativeDeleteImportedPreset(
+        type: String,
+        name: String,
+    ): Boolean
 
     external fun nativeInspectModel(modelPath: String): String
 

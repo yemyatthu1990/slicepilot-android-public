@@ -606,7 +606,7 @@
     <string name="cn_hint_octoprint">Per HTTP (Port 80 oder 5000) mit OctoPrint verbinden – mit deinem Application-API-Schlüssel.</string>
     <string name="cn_hint_prusalink">Prusa MK4 / CORE One / XL / MINI+ mit PrusaLink. Gib dein PrusaLink-Passwort ein (oder benutzer:passwort).</string>
     <string name="cn_hint_flashforge">FlashForge Adventurer 5M / 5M Pro / AD5X / Creator 5 im LAN-Modus (Port 8898). Seriennummer und Prüfcode eingeben.</string>
-    <string name="cn_hint_creality">Creality OS ohne Root (K1 / K2 / Hi / Ender-3 V3 / K3) über WebSocket-Port 9999.</string>
+    <string name="cn_hint_creality">Creality OS ohne Root (K1 / K2 / Hi / Ender-3 V3 / K3 / SPARKX i7) über WebSocket-Port 9999.</string>
     <string name="cn_hint_bambu_lan">Bambu Lab LAN-Only-Entwicklermodus (P1 / A1 / X1 / H2 / P2S). Leer gelassen, wird die Seriennummer vom Drucker erkannt.</string>
     <string name="cn_hint_anycubic">Anycubic LAN-Modus (Kobra 3 / S1 / X, Original-Firmware) auf Port 18910.</string>
     <string name="cn_host_hint_octoprint">192.168.1.42 oder octopi.local:5000</string>
@@ -1424,4 +1424,18 @@
     <string name="tl_notif_channel">Zeitraffer-Downloads</string>
     <string name="tl_notif_downloading">Zeitraffer wird heruntergeladen</string>
     <string name="tl_notif_downloaded">Zeitraffer heruntergeladen</string>
+    <string name="pi_import">OrcaSlicer-Profile importieren</string>
+    <string name="pi_import_hint">Profildateien (.json) oder die Pakete, die OrcaSlicer exportiert</string>
+    <string name="pi_imported">Importiert</string>
+    <string name="pi_nothing_imported">Nichts wurde importiert</string>
+    <string name="pi_left_out">Ausgelassen</string>
+    <string name="pi_reason_built_in">Bereits in SlicePilot enthalten</string>
+    <string name="pi_reason_missing_parent">Baut auf „%1$s“ auf, das SlicePilot nicht hat</string>
+    <string name="pi_reason_unsupported">Kein Drucker-, Filament- oder Prozessprofil</string>
+    <string name="pi_reason_unreadable">Diese Datei konnte nicht gelesen werden</string>
+    <string name="pi_delete_title">Dieses Profil löschen?</string>
+    <plurals name="pi_imported_count">
+        <item quantity="one">%1$d Profil importiert</item>
+        <item quantity="other">%1$d Profile importiert</item>
+    </plurals>
 </resources>

@@ -606,7 +606,7 @@
     <string name="cn_hint_octoprint">Подключение к OctoPrint по HTTP (порт 80 или 5000) с API-ключом приложения.</string>
     <string name="cn_hint_prusalink">Prusa MK4 / CORE One / XL / MINI+ с PrusaLink. Введите пароль PrusaLink (или пользователь:пароль).</string>
     <string name="cn_hint_flashforge">FlashForge Adventurer 5M / 5M Pro / AD5X / Creator 5 в режиме LAN (порт 8898). Введите серийный номер и проверочный код.</string>
-    <string name="cn_hint_creality">Creality OS без root (K1 / K2 / Hi / Ender-3 V3 / K3) через WebSocket, порт 9999.</string>
+    <string name="cn_hint_creality">Creality OS без root (K1 / K2 / Hi / Ender-3 V3 / K3 / SPARKX i7) через WebSocket, порт 9999.</string>
     <string name="cn_hint_bambu_lan">Режим разработчика LAN-Only Bambu Lab (P1 / A1 / X1 / H2 / P2S). Если оставить пустым, серийный номер определится автоматически.</string>
     <string name="cn_hint_anycubic">Режим LAN Anycubic (Kobra 3 / S1 / X, штатная прошивка) на порту 18910.</string>
     <string name="cn_host_hint_octoprint">192.168.1.42 или octopi.local:5000</string>
@@ -1456,4 +1456,20 @@
     <string name="tl_notif_channel">Загрузки таймлапсов</string>
     <string name="tl_notif_downloading">Скачивание таймлапса</string>
     <string name="tl_notif_downloaded">Таймлапс скачан</string>
+    <string name="pi_import">Импорт профилей OrcaSlicer</string>
+    <string name="pi_import_hint">Файлы профилей (.json) или наборы, экспортированные из OrcaSlicer</string>
+    <string name="pi_imported">Импортированные</string>
+    <string name="pi_nothing_imported">Ничего не импортировано</string>
+    <string name="pi_left_out">Пропущено</string>
+    <string name="pi_reason_built_in">Уже есть в SlicePilot</string>
+    <string name="pi_reason_missing_parent">Основан на профиле «%1$s», которого нет в SlicePilot</string>
+    <string name="pi_reason_unsupported">Это не профиль принтера, филамента или процесса</string>
+    <string name="pi_reason_unreadable">Не удалось прочитать этот файл</string>
+    <string name="pi_delete_title">Удалить этот профиль?</string>
+    <plurals name="pi_imported_count">
+        <item quantity="one">Импортирован %1$d профиль</item>
+        <item quantity="few">Импортировано %1$d профиля</item>
+        <item quantity="many">Импортировано %1$d профилей</item>
+        <item quantity="other">Импортировано %1$d профиля</item>
+    </plurals>
 </resources>

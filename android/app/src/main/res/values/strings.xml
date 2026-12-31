@@ -606,7 +606,7 @@
     <string name="cn_hint_octoprint">Connect to OctoPrint over HTTP (port 80 or 5000) using your Application API key.</string>
     <string name="cn_hint_prusalink">Prusa MK4 / CORE One / XL / MINI+ with PrusaLink. Enter your PrusaLink password (or user:password).</string>
     <string name="cn_hint_flashforge">FlashForge Adventurer 5M / 5M Pro / AD5X / Creator 5 LAN mode (port 8898). Enter Serial Number and Check Code.</string>
-    <string name="cn_hint_creality">Unrooted Creality OS (K1 / K2 / Hi / Ender-3 V3 / K3) over WebSocket port 9999.</string>
+    <string name="cn_hint_creality">Unrooted Creality OS (K1 / K2 / Hi / Ender-3 V3 / K3 / SPARKX i7) over WebSocket port 9999.</string>
     <string name="cn_hint_bambu_lan">Bambu Lab LAN-Only Developer Mode (P1 / A1 / X1 / H2 / P2S). Serial auto-detects from the printer if left blank.</string>
     <string name="cn_hint_anycubic">Anycubic LAN Mode (Kobra 3 / S1 / X stock firmware) on port 18910.</string>
     <string name="cn_host_hint_octoprint">192.168.1.42 or octopi.local:5000</string>
@@ -1424,4 +1424,18 @@
     <string name="tl_notif_channel">Time-lapse downloads</string>
     <string name="tl_notif_downloading">Downloading time-lapse</string>
     <string name="tl_notif_downloaded">Time-lapse downloaded</string>
+    <string name="pi_import">Import OrcaSlicer profiles</string>
+    <string name="pi_import_hint">Preset files (.json) or the bundles OrcaSlicer exports</string>
+    <string name="pi_imported">Imported</string>
+    <string name="pi_nothing_imported">Nothing was imported</string>
+    <string name="pi_left_out">Left out</string>
+    <string name="pi_reason_built_in">Already included in SlicePilot</string>
+    <string name="pi_reason_missing_parent">Builds on “%1$s”, which SlicePilot doesn’t have</string>
+    <string name="pi_reason_unsupported">Not a printer, filament or process profile</string>
+    <string name="pi_reason_unreadable">This file couldn’t be read</string>
+    <string name="pi_delete_title">Delete this profile?</string>
+    <plurals name="pi_imported_count">
+        <item quantity="one">%1$d profile imported</item>
+        <item quantity="other">%1$d profiles imported</item>
+    </plurals>
 </resources>
