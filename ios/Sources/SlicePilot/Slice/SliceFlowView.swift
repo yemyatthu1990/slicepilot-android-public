@@ -209,8 +209,9 @@ final class SliceFlowViewModel: ObservableObject {
                 onProgress: { [weak self] _, text, percent in
                     Task { @MainActor [weak self] in
                         guard let self, self.sliceFolder == folder else { return }
-                        if case .slicing = self.phase {
-                            let frac = min(max(Double(percent) / 100.0, 0.0), 1.0)
+                        if case .slicing(let shown, _) = self.phase {
+                            // Every part goes through the same steps, so the engine's percent can step back.
+                            let frac = min(max(Double(percent) / 100.0, shown), 1.0)
                             self.phase = .slicing(progress: frac, stage: text.isEmpty ? String(localized: "Slicing…") : SliceStageText.localize(text))
                         }
                     }
@@ -231,6 +232,9 @@ final class SliceFlowViewModel: ObservableObject {
             if !err.isEmpty {
                 self.phase = .failed(message: SliceErrorText.localize(err))
             } else if FileManager.default.fileExists(atPath: outURL.path) {
+                if case .slicing(let shown, _) = self.phase {
+                    self.phase = .slicing(progress: shown, stage: String(localized: "Loading G-code preview…"))
+                }
                 let parsed: (GcodeStats, GcodeToolpath) = await Task.detached(priority: .userInitiated) {
                     let stats = GcodeStatsParser.parse(url: outURL)
                     let toolpath = GcodeToolpathParser.parse(url: outURL)

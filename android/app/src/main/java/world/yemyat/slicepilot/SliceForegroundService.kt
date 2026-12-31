@@ -502,7 +502,8 @@ class SliceForegroundService : Service() {
                             ) {
                                 if (_state.value.jobId != jobId) return
                                 val stage = world.yemyat.slicepilot.model.SliceStageText.localize(text)
-                                _state.update { it.copy(progress = percent / 100f, status = stage) }
+                                // Every part goes through the same steps, so the engine's percent can step back.
+                                _state.update { it.copy(progress = maxOf(it.progress, percent / 100f), status = stage) }
                                 showProgressNotification()
                             }
                         },
@@ -640,7 +641,7 @@ class SliceForegroundService : Service() {
             it.copy(
                 gcodePath = outPath,
                 status = getString(R.string.sys_parsing_preview, 0),
-                progress = 0.80f,
+                progress = maxOf(it.progress, 0.80f),
             )
         }
         showProgressNotification(force = true)
@@ -651,7 +652,7 @@ class SliceForegroundService : Service() {
                     if (_state.value.jobId == jobId) {
                         _state.update {
                             it.copy(
-                                progress = 0.80f + 0.18f * p,
+                                progress = maxOf(it.progress, 0.80f + 0.18f * p),
                                 status = getString(R.string.sys_parsing_preview, (p * 100).toInt()),
                             )
                         }
@@ -667,7 +668,7 @@ class SliceForegroundService : Service() {
         var stats: GcodeStats? = null
         try {
             if (_state.value.jobId != jobId) return
-            _state.update { it.copy(status = getString(R.string.sys_parsing_stats), progress = 0.98f) }
+            _state.update { it.copy(status = getString(R.string.sys_parsing_stats), progress = maxOf(it.progress, 0.98f)) }
             showProgressNotification(force = true)
             stats = GcodePreviewParser.parseStats(File(outPath))
         } catch (_: Throwable) {

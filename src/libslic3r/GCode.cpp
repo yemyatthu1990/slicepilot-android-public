@@ -4902,7 +4902,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             // and export G-code into file.
             print.set_status(80, Slic3r::format(_(L("Generating G-code: exporting layers (%1%)")), std::string("0")));
             this->process_layers(print, tool_ordering, print_object_instances_ordering, layers_to_print, file);
-            print.set_status(80, "Generating G-code: finalizing layers");
+            print.set_status(98, "Generating G-code: finalizing layers");
             {
                 //save the flush statitics stored in tool ordering
                 print.m_statistics_by_extruder_count.stats_by_single_extruder = tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::SingleExt);
@@ -5080,7 +5080,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     file.write("\n");
 
     print.throw_if_canceled();
-    print.set_status(80, "Generating G-code: export finished");
+    print.set_status(99, "Generating G-code: export finished");
 }
 
 // export info requested for filament change
@@ -5316,7 +5316,8 @@ void GCode::process_layers(
                 return LayerResult::make_nop_layer_result();
             const std::pair<coordf_t, std::vector<LayerToPrint>>& layer = layers_to_print[precomputed.index];
             const LayerTools& layer_tools = tool_ordering.tools_for_layer(layer.first);
-            print.set_status(80, Slic3r::format(_(L("Generating G-code: layer %1%")), std::to_string(precomputed.index + 1)));
+            // SlicePilot: the seams take 80-94% (SeamPlacer), the layers 94-98%.
+            print.set_status(94 + int(4 * precomputed.index / layers_to_print.size()), Slic3r::format(_(L("Generating G-code: layer %1%")), std::to_string(precomputed.index + 1)));
             // A layer that joined the tower layer below continues it.
             if (m_wipe_tower && layer_tools.has_wipe_tower) {
                 if (layer_tools.joins_wipe_tower_layer_below())

@@ -820,17 +820,24 @@ void PrintObject::infill()
         m_print->set_status(35, L("Generating infill toolpath"));
 
         BOOST_LOG_TRIVIAL(debug) << "Filling layers in parallel - start";
-        std::atomic<size_t> infill_done{0};
-        const size_t infill_total = m_layers.size();
+        // SlicePilot: 35-49% over the layers of all parts, or the progress starts over with every part.
+        size_t infill_total = 0, infill_before = 0;
+        for (const PrintObject *object : m_print->objects()) {
+            if (object == this)
+                infill_before = infill_total;
+            infill_total += object->layers().size();
+        }
+        const size_t infill_end = infill_before + m_layers.size();
+        std::atomic<size_t> infill_done{infill_before};
         tbb::parallel_for(
             tbb::blocked_range<size_t>(0, m_layers.size()),
-            [this, &infill_done, infill_total](const tbb::blocked_range<size_t>& range) {
+            [this, &infill_done, infill_total, infill_end](const tbb::blocked_range<size_t>& range) {
                 for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++ layer_idx) {
                     m_print->throw_if_canceled();
                     m_layers[layer_idx]->make_fills(&m_adaptive_fill_octrees, this->m_lightning_generator.get());
                     size_t d = ++infill_done;
-                    if (d % 8 == 0 || d == infill_total)
-                        m_print->set_status(35, "Generating infill toolpath " + std::to_string(d) + " / " + std::to_string(infill_total));
+                    if (d % 8 == 0 || d == infill_end)
+                        m_print->set_status(35 + int(14 * d / infill_total), "Generating infill toolpath " + std::to_string(d) + " / " + std::to_string(infill_total));
                 }
             }
         );

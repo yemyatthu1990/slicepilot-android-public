@@ -156,12 +156,22 @@ Vec3f sample_power_cosine_hemisphere(const Vec2f &samples, float power) {
   return Vec3f(cos(term1) * term3, sin(term1) * term3, term2);
 }
 
+// SlicePilot: seams take most of the G-code step, so their percent runs over all parts instead of starting over with each.
+// Every part counts the same: most of the time goes into the rays, and their number does not depend on the part.
+void SeamProgress::operator()(float part_done, const std::string &message) const {
+  print.set_status(80 + int(14.f * (float(part) + part_done) / float(parts)), message);
+}
+
+void SeamProgress::operator()(float from, float to, size_t done, size_t total, const std::string &message) const {
+  (*this)(from + (to - from) * float(done) / float(total), message + " " + std::to_string(done) + " / " + std::to_string(total));
+}
+
 std::vector<float> raycast_visibility(const AABBTreeIndirect::Tree<3, float> &raycasting_tree,
                                       const indexed_triangle_set &triangles,
                                       const TriangleSetSamples &samples,
                                       size_t negative_volumes_start_index,
                                       SeamPosition seam_position = spAligned,
-                                      const Print *print = nullptr) {
+                                      const SeamProgress *progress = nullptr) {
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: raycast visibility of " << samples.positions.size() << " samples over " << triangles.indices.size()
       << " triangles: end";
@@ -186,7 +196,7 @@ std::vector<float> raycast_visibility(const AABBTreeIndirect::Tree<3, float> &ra
   const size_t ray_total = result.size();
   tbb::parallel_for(tbb::blocked_range<size_t>(0, result.size()),
                     [&triangles, &precomputed_sample_directions, model_contains_negative_parts, negative_volumes_start_index,
-                     &raycasting_tree, &result, &samples, seam_position, print, &ray_done, ray_total](tbb::blocked_range<size_t> r) {
+                     &raycasting_tree, &result, &samples, seam_position, progress, &ray_done, ray_total](tbb::blocked_range<size_t> r) {
                       // Maintaining hits memory outside of the loop, so it does not have to be reallocated for each query.
                       std::vector<igl::Hit<float>> hits;
                       for (size_t s_idx = r.begin(); s_idx < r.end(); ++s_idx) {
@@ -251,8 +261,8 @@ std::vector<float> raycast_visibility(const AABBTreeIndirect::Tree<3, float> &ra
                           }
                         }
                         size_t d = ++ray_done;
-                        if (print != nullptr && (d % 1024 == 0 || d == ray_total))
-                          print->set_status(80, "Generating G-code: seam raycast visibility " + std::to_string(d) + " / " + std::to_string(ray_total));
+                        if (progress != nullptr && (d % 1024 == 0 || d == ray_total))
+                          (*progress)(0.05f, 0.8f, d, ray_total, "Generating G-code: seam raycast visibility");
                       }
                     });
 
@@ -989,12 +999,12 @@ void process_perimeter_polygon(const Polygon &orig_polygon, float z_coord, const
 }
 
 // Computes all global model info - transforms object, performs raycasting
-void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po, const Print &print,
+void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po, const SeamProgress &progress,
                               std::function<void(void)> throw_if_canceled,
                               SeamPosition seam_position = spAligned) {
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: gather occlusion meshes: start";
-  print.set_status(80, "Generating G-code: seam occlusion gather meshes");
+  progress(0.f, "Generating G-code: seam occlusion gather meshes");
   auto obj_transform = po->trafo_sliced();
   indexed_triangle_set triangle_set;
   indexed_triangle_set negative_volumes_set;
@@ -1022,7 +1032,7 @@ void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po, co
 
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: decimate: start";
-  print.set_status(80, "Generating G-code: seam occlusion decimate");
+  progress(0.f, "Generating G-code: seam occlusion decimate");
   its_short_edge_collpase(triangle_set, SeamPlacer::fast_decimation_triangle_count_target);
   its_short_edge_collpase(negative_volumes_set, SeamPlacer::fast_decimation_triangle_count_target);
 
@@ -1038,7 +1048,7 @@ void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po, co
 
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: Compute visibility sample points: start";
-  print.set_status(80, "Generating G-code: seam occlusion sample points");
+  progress(0.f, "Generating G-code: seam occlusion sample points");
 
   result.mesh_samples = sample_its_uniform_parallel(SeamPlacer::raycasting_visibility_samples_count,
                                                     triangle_set);
@@ -1069,16 +1079,16 @@ void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po, co
 
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: build AABB tree: start";
-  print.set_status(80, "Generating G-code: seam occlusion build raycast tree");
+  progress(0.05f, "Generating G-code: seam occlusion build raycast tree");
   auto raycasting_tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(triangle_set.vertices,
                                                                                      triangle_set.indices);
 
   throw_if_canceled();
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: build AABB tree: end";
-  print.set_status(80, "Generating G-code: seam occlusion raycast");
+  progress(0.05f, "Generating G-code: seam occlusion raycast");
   result.mesh_samples_visibility = raycast_visibility(raycasting_tree, triangle_set, result.mesh_samples,
-                                                      negative_volumes_start_index, seam_position, &print);
+                                                      negative_volumes_start_index, seam_position, &progress);
   throw_if_canceled();
 #ifdef DEBUG_FILES
   result.debug_export(triangle_set);
@@ -1107,7 +1117,7 @@ void append_painted_contour(PaintedContour &result, const indexed_triangle_set &
   }
 }
 
-void gather_enforcers_blockers(GlobalModelInfo &result, const PrintObject *po, const Print &print) {
+void gather_enforcers_blockers(GlobalModelInfo &result, const PrintObject *po, const SeamProgress &progress) {
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: build AABB trees for raycasting enforcers/blockers: start";
 
@@ -1119,7 +1129,7 @@ void gather_enforcers_blockers(GlobalModelInfo &result, const PrintObject *po, c
       ++seam_painted_total;
 
   size_t seam_painted_done = 0;
-  print.set_status(80, "Generating G-code: seam enforcers/blockers collecting 0 / " + std::to_string(seam_painted_total));
+  progress(0.f, "Generating G-code: seam enforcers/blockers collecting 0 / " + std::to_string(seam_painted_total));
 
   indexed_triangle_set painted_non_green; // Used only if the object has green paint.
   for (const ModelVolume *mv : po->model_object()->volumes) {
@@ -1156,7 +1166,7 @@ void gather_enforcers_blockers(GlobalModelInfo &result, const PrintObject *po, c
       its_merge(painted_non_green, non_green);
 
       size_t d = ++seam_painted_done;
-      print.set_status(80, "Generating G-code: seam enforcers/blockers collecting " + std::to_string(d) + " / " + std::to_string(seam_painted_total));
+      progress(0.f, "Generating G-code: seam enforcers/blockers collecting " + std::to_string(d) + " / " + std::to_string(seam_painted_total));
     }
   }
 
@@ -1175,16 +1185,16 @@ void gather_enforcers_blockers(GlobalModelInfo &result, const PrintObject *po, c
                                                                                           result.non_enforcers.indices);
   }
 
-  print.set_status(80, "Generating G-code: seam enforcers tree (" + std::to_string(result.enforcers.indices.size()) + " facets)");
+  progress(0.f, "Generating G-code: seam enforcers tree (" + std::to_string(result.enforcers.indices.size()) + " facets)");
   result.enforcers_tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(result.enforcers.vertices,
                                                                                        result.enforcers.indices);
-  print.set_status(80, "Generating G-code: seam blockers tree (" + std::to_string(result.blockers.indices.size()) + " facets)");
+  progress(0.f, "Generating G-code: seam blockers tree (" + std::to_string(result.blockers.indices.size()) + " facets)");
   result.blockers_tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(result.blockers.vertices,
                                                                                      result.blockers.indices);
   result.enforcer_contour.tree = AABBTreeLines::build_aabb_tree_over_indexed_lines(result.enforcer_contour.edges);
   result.blocker_contour.tree = AABBTreeLines::build_aabb_tree_over_indexed_lines(result.blocker_contour.edges);
 
-  print.set_status(80, "Generating G-code: seam enforcers/blockers done");
+  progress(0.f, "Generating G-code: seam enforcers/blockers done");
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: build AABB trees for raycasting enforcers/blockers: end";
 }
@@ -1657,7 +1667,7 @@ Vec3f place_on_loop(const std::vector<SeamCandidate> &points, size_t index, cons
 // Parallel process and extract each perimeter polygon of the given print object.
 // Gather SeamCandidates of each layer into vector and build KDtree over them
 // Store results in the SeamPlacer variables m_seam_per_object
-void SeamPlacer::gather_seam_candidates(const PrintObject *po, const SeamPlacerImpl::GlobalModelInfo &global_model_info, const Print &print,
+void SeamPlacer::gather_seam_candidates(const PrintObject *po, const SeamPlacerImpl::GlobalModelInfo &global_model_info, const SeamPlacerImpl::SeamProgress &progress,
                                         PreciseSeam::PreciseSeamWarnings* warnings) {
   using namespace SeamPlacerImpl;
   PrintObjectSeamData &seam_data = m_seam_per_object.emplace(po, PrintObjectSeamData { }).first->second;
@@ -1666,7 +1676,7 @@ void SeamPlacer::gather_seam_candidates(const PrintObject *po, const SeamPlacerI
   std::atomic<size_t> gather_done{0};
   const size_t gather_total = po->layers().size();
   tbb::parallel_for(tbb::blocked_range<size_t>(0, po->layers().size()),
-                    [po, &global_model_info, &seam_data, warnings, &print, &gather_done, gather_total]
+                    [po, &global_model_info, &seam_data, warnings, &progress, &gather_done, gather_total]
                     (tbb::blocked_range<size_t> r) {
                       for (size_t layer_idx = r.begin(); layer_idx < r.end(); ++layer_idx) {
                         PrintObjectSeamData::LayerSeams &layer_seams = seam_data.layers[layer_idx];
@@ -1688,32 +1698,32 @@ void SeamPlacer::gather_seam_candidates(const PrintObject *po, const SeamPlacerI
                             std::make_unique<PrintObjectSeamData::SeamCandidatesTree>(functor,
                                                                                       layer_seams.points.size());
                         size_t d = ++gather_done;
-                        print.set_status(80, "Generating G-code: seam gather candidates " + std::to_string(d) + " / " + std::to_string(gather_total));
+                        progress(0.8f, 0.85f, d, gather_total, "Generating G-code: seam gather candidates");
                       }
                     }
   );
 }
 
 void SeamPlacer::calculate_candidates_visibility(const PrintObject *po,
-                                                 const SeamPlacerImpl::GlobalModelInfo &global_model_info, const Print &print) {
+                                                 const SeamPlacerImpl::GlobalModelInfo &global_model_info, const SeamPlacerImpl::SeamProgress &progress) {
 
   std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object[po].layers;
   std::atomic<size_t> vis_done{0};
   const size_t vis_total = layers.size();
   tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
-                    [&layers, &global_model_info, &print, &vis_done, vis_total](tbb::blocked_range<size_t> r) {
+                    [&layers, &global_model_info, &progress, &vis_done, vis_total](tbb::blocked_range<size_t> r) {
                       for (size_t layer_idx = r.begin(); layer_idx < r.end(); ++layer_idx) {
                         for (auto &perimeter_point : layers[layer_idx].points) {
                           perimeter_point.visibility = global_model_info.calculate_point_visibility(
                               perimeter_point.position);
                         }
                         size_t d = ++vis_done;
-                        print.set_status(80, "Generating G-code: seam candidate visibility " + std::to_string(d) + " / " + std::to_string(vis_total));
+                        progress(0.85f, 0.9f, d, vis_total, "Generating G-code: seam candidate visibility");
                       }
                     });
 }
 
-void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po, const Print &print) {
+void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po, const SeamPlacerImpl::SeamProgress &progress) {
   using namespace SeamPlacerImpl;
   using PerimeterDistancer = AABBTreeLines::LinesDistancer<Linef>;
 
@@ -1721,7 +1731,7 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po, 
   std::atomic<size_t> overhang_done{0};
   const size_t overhang_total = layers.size();
   tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
-                    [po, &layers, &print, &overhang_done, overhang_total](tbb::blocked_range<size_t> r) {
+                    [po, &layers, &progress, &overhang_done, overhang_total](tbb::blocked_range<size_t> r) {
                       // SlicePilot: the distancers of a detailed layer take tens of MB, so each thread only ever holds one:
                       // of the previous layer for the overhangs, then of the layer itself for the embedding.
                       std::unique_ptr<PerimeterDistancer> prev_layer_distancer;
@@ -1765,7 +1775,7 @@ void SeamPlacer::calculate_overhangs_and_layer_embedding(const PrintObject *po, 
                         }
 
                         size_t d = ++overhang_done;
-                        print.set_status(80, "Generating G-code: seam overhangs " + std::to_string(d) + " / " + std::to_string(overhang_total));
+                        progress(0.9f, 0.95f, d, overhang_total, "Generating G-code: seam overhangs");
                       }
                     }
   );
@@ -2162,15 +2172,17 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
   // Warning flags for Precise Seam processing — shared across all objects
   PreciseSeam::PreciseSeamWarnings precise_seam_warnings;
 
-  for (const PrintObject *po : print.objects()) {
+  for (size_t part = 0; part < print.objects().size(); ++part) {
+    const PrintObject *po = print.objects()[part];
+    const SeamProgress progress{print, part, print.objects().size()};
     throw_if_canceled_func();
     SeamPosition configured_seam_preference = po->config().seam_position.value;
     SeamComparator comparator { configured_seam_preference };
 
     {
       GlobalModelInfo global_model_info { };
-      print.set_status(80, "Generating G-code: seam enforcers/blockers");
-      gather_enforcers_blockers(global_model_info, po, print);
+      progress(0.f, "Generating G-code: seam enforcers/blockers");
+      gather_enforcers_blockers(global_model_info, po, progress);
       PreciseSeam::init_precise_seam_data(
           global_model_info.precise_seam_strong_volumes,
           global_model_info.precise_seam_weak_volumes,
@@ -2191,21 +2203,21 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
 
       throw_if_canceled_func();
       if (configured_seam_preference == spAligned || configured_seam_preference == spNearest || configured_seam_preference == spAlignedBack) {
-        compute_global_occlusion(global_model_info, po, print, throw_if_canceled_func, configured_seam_preference);
+        compute_global_occlusion(global_model_info, po, progress, throw_if_canceled_func, configured_seam_preference);
       }
       throw_if_canceled_func();
 
       BOOST_LOG_TRIVIAL(debug)
           << "SeamPlacer: gather_seam_candidates: start";
-      print.set_status(80, "Generating G-code: seam gather candidates");
-      gather_seam_candidates(po, global_model_info, print, &precise_seam_warnings);
+      progress(0.8f, "Generating G-code: seam gather candidates");
+      gather_seam_candidates(po, global_model_info, progress, &precise_seam_warnings);
       BOOST_LOG_TRIVIAL(debug)
           << "SeamPlacer: gather_seam_candidates: end";
       throw_if_canceled_func();
       if (configured_seam_preference == spAligned || configured_seam_preference == spNearest || configured_seam_preference == spAlignedBack) {
         BOOST_LOG_TRIVIAL(debug)
             << "SeamPlacer: calculate_candidates_visibility : start";
-        calculate_candidates_visibility(po, global_model_info, print);
+        calculate_candidates_visibility(po, global_model_info, progress);
         BOOST_LOG_TRIVIAL(debug)
             << "SeamPlacer: calculate_candidates_visibility : end";
       }
@@ -2213,8 +2225,8 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
     throw_if_canceled_func();
     BOOST_LOG_TRIVIAL(debug)
         << "SeamPlacer: calculate_overhangs and layer embdedding : start";
-    print.set_status(80, "Generating G-code: seam overhangs");
-    calculate_overhangs_and_layer_embedding(po, print);
+    progress(0.9f, "Generating G-code: seam overhangs");
+    calculate_overhangs_and_layer_embedding(po, progress);
     BOOST_LOG_TRIVIAL(debug)
         << "SeamPlacer: calculate_overhangs and layer embdedding: end";
     throw_if_canceled_func();
@@ -2226,7 +2238,7 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
       std::atomic<size_t> seam_layer_done{0};
       const size_t seam_layer_total = layers.size();
       tbb::parallel_for(tbb::blocked_range<size_t>(0, layers.size()),
-                        [&layers, configured_seam_preference, comparator, &print, &seam_layer_done, seam_layer_total](tbb::blocked_range<size_t> r) {
+                        [&layers, configured_seam_preference, comparator, &progress, &seam_layer_done, seam_layer_total](tbb::blocked_range<size_t> r) {
                           for (size_t layer_idx = r.begin(); layer_idx < r.end(); ++layer_idx) {
                             std::vector<SeamCandidate> &layer_perimeter_points = layers[layer_idx].points;
                             for (size_t current = 0; current < layer_perimeter_points.size();
@@ -2236,7 +2248,7 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
                               else
                                 pick_seam_point(layer_perimeter_points, current, comparator);
                             size_t d = ++seam_layer_done;
-                            print.set_status(80, "Generating G-code: placing seams " + std::to_string(d) + " / " + std::to_string(seam_layer_total));
+                            progress(0.95f, 1.f, d, seam_layer_total, "Generating G-code: placing seams");
                           }
                         });
       BOOST_LOG_TRIVIAL(debug)

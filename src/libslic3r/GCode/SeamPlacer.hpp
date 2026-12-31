@@ -35,6 +35,15 @@ namespace SeamPlacerImpl {
 struct GlobalModelInfo;
 struct SeamComparator;
 
+// SlicePilot: reports how far the seams of all parts are, `part_done` is the share (0-1) of the current one.
+struct SeamProgress {
+  const Print &print;
+  size_t part;
+  size_t parts;
+  void operator()(float part_done, const std::string &message) const;
+  void operator()(float from, float to, size_t done, size_t total, const std::string &message) const;
+};
+
 enum class EnforcedBlockedSeamPoint {
   Blocked = 0,
   Neutral = 1,
@@ -172,11 +181,11 @@ public:
 private:
   std::string m_precise_seam_warning;
 
-  void gather_seam_candidates(const PrintObject *po, const SeamPlacerImpl::GlobalModelInfo &global_model_info, const Print &print,
+  void gather_seam_candidates(const PrintObject *po, const SeamPlacerImpl::GlobalModelInfo &global_model_info, const SeamPlacerImpl::SeamProgress &progress,
                               PreciseSeam::PreciseSeamWarnings* warnings = nullptr);
   void calculate_candidates_visibility(const PrintObject *po,
-                                       const SeamPlacerImpl::GlobalModelInfo &global_model_info, const Print &print);
-  void calculate_overhangs_and_layer_embedding(const PrintObject *po, const Print &print);
+                                       const SeamPlacerImpl::GlobalModelInfo &global_model_info, const SeamPlacerImpl::SeamProgress &progress);
+  void calculate_overhangs_and_layer_embedding(const PrintObject *po, const SeamPlacerImpl::SeamProgress &progress);
   void align_seam_points(const PrintObject *po, const SeamPlacerImpl::SeamComparator &comparator,
                          const std::function<void()> &throw_if_canceled);
   std::vector<std::pair<size_t, size_t>> find_seam_string(const PrintObject *po,
