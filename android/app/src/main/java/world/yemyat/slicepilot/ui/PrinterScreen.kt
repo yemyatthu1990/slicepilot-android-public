@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Print
@@ -43,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -106,6 +108,7 @@ fun PrinterScreen(
     val selectedNozzle by vm.selectedNozzle.collectAsStateWithLifecycle()
     val config by vm.config.collectAsStateWithLifecycle()
     val timelapseCapabilities by vm.timelapseCapabilities.collectAsStateWithLifecycle()
+    val away by vm.lanPrinterAway.collectAsStateWithLifecycle()
     var controlsOpen by remember { mutableStateOf(false) }
     var timelapsesOpen by remember { mutableStateOf(false) }
     var profilePickerOpen by remember { mutableStateOf(false) }
@@ -220,7 +223,7 @@ fun PrinterScreen(
                             modifier = Modifier.weight(1.15f),
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
-                            LiveCameraCard(vm = vm, demoMode = demoMode)
+                            LiveCameraCard(vm = vm, demoMode = demoMode, away = away)
                             if (availablePrinters.size > 1) {
                                 OtherPrintersRow(
                                     printers = availablePrinters,
@@ -233,13 +236,15 @@ fun PrinterScreen(
                             modifier = Modifier.weight(0.85f),
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
+                            if (away) LanPrinterAwayNotice(vm = vm, ip = printer.ip.orEmpty())
                             PrinterHero(
                                 vm = vm,
                                 name = printer.name,
                                 model = printer.model,
                                 isLocal = printer.isLocal,
                                 online = printer.online,
-                                status = status,
+                                away = away,
+                                status = status.takeIf { !away },
                                 filament = filament,
                                 canListTimelapses = timelapseCapabilities.canList,
                                 onTimelapses = { timelapsesOpen = true },
@@ -262,13 +267,16 @@ fun PrinterScreen(
                         }
                     }
                 } else {
+                    if (away) LanPrinterAwayNotice(vm = vm, ip = printer.ip.orEmpty())
+
                     PrinterHero(
                         vm = vm,
                         name = printer.name,
                         model = printer.model,
                         isLocal = printer.isLocal,
                         online = printer.online,
-                        status = status,
+                        away = away,
+                        status = status.takeIf { !away },
                         filament = filament,
                         canListTimelapses = timelapseCapabilities.canList,
                         onTimelapses = { timelapsesOpen = true },
@@ -278,7 +286,7 @@ fun PrinterScreen(
                         BambuAuthControlNotice(onManage = onOpenConnect)
                     }
 
-                    LiveCameraCard(vm = vm, demoMode = demoMode)
+                    LiveCameraCard(vm = vm, demoMode = demoMode, away = away)
 
                     SetupCard(
                         selectedProfile = config.printer,
@@ -326,6 +334,49 @@ fun PrinterScreen(
             },
             onDismiss = { profilePickerOpen = false },
         )
+    }
+}
+
+/** The Wi-Fi printer does not answer. It goes away by itself once the printer is back. */
+@Composable
+internal fun LanPrinterAwayNotice(
+    vm: AppViewModel,
+    ip: String,
+) {
+    val checking by vm.lanPrinterChecking.collectAsStateWithLifecycle()
+    Surface(
+        shape = RoundedCornerShape(Radius.md),
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Filled.WifiOff, contentDescription = null, modifier = Modifier.size(20.dp))
+                Text(
+                    stringResource(R.string.lan_err_unreachable_wifi, ip),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+            }
+            TextButton(
+                onClick = { vm.recheckLanPrinter() },
+                enabled = !checking,
+                colors =
+                    ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        disabledContentColor = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.7f),
+                    ),
+                modifier = Modifier.align(Alignment.End),
+            ) {
+                Text(
+                    stringResource(if (checking) R.string.cn_connecting else R.string.try_again),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
     }
 }
 
@@ -397,6 +448,7 @@ private fun PrinterHero(
     model: String,
     isLocal: Boolean,
     online: Boolean,
+    away: Boolean,
     status: world.yemyat.slicepilot.cloud.PrintStatus?,
     filament: world.yemyat.slicepilot.cloud.FilamentInfo?,
     canListTimelapses: Boolean = false,
@@ -442,7 +494,9 @@ private fun PrinterHero(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (status?.isLeveling == true && !jobState.isPaused && jobState != PrintJobState.STOPPING && jobState != PrintJobState.ERROR) {
+                        if (away) {
+                            stringResource(R.string.offline)
+                        } else if (status?.isLeveling == true && !jobState.isPaused && jobState != PrintJobState.STOPPING && jobState != PrintJobState.ERROR) {
                             stringResource(R.string.ui_leveling_bed)
                         } else {
                             jobLabel(jobState)
@@ -545,6 +599,7 @@ private fun PrinterHero(
 private fun LiveCameraCard(
     vm: AppViewModel,
     demoMode: Boolean,
+    away: Boolean,
 ) {
     val photos by vm.photos.collectAsStateWithLifecycle()
     val status by vm.printStatus.collectAsStateWithLifecycle()
@@ -588,6 +643,21 @@ private fun LiveCameraCard(
                         },
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else if (away) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        Icons.Filled.VideocamOff,
+                        null,
+                        tint = Color.White.copy(alpha = 0.75f),
+                        modifier = Modifier.size(26.dp),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(R.string.offline),
+                        fontSize = 12.sp,
+                        color = Color.White.copy(alpha = 0.75f),
                     )
                 }
             } else if (cameraOn) {

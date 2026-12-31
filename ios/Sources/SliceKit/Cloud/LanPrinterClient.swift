@@ -1679,13 +1679,17 @@ public enum LanPrinterClient {
             lower.contains("max lan connections")
     }
 
+    public static func unreachableMessage(ip: String) -> String {
+        String(localized: "Couldn't reach printer on Wi-Fi (\(ip)). Check that your device and printer are on the same network.")
+    }
+
     public static func friendlyLanError(ip: String, raw: String) -> String {
         let lower = raw.lowercased()
         if lower.contains("too many clients") {
             return String(localized: "Printer reached its max LAN connections (too many clients). Close ElegooSlicer or Matrix on other devices, or restart the printer.")
         }
         if lower.contains("failed to connect") || lower.contains("timed out") || lower.contains("econnrefused") || lower.contains("connection refused") {
-            return String(localized: "Couldn't reach printer on Wi-Fi (\(ip)). Check that your device and printer are on the same network.")
+            return unreachableMessage(ip: ip)
         }
         return raw
     }

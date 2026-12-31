@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +44,7 @@ import world.yemyat.slicepilot.cloud.CloudPrinter
 import world.yemyat.slicepilot.cloud.CloudRemoteConfig
 import world.yemyat.slicepilot.cloud.CloudResult
 import world.yemyat.slicepilot.cloud.ElegooCloudClient
+import world.yemyat.slicepilot.cloud.LanReachability
 import world.yemyat.slicepilot.cloud.LanTimelapse
 import world.yemyat.slicepilot.cloud.PairingCode
 import world.yemyat.slicepilot.cloud.PairingValues
@@ -1205,7 +1207,12 @@ class AppViewModel(
     val printStatus: StateFlow<world.yemyat.slicepilot.cloud.PrintStatus?> = _printStatus.asStateFlow()
     private var printMonitorJob: Job? = null
     private var backgroundShutdownJob: Job? = null
-    private var appVisible = true
+    private val appVisibleState = MutableStateFlow(true)
+    private var appVisible: Boolean
+        get() = appVisibleState.value
+        set(value) {
+            appVisibleState.value = value
+        }
     private var demoMonitorJob: Job? = null
     private var cloudMonitorJob: Job? = null
     private var monitoredCloudSerial: String? = null
@@ -2980,6 +2987,7 @@ class AppViewModel(
     fun startCamera() {
         val sp = selectedPrinter ?: return
         if (_cameraOn.value || _demoMode.value) return
+        if (sp.isLocal && _lanPrinterAway.value) return
         val ip = sp.ip ?: sp.lanPrinter?.ip
         if (sp.isLocal) {
             if (ip.isNullOrBlank()) return
@@ -4982,6 +4990,103 @@ class AppViewModel(
     var lanScannedOnce = false
         private set
 
+    /** The Wi-Fi printer in use does not answer: it is off, or the phone is on another network. */
+    private val _lanPrinterAway = MutableStateFlow(false)
+    val lanPrinterAway: StateFlow<Boolean> = _lanPrinterAway.asStateFlow()
+
+    /** True while "Try again" is checking. */
+    private val _lanPrinterChecking = MutableStateFlow(false)
+    val lanPrinterChecking: StateFlow<Boolean> = _lanPrinterChecking.asStateFlow()
+    private val lanRecheck = Channel<Unit>(Channel.CONFLATED)
+
+    fun recheckLanPrinter() {
+        if (_lanPrinterAway.value) _lanPrinterChecking.value = true
+        lanRecheck.trySend(Unit)
+    }
+
+    private fun watchLanPrinter() {
+        val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val networkChanges =
+            object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    lanRecheck.trySend(Unit)
+                }
+
+                override fun onLost(network: android.net.Network) {
+                    lanRecheck.trySend(Unit)
+                }
+            }
+        try {
+            connectivity?.registerDefaultNetworkCallback(networkChanges)
+            addCloseable { connectivity?.unregisterNetworkCallback(networkChanges) }
+        } catch (e: Exception) {
+            // Then a change is noticed with the next regular check.
+            android.util.Log.w("AppViewModel", "network callback: ${e.message}")
+        }
+        viewModelScope.launch {
+            var known: String? = null
+            var answered = false
+            combine(_selectedPrinter, appVisibleState, _demoMode) { sp, visible, demo ->
+                val lp = sp?.takeIf { it.isLocal && !demo }?.lanPrinter
+                Triple(sp?.id, lp?.ip?.takeIf { it.isNotBlank() }?.let { it to LanReachability.portOf(lp) }, visible)
+            }.distinctUntilChanged().collectLatest { (id, address, visible) ->
+                val key = address?.let { "$id|${it.first}|${it.second}" }
+                if (key != known) {
+                    known = key
+                    answered = false
+                    _lanPrinterAway.value = false
+                    _lanPrinterChecking.value = false
+                }
+                if (address == null || !visible) return@collectLatest
+                LanReachability.watch(
+                    recheck = lanRecheck,
+                    // An upload fills the connection, and says itself when it fails.
+                    probe = {
+                        if (printSimJob?.isActive == true) {
+                            null
+                        } else {
+                            LanReachability.canConnect(address.first, address.second).also { _lanPrinterChecking.value = false }
+                        }
+                    },
+                ) { reachable ->
+                    onLanPrinterReachable(reachable, lost = answered)
+                    answered = reachable
+                }
+            }
+        }
+    }
+
+    /** [lost]: it did answer before, so this is news and worth a message. */
+    private fun onLanPrinterReachable(
+        reachable: Boolean,
+        lost: Boolean,
+    ) {
+        if (_lanPrinterAway.value != reachable) return
+        _lanPrinterAway.value = !reachable
+        _selectedPrinter.update { if (it?.isLocal == true) it.copy(online = reachable) else it }
+        recomputeAvailablePrinters()
+        val sp = selectedPrinter ?: return
+        if (!reachable) {
+            EventNotifier.trackEvent(
+                "lan_printer_unreachable",
+                mapOf("protocol" to sp.lanPrinter?.protocol?.name.orEmpty(), "lost" to lost),
+            )
+            // The Printer tab and the print monitor say it on the page.
+            val saysSo = _screen.value == Screen.Printer || _screen.value == Screen.DeviceStatus || _screen.value == Screen.Printing
+            if (lost && !saysSo) {
+                _cloudMessage.value = AppStrings.get(R.string.lan_err_unreachable_wifi, sp.ip.orEmpty())
+            }
+            stopCamera()
+        } else {
+            // A monitor that found nobody at the start has given up, and the others wait up to 30 s.
+            if (monitoredLanId == sp.id && _printStatus.value?.live != true) {
+                startPrintMonitoring(sp, sp.lanPrinter?.let { storedAccessCode(it) }.orEmpty())
+            }
+            // Brings the camera back.
+            if (_screen.value == Screen.Printer) watchSelectedPrinter()
+        }
+    }
+
     private fun saveLanPrinter(printer: world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter) {
         savedLanStore.save(printer)
         _savedLanPrinterIds.value = savedLanStore.printers.map { it.id }.toSet()
@@ -6422,6 +6527,7 @@ class AppViewModel(
             }
         }
         recomputeAvailablePrinters()
+        watchLanPrinter()
         if (cloudLoggedIn) {
             refreshPrinters()
         } else {
@@ -8465,7 +8571,7 @@ class AppViewModel(
             if (!lp.lanMode) continue
             val key = "lan:${lp.id}"
             if (seen.add(key)) {
-                val online = lp.id in answeredLanPrinterIds || lp.id == selLan?.id
+                val online = if (lp.id == selLan?.id) !_lanPrinterAway.value else lp.id in answeredLanPrinterIds
                 list.add(lp.toConnectedPrinter().copy(online = online))
             }
         }
@@ -9194,7 +9300,9 @@ class AppViewModel(
             stopWatchingPrinter()
         }
         _selectedLanPrinter.value = printer
-        _selectedPrinter.value = printer.toConnectedPrinter()
+        val stillAway = _lanPrinterAway.value && _selectedPrinter.value?.let { it.isLocal && it.ip == printer.ip } == true
+        _selectedPrinter.value = printer.toConnectedPrinter().copy(online = !stillAway)
+        recheckLanPrinter()
         setDisconnectedByUser(false)
         openQueuedPrintSetup()
         prefs

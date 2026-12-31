@@ -57,10 +57,13 @@ struct PrinterView: View {
                         if isTwoPane {
                             HStack(alignment: .top, spacing: Space.lg) {
                                 VStack(alignment: .leading, spacing: 18) {
+                                    if vm.lanPrinterAway {
+                                        LanPrinterAwayNotice(vm: vm)
+                                    }
                                     PrinterHero(
                                         vm: vm,
                                         printer: printer,
-                                        status: vm.printStatus,
+                                        status: vm.lanPrinterAway ? nil : vm.printStatus,
                                         filament: vm.filament(for: printer),
                                         onTimelapses: { timelapsesOpen = true }
                                     )
@@ -89,10 +92,13 @@ struct PrinterView: View {
                                 .frame(maxWidth: .infinity)
                             }
                         } else {
+                            if vm.lanPrinterAway {
+                                LanPrinterAwayNotice(vm: vm)
+                            }
                             PrinterHero(
                                 vm: vm,
                                 printer: printer,
-                                status: vm.printStatus,
+                                status: vm.lanPrinterAway ? nil : vm.printStatus,
                                 filament: vm.filament(for: printer),
                                 onTimelapses: { timelapsesOpen = true }
                             )
@@ -188,6 +194,53 @@ struct PrinterView: View {
                     .foregroundStyle(colors.primary)
             }
         }
+    }
+}
+
+// MARK: - LAN printer out of reach
+
+/// The Wi-Fi printer does not answer. It goes away by itself once the printer is back.
+struct LanPrinterAwayNotice: View {
+    @ObservedObject var vm: PrinterViewModel
+    @Environment(\.appColorScheme) private var colors
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "wifi.slash")
+                    .font(.system(size: 16, weight: .semibold))
+                Text(LanPrinterClient.unreachableMessage(ip: vm.selectedPrinter?.ip ?? ""))
+                    .font(.system(size: 13))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button { vm.recheckLanPrinter() } label: {
+                Text(vm.lanPrinterChecking ? String(localized: "Connecting…") : String(localized: "Try again"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .opacity(vm.lanPrinterChecking ? 0.7 : 1)
+            .disabled(vm.lanPrinterChecking)
+        }
+        .foregroundStyle(colors.onErrorContainer)
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+        .background(colors.errorContainer, in: RoundedRectangle(cornerRadius: Radius.md, style: .circular))
+    }
+}
+
+/// What the camera frame shows meanwhile.
+struct LanPrinterAwayCamera: View {
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "video.slash").font(.system(size: 22))
+            Text("Offline").font(.system(size: 12))
+        }
+        .foregroundStyle(.white.opacity(0.75))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -293,7 +346,7 @@ private struct PrinterHero: View {
         let leveling = status?.isLeveling == true
         return VStack(alignment: .leading, spacing: Space.sm) {
             HStack {
-                Text(leveling ? String(localized: "Leveling bed…") : jobState.label)
+                Text(vm.lanPrinterAway ? String(localized: "Offline") : leveling ? String(localized: "Leveling bed…") : jobState.label)
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(leveling ? colors.primary : colors.onSurfaceVariant)
                 Spacer()
@@ -480,6 +533,8 @@ private struct LiveCameraCard: View {
             }
             .foregroundStyle(colors.onSurfaceVariant)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if vm.lanPrinterAway {
+            LanPrinterAwayCamera()
         } else if vm.cameraOn && (vm.cameraFrameData != nil || vm.cameraRtcView != nil) {
             ZStack(alignment: .bottomTrailing) {
                 CameraStageView(

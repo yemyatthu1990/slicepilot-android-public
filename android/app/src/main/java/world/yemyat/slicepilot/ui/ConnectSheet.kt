@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -146,7 +147,9 @@ fun ConnectSheet(
                     if (connectedPrinter != null) {
                         Text(stringResource(R.string.manage_printer), fontSize = 24.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            if (connectedPrinter.isLocal) stringResource(R.string.cn_connected_over_local_wifi) else stringResource(R.string.cn_connected_over_cloud),
+                            if (connectedPrinter.isLocal && !connectedPrinter.online) {
+                                stringResource(R.string.lan_err_unreachable_wifi, connectedPrinter.ip.orEmpty())
+                            } else if (connectedPrinter.isLocal) stringResource(R.string.cn_connected_over_local_wifi) else stringResource(R.string.cn_connected_over_cloud),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 14.sp,
                         )
@@ -181,20 +184,7 @@ fun ConnectSheet(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(Icons.Filled.Check, null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(stringResource(R.string.connected), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
+                                ConnectionBadge(online = connectedPrinter.online)
                             }
                         }
 
@@ -308,6 +298,7 @@ private fun LocalNetworkSection(
                 LanPrinterRow(
                     p = p,
                     isSelected = isSelected,
+                    online = selectedPrinter?.online != false,
                     filament = filaments[p.serial] ?: filaments[p.ip] ?: (if (isSelected) curLanFilament else null),
                     onSelect = { vm.selectLanPrinter(p) },
                     onForget = if (p.id in savedIds) ({ vm.forgetLanPrinter(p) }) else null,
@@ -390,10 +381,30 @@ private fun LocalNetworkSection(
     MoonrakerManualConnectCard(vm = vm)
 }
 
+/** What the printer in use is right now: connected, or not to be reached. */
+@Composable
+private fun ConnectionBadge(online: Boolean) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.errorContainer,
+        contentColor = if (online) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onErrorContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(if (online) Icons.Filled.Check else Icons.Filled.WifiOff, null, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(stringResource(if (online) R.string.connected else R.string.offline), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
 @Composable
 private fun LanPrinterRow(
     p: world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter,
     isSelected: Boolean,
+    online: Boolean,
     filament: world.yemyat.slicepilot.cloud.FilamentInfo?,
     onSelect: () -> Unit,
     onForget: (() -> Unit)?,
@@ -434,20 +445,7 @@ private fun LanPrinterRow(
                     }
                 }
                 if (isSelected) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Filled.Check, null, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(stringResource(R.string.connected), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                    ConnectionBadge(online = online)
                 }
                 if (onForget != null) {
                     IconButton(onClick = onForget) {

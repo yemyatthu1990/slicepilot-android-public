@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import UIKit
 
 /// `ui/AppViewModel.kt`'s printer group as one observable object: the printers the app knows, the
@@ -94,6 +95,18 @@ public final class PrinterViewModel: ObservableObject {
     /// The last scan found nothing because iOS does not let the app use the local network.
     @Published public private(set) var lanAccessDenied: Bool = false
 
+    /// The Wi-Fi printer in use does not answer: it is off, or the phone is on another network.
+    @Published public private(set) var lanPrinterAway: Bool = false
+    /// True while "Try again" is checking.
+    @Published public private(set) var lanPrinterChecking: Bool = false
+    private var lanWatchTask: Task<Void, Never>?
+    private var lanWatchKey: String?
+    private var lanWait: Task<Void, Never>?
+    private var lanRecheckWanted = false
+    private var lanAnswered = false
+    private var printsBeingSent = 0
+    private let networkPath = NWPathMonitor()
+
     private var pendingLight: (state: Bool, until: ContinuousClock.Instant)?
     private var pendingSpeed: (mode: Int, percent: Int?, until: ContinuousClock.Instant)?
     private var speedCommandTask: Task<Void, Never>?
@@ -155,6 +168,10 @@ public final class PrinterViewModel: ObservableObject {
         wireCloudMqttCallbacks()
         wireBambuCloudMqttCallbacks()
         loadSavedLanPrinters()
+        networkPath.pathUpdateHandler = { [weak self] _ in
+            Task { @MainActor [weak self] in self?.checkLanPrinterNow() }
+        }
+        networkPath.start(queue: DispatchQueue(label: "slicepilot.network.path"))
         if cloudClient.isLoggedIn {
             Task { [weak self] in
                 await self?.refreshCloudPrinters()
@@ -173,6 +190,7 @@ public final class PrinterViewModel: ObservableObject {
     public func selectPrinter(_ printer: ConnectedPrinter) {
         if let current = selectedPrinter, current.id == printer.id, current.isLocal == printer.isLocal {
             // Same printer & transport: only go on when its address or access code changed.
+            recheckLanPrinter()
             guard printer.isLocal,
                   current.ip != printer.ip || current.port != printer.port || current.apiKey != printer.apiKey
             else { return }
@@ -207,6 +225,7 @@ public final class PrinterViewModel: ObservableObject {
         remainingTimeEstimator.reset()
         printNotifications.reset(clearDelivered: true)
         selectedPrinter = nil
+        watchLanPrinter()
         printStatus = nil
         cameraError = nil
         cameraFrameData = nil
@@ -416,6 +435,96 @@ public final class PrinterViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Is the LAN printer there?
+
+    /// "Try again" on the notice.
+    public func recheckLanPrinter() {
+        guard selectedPrinter?.isLocal == true else { return }
+        if lanPrinterAway { lanPrinterChecking = true }
+        checkLanPrinterNow()
+    }
+
+    private func checkLanPrinterNow() {
+        lanRecheckWanted = true
+        lanWait?.cancel()
+    }
+
+    /// Keeps checking the selected LAN printer while the app is open. Same printer and address: goes on as it is.
+    private func watchLanPrinter() {
+        let target = selectedPrinter.flatMap { p -> (id: String, ip: String, port: Int)? in
+            guard p.isLocal, !demoMode, let ip = p.ip, !ip.isEmpty else { return nil }
+            return (p.id, ip, LanReachability.port(of: p))
+        }
+        let key = target.map { "\($0.id)|\($0.ip)|\($0.port)" }
+        if key == lanWatchKey, key == nil || lanWatchTask != nil { return }
+        lanWatchTask?.cancel()
+        lanWatchTask = nil
+        if key != lanWatchKey {
+            lanWatchKey = key
+            lanAnswered = false
+            lanPrinterAway = false
+            lanPrinterChecking = false
+        }
+        guard let target else { return }
+        lanWatchTask = Task { [weak self] in
+            var misses = 0
+            while !Task.isCancelled {
+                // An upload fills the connection, and says itself when it fails.
+                guard let sending = self.map({ $0.printsBeingSent > 0 }) else { return }
+                self?.lanRecheckWanted = false
+                if !sending {
+                    let reached = await LanReachability.canConnect(host: target.ip, port: target.port)
+                    guard let self, !Task.isCancelled else { return }
+                    self.lanPrinterChecking = false
+                    misses = reached ? 0 : misses + 1
+                    if reached || misses >= LanReachability.misses { self.lanPrinterDidAnswer(reached) }
+                }
+                await self?.waitForNextLanCheck(LanReachability.wait(afterMisses: misses))
+            }
+        }
+    }
+
+    private func waitForNextLanCheck(_ seconds: Double) async {
+        guard !lanRecheckWanted else { return }
+        let wait = Task { _ = try? await Task.sleep(for: .seconds(seconds)) }
+        lanWait = wait
+        await withTaskCancellationHandler { await wait.value } onCancel: { wait.cancel() }
+    }
+
+    private func lanPrinterDidAnswer(_ reached: Bool) {
+        let lost = lanAnswered
+        lanAnswered = reached
+        guard lanPrinterAway == reached else { return }
+        lanPrinterAway = !reached
+        if var printer = selectedPrinter, printer.isLocal {
+            printer.online = reached
+            selectedPrinter = printer
+            if let idx = availablePrinters.firstIndex(where: { $0.id == printer.id }) {
+                availablePrinters[idx].online = reached
+            }
+        }
+        if !reached {
+            FirebaseTelemetry.logEvent("lan_printer_unreachable", parameters: [
+                "protocol": selectedPrinter?.localProtocol?.rawValue ?? "", "lost": lost ? "true" : "false", "platform": "ios",
+            ])
+            // The Printer tab and the print monitor, which show the camera, say it on the page.
+            if lost, cameraClaimants.isEmpty {
+                cloudMessage = LanPrinterClient.unreachableMessage(ip: selectedPrinter?.ip ?? "")
+            }
+            stopCamera(force: true)
+        } else {
+            // A monitor may have given up, or wait up to 30 s before it tries again.
+            if printStatus?.live != true {
+                watchingPrinterId = nil
+                watchSelectedPrinter()
+            }
+            if !cameraClaimants.isEmpty {
+                recomputeActiveCameraSurface()
+                startCamera()
+            }
+        }
+    }
+
     // MARK: - Saved LAN printers
 
     private func loadSavedLanPrinters() {
@@ -456,7 +565,7 @@ public final class PrinterViewModel: ObservableObject {
     /// never remembered (the CC2 UDP probe does not check the code).
     private func selectedLanPrinterDidRespond() {
         guard !demoMode, var printer = selectedPrinter, printer.isLocal else { return }
-        if !printer.online {
+        if !printer.online, !lanPrinterAway {
             printer.online = true
             selectedPrinter = printer
             if let idx = availablePrinters.firstIndex(where: { $0.id == printer.id }) {
@@ -1164,6 +1273,8 @@ public final class PrinterViewModel: ObservableObject {
             return
         }
         if printer.isLocal {
+            printsBeingSent += 1
+            defer { printsBeingSent -= 1 }
             switch printer.lanProtocol {
             case .moonraker:
                 onStatus?(String(localized: "Uploading G-code…"))
@@ -1453,6 +1564,7 @@ public final class PrinterViewModel: ObservableObject {
     // MARK: - Live Printer Status Watcher (CC2 MQTT / CC1 SDCP / Moonraker / Cloud MQTT + REST)
 
     public func watchSelectedPrinter() {
+        watchLanPrinter()
         guard let printer = selectedPrinter, !demoMode else {
             stopActiveMonitor()
             return
@@ -1731,6 +1843,8 @@ public final class PrinterViewModel: ObservableObject {
     /// Stops live camera cleanly when the app moves to the background while remembering active surfaces.
     public func onAppBackgrounded() {
         printNotifications.onAppBackgrounded()
+        lanWatchTask?.cancel()
+        lanWatchTask = nil
         stopCamera(force: true)
     }
 
@@ -1743,6 +1857,7 @@ public final class PrinterViewModel: ObservableObject {
         if bambuCloud.isLoggedIn, !demoMode {
             Task { [weak self] in await self?.refreshBambuPrinters() }
         }
+        watchLanPrinter()
         if selectedPrinter != nil {
             if printStatus?.live != true {
                 watchingPrinterId = nil
@@ -1900,6 +2015,7 @@ public final class PrinterViewModel: ObservableObject {
 
     public func startCamera(force: Bool = false) {
         guard let printer = selectedPrinter, !demoMode else { return }
+        if printer.isLocal && lanPrinterAway { return }
         if !force && printStatus?.cameraConnected == false { return }
         if !force && (cameraTask != nil || (cameraOn && (cameraFrameData != nil || cameraRtcView != nil))) {
             return

@@ -113,6 +113,7 @@ private struct HomeHeader: View {
             Spacer()
             PrinterStatusPill(
                 printer: vm.selectedPrinter,
+                away: vm.printer.lanPrinterAway,
                 maxLabelWidth: compact ? 128 : 220
             ) { vm.openConnect() }
             BrandIconButton(
@@ -133,6 +134,7 @@ private struct HomeHeader: View {
 /// connected (green/gold dot + model) or disconnected ('Connect')". Tapping opens connect.
 private struct PrinterStatusPill: View {
     let printer: ConnectedPrinter?
+    var away: Bool = false
     var maxLabelWidth: CGFloat = 128
     let onClick: () -> Void
     @Environment(\.appColorScheme) private var colors
@@ -147,6 +149,7 @@ private struct PrinterStatusPill: View {
     /// Compose prefers the machine model over the user's nickname, then falls back to "Connected".
     private var label: String {
         guard let printer else { return String(localized: "Connect") }
+        if away { return String(localized: "Offline") }
         return printer.model.isEmpty ? String(localized: "Connected") : printer.model
     }
 

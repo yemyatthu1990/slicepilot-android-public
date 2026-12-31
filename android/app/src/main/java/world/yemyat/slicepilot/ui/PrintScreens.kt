@@ -518,7 +518,8 @@ fun DeviceStatusScreen(
     val successColor = if (LocalIsDarkTheme.current) SuccessDark else SuccessLight
     val pausedColor = LanternGold
     val state = status?.state
-    val live = status?.live == true
+    val away by vm.lanPrinterAway.collectAsStateWithLifecycle()
+    val live = status?.live == true && !away
     val printing =
         status != null && (
             state == PrintJobState.PRINTING || state == PrintJobState.PAUSING ||
@@ -527,7 +528,7 @@ fun DeviceStatusScreen(
         )
     val accent =
         when {
-            state == PrintJobState.ERROR -> errorColor
+            away || state == PrintJobState.ERROR -> errorColor
             state?.isPaused == true -> pausedColor
             status?.isLeveling == true -> LanternGold
             printing -> BrandCyan
@@ -535,6 +536,7 @@ fun DeviceStatusScreen(
         }
     val headline =
         when {
+            away -> stringResource(R.string.offline)
             status == null -> stringResource(R.string.ui_connecting_to_printer)
             !live -> stringResource(R.string.ui_no_live_status)
             state == PrintJobState.PAUSING -> stringResource(R.string.ui_pausing)
@@ -737,6 +739,10 @@ fun DeviceStatusScreen(
                 }
             }
 
+            if (away) {
+                Spacer(Modifier.height(16.dp))
+                LanPrinterAwayNotice(vm = vm, ip = printer?.ip.orEmpty())
+            }
             Spacer(Modifier.height(28.dp))
             AnimatedVisibility(
                 visible = cameraOn,
@@ -786,7 +792,9 @@ fun DeviceStatusScreen(
                     Spacer(Modifier.height(20.dp))
                 }
             }
-            if (status == null) {
+            if (away) {
+                // The last values are old and the buttons reach nobody: the notice above is all there is to say.
+            } else if (status == null) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(28.dp),
                     color = BrandCyan,
@@ -954,6 +962,8 @@ fun DeviceStatusScreen(
                 }
             }
 
+            // Away: the last temperatures are old.
+            val shown = status.takeIf { !away }
             Spacer(Modifier.height(20.dp))
             Surface(
                 shape = RoundedCornerShape(Radius.md),
@@ -966,15 +976,15 @@ fun DeviceStatusScreen(
                 ) {
                     MonitorInfo(
                         stringResource(R.string.nozzle),
-                        status?.let { "${it.nozzleTemp.deviceTemp()}° / ${it.nozzleTarget.deviceTemp()}°" } ?: "–",
+                        shown?.let { "${it.nozzleTemp.deviceTemp()}° / ${it.nozzleTarget.deviceTemp()}°" } ?: "–",
                         Modifier.weight(1f),
                     )
                     MonitorInfo(
                         stringResource(R.string.bed),
-                        status?.let { "${it.bedTemp.deviceTemp()}° / ${it.bedTarget.deviceTemp()}°" } ?: "–",
+                        shown?.let { "${it.bedTemp.deviceTemp()}° / ${it.bedTarget.deviceTemp()}°" } ?: "–",
                         Modifier.weight(1f),
                     )
-                    status?.takeIf { it.chamberTemp > 0f }?.let {
+                    shown?.takeIf { it.chamberTemp > 0f }?.let {
                         MonitorInfo(stringResource(R.string.ui_chamber), "${it.chamberTemp.deviceTemp()}°", Modifier.weight(1f))
                     }
                 }

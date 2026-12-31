@@ -81,7 +81,8 @@ fun HomeScreen(
     // A print that still needs this model: its own banner owns the screen, so the model row
     // stops offering to replace or discard it. State alone is not enough - an idle printer that
     // answers status probes is not printing - hence live + PrintJobState.isInProgress.
-    val printLive = printStatus?.live == true && printStatus?.state?.isInProgress == true
+    val away by vm.lanPrinterAway.collectAsStateWithLifecycle()
+    val printLive = printStatus?.live == true && printStatus?.state?.isInProgress == true && !away
 
     val listState = rememberLazyListState()
     val fabExpanded by remember {
@@ -357,6 +358,7 @@ private fun PrinterStatusPill(
     val label =
         when {
             printer == null -> stringResource(R.string.connect)
+            printer.isLocal && !printer.online -> stringResource(R.string.offline)
             printer.model.isNotBlank() -> printer.model
             else -> stringResource(R.string.connected)
         }

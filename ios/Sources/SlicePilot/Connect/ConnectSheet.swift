@@ -192,13 +192,16 @@ struct ConnectSheet: View {
     // MARK: - Connected header (`ConnectSheet.kt:122`)
 
     private func connectedHeader(_ printer: ConnectedPrinter) -> some View {
-        VStack(alignment: .leading, spacing: Space.sm) {
+        let away = printerVM.lanPrinterAway
+        return VStack(alignment: .leading, spacing: Space.sm) {
             Text("Manage printer")
                 .font(.system(size: 24, weight: .bold))
                 .foregroundStyle(colors.onSurface)
-            Text(printer.isLocal
-                ? "Connected over local Wi-Fi — switch printers or disconnect below."
-                : "Connected over cloud — switch printers or disconnect below.")
+            Text(away
+                ? LanPrinterClient.unreachableMessage(ip: printer.ip ?? "")
+                : printer.isLocal
+                    ? String(localized: "Connected over local Wi-Fi — switch printers or disconnect below.")
+                    : String(localized: "Connected over cloud — switch printers or disconnect below."))
                 .font(.system(size: 14))
                 .foregroundStyle(colors.onSurfaceVariant)
 
@@ -222,15 +225,15 @@ struct ConnectSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: 4) {
-                    Image(systemName: "checkmark")
+                    Image(systemName: away ? "wifi.slash" : "checkmark")
                         .font(.system(size: 11, weight: .bold))
-                    Text("Connected")
+                    Text(away ? "Offline" : "Connected")
                         .font(.system(size: 12, weight: .semibold))
                 }
-                .foregroundStyle(colors.onPrimary)
+                .foregroundStyle(away ? colors.onErrorContainer : colors.onPrimary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(colors.primary, in: RoundedRectangle(cornerRadius: 8, style: .circular))
+                .background(away ? colors.errorContainer : colors.primary, in: RoundedRectangle(cornerRadius: 8, style: .circular))
             }
             .padding(14)
             .background(colors.primaryContainer, in: RoundedRectangle(cornerRadius: Radius.md, style: .circular))

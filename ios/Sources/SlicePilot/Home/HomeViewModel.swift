@@ -99,7 +99,7 @@ final class HomeViewModel: ObservableObject {
     /// `val printLive = printStatus?.live == true && printStatus?.state?.isInProgress == true`.
     /// Kotlin's comment is the whole point: state alone is not enough — an idle printer that
     /// answers status probes is not printing.
-    var printLive: Bool { printStatus?.live == true && printStatus?.state.isInProgress == true }
+    var printLive: Bool { printStatus?.live == true && printStatus?.state.isInProgress == true && !printer.lanPrinterAway }
 
     // MARK: HomeScreen's callbacks
 

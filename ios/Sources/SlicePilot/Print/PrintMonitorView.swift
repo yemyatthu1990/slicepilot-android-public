@@ -359,16 +359,20 @@ struct PrintMonitorView: View {
                         }
                     }
 
+                    if printerVM.lanPrinterAway {
+                        LanPrinterAwayNotice(vm: printerVM)
+                    }
+
                     if isTwoPane {
                         HStack(alignment: .top, spacing: Space.lg) {
                             VStack(alignment: .leading, spacing: Space.md) {
                                 monitorCameraCard(status)
-                                monitorJobCard(status)
+                                if !printerVM.lanPrinterAway { monitorJobCard(status) }
                             }
                             .frame(maxWidth: .infinity)
 
                             VStack(alignment: .leading, spacing: Space.md) {
-                                monitorControlsCard(status)
+                                if !printerVM.lanPrinterAway { monitorControlsCard(status) }
                                 if !status.state.isInProgress, let next = nextPlate, let onNextPlate {
                                     BrandButton(
                                         text: String(localized: "Next plate: \(next.nextPlateName) (\(next.displayProgress))"),
@@ -384,8 +388,11 @@ struct PrintMonitorView: View {
                         }
                     } else {
                         monitorCameraCard(status)
-                        monitorJobCard(status)
-                        monitorControlsCard(status)
+                        // Away: the last values are old and the buttons reach nobody.
+                        if !printerVM.lanPrinterAway {
+                            monitorJobCard(status)
+                            monitorControlsCard(status)
+                        }
 
                         if !status.state.isInProgress, let next = nextPlate, let onNextPlate {
                             BrandButton(
@@ -543,6 +550,8 @@ struct PrintMonitorView: View {
                         .font(.system(size: 12))
                 }
                 .foregroundStyle(colors.onSurfaceVariant)
+            } else if printerVM.lanPrinterAway {
+                LanPrinterAwayCamera()
             } else if printerVM.cameraOn && (printerVM.cameraFrameData != nil || printerVM.cameraRtcView != nil) {
                 ZStack(alignment: .bottomTrailing) {
                     CameraStageView(
