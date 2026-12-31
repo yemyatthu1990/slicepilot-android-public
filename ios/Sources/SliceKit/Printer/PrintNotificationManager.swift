@@ -20,8 +20,10 @@ public enum PrintNotificationAction: String, Sendable {
 }
 
 private final class PrintNotificationDelegateProxy: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let printerKey = "printer"
+
     let resultId: String
-    var onAction: (@Sendable (PrintNotificationAction) -> Void)?
+    var onAction: (@Sendable (PrintNotificationAction, _ printerKey: String, _ title: String, _ handled: @escaping @Sendable () -> Void) -> Void)?
 
     init(resultId: String) {
         self.resultId = resultId
@@ -39,15 +41,19 @@ private final class PrintNotificationDelegateProxy: NSObject, UNUserNotification
         completionHandler(Int(options.rawValue))
     }
 
+    @objc(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:)
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
-        withCompletionHandler completionHandler: @escaping () -> Void
+        withCompletionHandler completionHandler: @escaping @Sendable () -> Void
     ) {
-        if let action = PrintNotificationAction(rawValue: response.actionIdentifier) {
-            onAction?(action)
+        let content = response.notification.request.content
+        if let onAction, let action = PrintNotificationAction(rawValue: response.actionIdentifier),
+           let printerKey = content.userInfo[Self.printerKey] as? String {
+            onAction(action, printerKey, content.title, completionHandler)
+        } else {
+            completionHandler()
         }
-        completionHandler()
     }
 }
 
@@ -59,23 +65,29 @@ public final class PrintNotificationManager {
     private static let pausedCategoryId = "SLICEPILOT_PRINT_PAUSED"
     private static let graceSeconds: TimeInterval = 45
 
-    public var onControlAction: ((PrintNotificationAction) -> Void)?
+    /// Carries a button out on the printer with this key. Returns the state it was in, nil when it did not answer.
+    public var onControlAction: ((PrintNotificationAction, _ printerKey: String) async -> PrintJobState?)?
 
     private let delegateProxy = PrintNotificationDelegateProxy(resultId: PrintNotificationManager.resultNotificationId)
     private var active: Bool = false
     private var justStarted: Bool = false
     private var startedAt: Date = .distantPast
     private var sawActiveState: Bool = false
-    private var lastActive: (printerName: String, status: PrintStatus)? = nil
+    private var lastActive: (printerKey: String, printerName: String, status: PrintStatus)? = nil
     private var expectedEnd: Date? = nil
     private var postedText: String? = nil
+    private var isCarryingOut: Bool = false
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var categoriesRegistered: Bool = false
     private var authorizationRequested: Bool = false
 
     public init() {
-        delegateProxy.onAction = { [weak self] action in
+        delegateProxy.onAction = { [weak self] action, printerKey, title, handled in
             Task { @MainActor [weak self] in
-                self?.onControlAction?(action)
+                self?.beginBackgroundTask()
+                handled()  // from here on only the background task keeps iOS from pausing the app
+                await self?.carryOut(action, printerKey: printerKey, title: title)
+                self?.endBackgroundTask()
             }
         }
         setupCategoriesIfNeeded()
@@ -155,7 +167,7 @@ public final class PrintNotificationManager {
         removeProgress()
     }
 
-    public func onStatus(printerName: String, status: PrintStatus) {
+    public func onStatus(printerKey: String, printerName: String, status: PrintStatus) {
         let state = status.state
 
         // Auto-arm tracking when an active print is discovered on a connected printer.
@@ -165,20 +177,15 @@ public final class PrintNotificationManager {
         guard active else { return }
 
         if state.isTerminal {
-            let text: String = switch state {
-            case .completed: String(localized: "Print completed")
-            case .stopped: String(localized: "Print stopped")
-            default: String(localized: "Printer reported an error")
-            }
             reset(clearDelivered: true)
-            postResult(title: String(localized: "Printing on \(printerName)"), body: text)
+            postResult(title: String(localized: "Printing on \(printerName)"), body: resultText(state))
             return
         }
 
         if state == .idle {
             guard status.live else { return }
             if sawActiveState {
-                let text = (lastActive?.status.state == .stopping) ? String(localized: "Print stopped") : String(localized: "Print completed")
+                let text = resultText(lastActive?.status.state == .stopping ? .stopped : .completed)
                 reset(clearDelivered: true)
                 postResult(title: String(localized: "Printing on \(printerName)"), body: text)
             } else if !justStarted || Date().timeIntervalSince(startedAt) >= Self.graceSeconds {
@@ -192,16 +199,50 @@ public final class PrintNotificationManager {
         // Active print states: printing, paused, pausing, resuming, stopping.
         sawActiveState = true
         justStarted = false
-        lastActive = (printerName, status)
+        lastActive = (printerKey, printerName, status)
         if status.live {
             expectedEnd = status.remainingSec.flatMap { $0 > 0 ? Date().addingTimeInterval(TimeInterval($0)) : nil }
         }
-        if UIApplication.shared.applicationState == .background { postProgress() }
+        postProgressInBackground()
+    }
+
+    private func carryOut(_ action: PrintNotificationAction, printerKey: String, title: String) async {
+        postedText = nil  // iOS removes a notification when one of its buttons is tapped
+        isCarryingOut = true
+        let wasFollowing = active
+        let state = await onControlAction?(action, printerKey)
+        isCarryingOut = false
+        guard let state else {
+            postResult(title: title, body: String(localized: "The printer didn't answer. Open the app and try again."))
+            return
+        }
+        if !state.isInProgress, !wasFollowing {
+            postResult(title: title, body: resultText(state))  // the print ended while the app was closed
+        } else {
+            postProgressInBackground()
+        }
+    }
+
+    private func beginBackgroundTask() {
+        endBackgroundTask()
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "PrintNotificationAction") { [weak self] in
+            self?.endBackgroundTask()
+        }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
+    private func postProgressInBackground() {
+        if !isCarryingOut, UIApplication.shared.applicationState == .background { postProgress() }
     }
 
     /// Stays as it is until the app is opened again, so it only says what is still true hours later.
     private func postProgress() {
-        guard let (printerName, status) = lastActive, let text = progressText(status) else {
+        guard let (printerKey, printerName, status) = lastActive, let text = progressText(status) else {
             removeProgress()
             return
         }
@@ -212,6 +253,7 @@ public final class PrintNotificationManager {
         content.title = String(localized: "Printing on \(printerName)")
         content.body = text
         content.categoryIdentifier = status.state.isPaused ? Self.pausedCategoryId : Self.activeCategoryId
+        content.userInfo = [PrintNotificationDelegateProxy.printerKey: printerKey]
         content.interruptionLevel = .passive
 
         let req = UNNotificationRequest(
@@ -240,6 +282,14 @@ public final class PrintNotificationManager {
             trigger: nil
         )
         UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+    }
+
+    private func resultText(_ state: PrintJobState) -> String {
+        switch state {
+        case .stopping, .stopped: String(localized: "Print stopped")
+        case .error: String(localized: "Printer reported an error")
+        default: String(localized: "Print completed")
+        }
     }
 
     private func progressText(_ status: PrintStatus) -> String? {

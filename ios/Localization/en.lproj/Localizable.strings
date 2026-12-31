@@ -1051,6 +1051,7 @@
 "The price is up to you: downloading here is free, and you can support %@ on Cults3D." = "The price is up to you: downloading here is free, and you can support %@ on Cults3D.";
 "The print will be stopped and the printer will cool down. A stopped print cannot be resumed — the file has to be started again." = "The print will be stopped and the printer will cool down. A stopped print cannot be resumed — the file has to be started again.";
 "The printer did not announce a camera stream." = "The printer did not announce a camera stream.";
+"The printer didn't answer. Open the app and try again." = "The printer didn't answer. Open the app and try again.";
 "The printer didn't report its loaded AMS spools — mapping to Slots 1–4 directly." = "The printer didn't report its loaded AMS spools — mapping to Slots 1–4 directly.";
 "The printer didn't report its loaded filament — pick the slot it should load from." = "The printer didn't report its loaded filament — pick the slot it should load from.";
 "The printer doesn't have the spools this file was sliced for, and it can't swap them for a finished file. Put them back in, or slice the model again." = "The printer doesn't have the spools this file was sliced for, and it can't swap them for a finished file. Put them back in, or slice the model again.";

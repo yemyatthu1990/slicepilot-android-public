@@ -1051,6 +1051,7 @@
 "The price is up to you: downloading here is free, and you can support %@ on Cults3D." = "Den Preis bestimmst du: Der Download hier ist kostenlos, und auf Cults3D kannst du %@ unterstützen.";
 "The print will be stopped and the printer will cool down. A stopped print cannot be resumed — the file has to be started again." = "Der Druck wird gestoppt und der Drucker kühlt ab. Ein gestoppter Druck kann nicht fortgesetzt werden.";
 "The printer did not announce a camera stream." = "Der Drucker hat keinen Kamerastream gemeldet.";
+"The printer didn't answer. Open the app and try again." = "Der Drucker hat nicht geantwortet. Öffne die App und versuche es erneut.";
 "The printer didn't report its loaded AMS spools — mapping to Slots 1–4 directly." = "Der Drucker hat keine geladenen AMS-Spulen gemeldet — direkte Zuordnung zu Slot 1–4.";
 "The printer didn't report its loaded filament — pick the slot it should load from." = "Der Drucker hat kein geladenes Filament gemeldet — wähle den Slot aus.";
 "The printer doesn't have the spools this file was sliced for, and it can't swap them for a finished file. Put them back in, or slice the model again." = "Im Drucker sind nicht die Spulen, für die diese Datei geslict wurde, und bei einer fertigen Datei kann er sie nicht tauschen. Lege sie wieder ein oder slice das Modell neu.";

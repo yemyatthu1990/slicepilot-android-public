@@ -26,7 +26,7 @@ public final class PrinterViewModel: ObservableObject {
         didSet {
             if let status = printStatus {
                 let name = selectedPrinter.map { $0.name.isEmpty ? $0.model : $0.name } ?? String(localized: "Printer")
-                printNotifications.onStatus(printerName: name, status: status)
+                printNotifications.onStatus(printerKey: selectedPrinter.map(Self.notificationKey) ?? "", printerName: name, status: status)
                 if status.live { selectedLanPrinterDidRespond() }
             }
         }
@@ -98,6 +98,8 @@ public final class PrinterViewModel: ObservableObject {
     private var pendingSpeed: (mode: Int, percent: Int?, until: ContinuousClock.Instant)?
     private var speedCommandTask: Task<Void, Never>?
     private var justStartedPrintUntil: Date? = nil
+    /// The last live status over the current connection.
+    private var heardAt: ContinuousClock.Instant? = nil
     private var remainingTimeEstimator = RemainingTimeEstimator()
     private var cameraClaimants: Set<CameraSurface> = []
     private var watchTask: Task<Void, Never>?
@@ -147,12 +149,8 @@ public final class PrinterViewModel: ObservableObject {
         self.bambuCloudRegion = bambuCloud.region
         self.bambuCloudUser = bambuCloud.displayName.isEmpty ? bambuCloud.email : bambuCloud.displayName
         self.capturedPhotoCount = Self.countSavedPhotos()
-        self.printNotifications.onControlAction = { [weak self] action in
-            switch action {
-            case .pause: self?.pausePrint()
-            case .resume: self?.resumePrint()
-            case .stop: self?.stopPrintJob()
-            }
+        self.printNotifications.onControlAction = { [weak self] action, printerKey in
+            await self?.carryOut(action, printerKey: printerKey)
         }
         wireCloudMqttCallbacks()
         wireBambuCloudMqttCallbacks()
@@ -496,6 +494,7 @@ public final class PrinterViewModel: ObservableObject {
         watchTask?.cancel()
         watchTask = nil
         watchingPrinterId = nil
+        heardAt = nil
         speedCommandTask?.cancel()
         speedCommandTask = nil
         pendingSpeed = nil
@@ -2477,6 +2476,42 @@ public final class PrinterViewModel: ObservableObject {
         }
     }
 
+    /// The same printer can be known twice under one id, over Wi-Fi and through the cloud.
+    private static func notificationKey(_ printer: ConnectedPrinter) -> String {
+        "\(printer.isLocal ? "wifi" : "cloud"):\(printer.id)"
+    }
+
+    /// A button on the print notification. iOS may have paused or closed the app since it was shown, so wait until that
+    /// printer is heard again. In the background there are about 30 s for all of it.
+    private func carryOut(_ action: PrintNotificationAction, printerKey: String) async -> PrintJobState? {
+        let tapped = ContinuousClock.now
+        if let heardAt, tapped - heardAt > .seconds(10) {
+            watchingPrinterId = nil
+            watchSelectedPrinter()
+        }
+        while .now - tapped < .seconds(15) {
+            if selectedPrinter.map(Self.notificationKey) != printerKey {
+                // A fresh start selects the first cloud printer, or none until the window is there.
+                if let printer = availablePrinters.first(where: { Self.notificationKey($0) == printerKey }) { selectPrinter(printer) }
+            } else if demoMode || heardAt != nil, let state = printStatus?.state, state != .connecting {
+                let isDone = action == .pause ? state.isPaused : action == .resume && !state.isPaused
+                guard state.isInProgress, !isDone else { return state }
+                switch action {
+                case .pause: pausePrint()
+                case .resume: resumePrint()
+                case .stop: stopPrintJob()
+                }
+                while .now - tapped < .seconds(22), let now = printStatus?.state,
+                      now == state || now == .pausing || now == .resuming || now == .stopping {
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                return state
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return nil
+    }
+
     private func control(job command: JobCommand) {
         guard let printer = selectedPrinter else { return }
         if demoMode {
@@ -2813,6 +2848,7 @@ public final class PrinterViewModel: ObservableObject {
     }
 
     private func applyIncomingStatus(_ incoming: PrintStatus, applyGrace: Bool = true) -> PrintStatus {
+        if incoming.live { heardAt = .now }
         let afterLightAndGrace = applyGrace
             ? applyGraceAndLightHold(prev: printStatus, incoming: incoming)
             : applyLightHold(prev: printStatus, incoming: incoming)

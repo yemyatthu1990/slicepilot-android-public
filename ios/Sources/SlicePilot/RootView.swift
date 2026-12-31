@@ -6,6 +6,7 @@ struct SlicePilotApp: App {
     /// Decided before any view model writes its settings, so a fresh install is not mistaken for
     /// an upgrade from 1.0.0 (which predates What's New tracking).
     private let whatsNew: WhatsNewPresentation?
+    private let firstPrinter: FirstPrinter
 
     init() {
         FirebaseTelemetry.configure()
@@ -15,12 +16,25 @@ struct SlicePilotApp: App {
         whatsNew = version.isEmpty ? nil : WhatsNewStore().checkForLaunch(
             currentVersion: WhatsNewCatalog.releaseID(version: version, build: build)
         )
+        firstPrinter = FirstPrinter()
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView(whatsNew: whatsNew)
+            RootView(home: HomeViewModel(printer: firstPrinter.take()), whatsNew: whatsNew)
         }
+    }
+}
+
+/// The first window's printer, made before that window: a button tapped on a notification reaches a closed app at
+/// launch, maybe without any window. Further windows on an iPad get a printer of their own.
+@MainActor
+private final class FirstPrinter {
+    private var waiting: PrinterViewModel? = PrinterViewModel()
+
+    func take() -> PrinterViewModel {
+        defer { waiting = nil }
+        return waiting ?? PrinterViewModel()
     }
 }
 
