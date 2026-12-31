@@ -27,6 +27,8 @@ public final class CloudMqttManager: @unchecked Sendable {
     private var runTask: Task<Void, Never>?
     private var activeConfig: CloudMqttConfig?
     private var printStatusMap: [String: PrintStatus] = [:]
+    /// When a live message last changed the state of a printer.
+    private var stateChangedAt: [String: ContinuousClock.Instant] = [:]
     private var filamentMap: [String: FilamentInfo] = [:]
     private var _connected: Bool = false
 
@@ -57,6 +59,10 @@ public final class CloudMqttManager: @unchecked Sendable {
         guard !deviceCode.isEmpty else { return snapshot }
         let merged: PrintStatus = lock.withLock {
             if let existing = printStatusMap[deviceCode], existing.live {
+                // The cloud's report can be some seconds old. A print that just started would look idle again, and so "completed".
+                if snapshot.state != existing.state, let changedAt = stateChangedAt[deviceCode], .now - changedAt < .seconds(15) {
+                    return existing
+                }
                 let combined = Self.mergeSnapshotWithLive(snapshot: snapshot, live: existing)
                 printStatusMap[deviceCode] = combined
                 return combined
@@ -185,6 +191,7 @@ public final class CloudMqttManager: @unchecked Sendable {
             let merged: PrintStatus = lock.withLock {
                 let prev = printStatusMap[deviceCode] ?? PrintStatus()
                 let next = LanStatusMerger.mergeCC2Status(base: prev, json: node)
+                if next.state != prev.state, !retained { stateChangedAt[deviceCode] = .now }
                 printStatusMap[deviceCode] = next
                 return next
             }
