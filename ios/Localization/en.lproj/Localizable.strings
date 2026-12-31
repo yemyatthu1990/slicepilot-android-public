@@ -309,6 +309,7 @@
 "Disconnect" = "Disconnect";
 "Dismiss" = "Dismiss";
 "Done" = "Done";
+"Done around %@" = "Done around %@";
 "Download" = "Download";
 "Download %@" = "Download %@";
 "Download & slice" = "Download & slice";

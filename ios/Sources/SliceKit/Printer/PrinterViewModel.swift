@@ -1728,11 +1728,13 @@ public final class PrinterViewModel: ObservableObject {
 
     /// Stops live camera cleanly when the app moves to the background while remembering active surfaces.
     public func onAppBackgrounded() {
+        printNotifications.onAppBackgrounded()
         stopCamera(force: true)
     }
 
     /// Re-syncs active monitor and restarts camera if any surface (`printerTab` or `printMonitor`) is visible.
     public func onAppForegrounded(cameraVisible: Bool = false) {
+        printNotifications.onAppForegrounded()
         if cloudClient.isLoggedIn, !demoMode {
             Task { [weak self] in await self?.refreshCloudPrinters() }
         }

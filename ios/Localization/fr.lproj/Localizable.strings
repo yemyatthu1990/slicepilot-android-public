@@ -309,6 +309,7 @@
 "Disconnect" = "Déconnecter";
 "Dismiss" = "Fermer";
 "Done" = "Terminé";
+"Done around %@" = "Fin prévue vers %@";
 "Download" = "Télécharger";
 "Download %@" = "Télécharger %@";
 "Download & slice" = "Télécharger et trancher";

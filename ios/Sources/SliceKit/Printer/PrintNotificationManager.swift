@@ -3,9 +3,10 @@
 //
 //  iOS counterpart of Android's `PrintForegroundService.kt` + `PrintNotificationTracker`:
 //  - Tracks active print sessions across Cloud/LAN/Demo status ticks with the same 45 s start
-//    grace window and per-minute deduplication so temperature-only ticks never spam alerts.
+//    grace window.
 //  - Delivers local UserNotifications for print completion, stop, and printer errors (with sound
-//    and banner), plus silent progress updates with Pause / Resume / Stop actions while backgrounded.
+//    and banner), plus a silent one with Pause / Resume / Stop actions while backgrounded. iOS pauses
+//    the app seconds after it is left, so that one says when the print will be done, not how far it is.
 //
 
 import Foundation
@@ -65,8 +66,9 @@ public final class PrintNotificationManager {
     private var justStarted: Bool = false
     private var startedAt: Date = .distantPast
     private var sawActiveState: Bool = false
-    private var lastActiveState: PrintJobState? = nil
-    private var lastRenderedKey: String? = nil
+    private var lastActive: (printerName: String, status: PrintStatus)? = nil
+    private var expectedEnd: Date? = nil
+    private var postedText: String? = nil
     private var categoriesRegistered: Bool = false
     private var authorizationRequested: Bool = false
 
@@ -77,6 +79,8 @@ public final class PrintNotificationManager {
             }
         }
         setupCategoriesIfNeeded()
+        // Left over when iOS or the user closed the app during a print.
+        removeProgress()
     }
 
     private func setupCategoriesIfNeeded() {
@@ -129,8 +133,8 @@ public final class PrintNotificationManager {
         self.justStarted = justStarted
         startedAt = Date()
         sawActiveState = false
-        lastActiveState = nil
-        lastRenderedKey = nil
+        lastActive = nil
+        expectedEnd = nil
     }
 
     public func reset(clearDelivered: Bool = false) {
@@ -138,11 +142,17 @@ public final class PrintNotificationManager {
         justStarted = false
         startedAt = .distantPast
         sawActiveState = false
-        lastActiveState = nil
-        lastRenderedKey = nil
-        if clearDelivered {
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.progressNotificationId])
-        }
+        lastActive = nil
+        expectedEnd = nil
+        if clearDelivered { removeProgress() }
+    }
+
+    public func onAppBackgrounded() {
+        postProgress()
+    }
+
+    public func onAppForegrounded() {
+        removeProgress()
     }
 
     public func onStatus(printerName: String, status: PrintStatus) {
@@ -168,7 +178,7 @@ public final class PrintNotificationManager {
         if state == .idle {
             guard status.live else { return }
             if sawActiveState {
-                let text = (lastActiveState == .stopping) ? String(localized: "Print stopped") : String(localized: "Print completed")
+                let text = (lastActive?.status.state == .stopping) ? String(localized: "Print stopped") : String(localized: "Print completed")
                 reset(clearDelivered: true)
                 postResult(title: String(localized: "Printing on \(printerName)"), body: text)
             } else if !justStarted || Date().timeIntervalSince(startedAt) >= Self.graceSeconds {
@@ -177,34 +187,30 @@ public final class PrintNotificationManager {
             return
         }
 
-        if state == .connecting {
-            guard !sawActiveState && justStarted else { return }
-            let key = "\(printerName)|CONNECTING"
-            guard key != lastRenderedKey else { return }
-            lastRenderedKey = key
-            return
-        }
+        if state == .connecting { return }
 
         // Active print states: printing, paused, pausing, resuming, stopping.
         sawActiveState = true
         justStarted = false
-        lastActiveState = state
-
-        let remainingBucket = (status.remainingSec ?? -1) > 0 ? (status.remainingSec! / 60) : -1
-        let key = "\(printerName)|\(state.rawValue)|\(status.progress)|\(status.currentLayer)|\(status.totalLayer)|\(remainingBucket)"
-        guard key != lastRenderedKey else { return }
-        lastRenderedKey = key
-
-        // Only post ongoing progress notifications when the app is backgrounded so foreground
-        // monitoring isn't interrupted by banners.
-        guard UIApplication.shared.applicationState != .active else { return }
-        postProgress(printerName: printerName, status: status)
+        lastActive = (printerName, status)
+        if status.live {
+            expectedEnd = status.remainingSec.flatMap { $0 > 0 ? Date().addingTimeInterval(TimeInterval($0)) : nil }
+        }
+        if UIApplication.shared.applicationState == .background { postProgress() }
     }
 
-    private func postProgress(printerName: String, status: PrintStatus) {
+    /// Stays as it is until the app is opened again, so it only says what is still true hours later.
+    private func postProgress() {
+        guard let (printerName, status) = lastActive, let text = progressText(status) else {
+            removeProgress()
+            return
+        }
+        guard text != postedText else { return }
+        postedText = text
+
         let content = UNMutableNotificationContent()
         content.title = String(localized: "Printing on \(printerName)")
-        content.body = formatBody(status)
+        content.body = text
         content.categoryIdentifier = status.state.isPaused ? Self.pausedCategoryId : Self.activeCategoryId
         content.interruptionLevel = .passive
 
@@ -214,6 +220,11 @@ public final class PrintNotificationManager {
             trigger: nil
         )
         UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+    }
+
+    private func removeProgress() {
+        postedText = nil
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.progressNotificationId])
     }
 
     private func postResult(title: String, body: String) {
@@ -231,20 +242,11 @@ public final class PrintNotificationManager {
         UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
     }
 
-    private func formatBody(_ st: PrintStatus) -> String {
-        var parts: [String] = []
-        if st.state.isPaused {
-            parts.append(String(localized: "Paused"))
-        }
-        parts.append("\(st.progress)%")
-        if st.totalLayer > 0 {
-            parts.append(String(localized: "Layer \(st.currentLayer)/\(st.totalLayer)"))
-        }
-        if let rem = st.remainingSec, rem > 0 {
-            let h = rem / 3600
-            let m = (rem % 3600) / 60
-            parts.append(h > 0 ? String(localized: "\(h)h \(m)m left") : String(localized: "\(max(1, m))m left"))
-        }
-        return parts.joined(separator: " · ")
+    private func progressText(_ status: PrintStatus) -> String? {
+        if status.state.isPaused { return "\(String(localized: "Paused")) · \(status.progress)%" }
+        guard status.state != .stopping, let expectedEnd, expectedEnd > Date() else { return nil }
+        let time = Date.FormatStyle.dateTime.hour().minute()
+        let isToday = Calendar.current.isDateInToday(expectedEnd)
+        return String(localized: "Done around \(expectedEnd.formatted(isToday ? time : time.weekday()))")
     }
 }
