@@ -13,7 +13,6 @@
 import CommonCrypto
 import Foundation
 import Network
-import zlib
 
 // MARK: - Shared Helpers
 
@@ -41,75 +40,6 @@ private enum MultiProtoUtil {
         if s.count == 8 { return "#\(s.prefix(6))" }
         if s.count == 6 { return "#\(s)" }
         return nil
-    }
-
-    /// Minimal stored-entry ZIP writer so raw `.gcode` files can be packaged as `.gcode.3mf`
-    /// (`Metadata/plate_1.gcode`) for Bambu Lab FTPS+MQTT without external dependencies.
-    static func buildSingleEntryZip(entryName: String, content: Data) -> Data {
-        let nameData = Data(entryName.utf8)
-        let crc = content.withUnsafeBytes { ptr -> UInt32 in
-            guard let base = ptr.baseAddress else { return 0 }
-            return UInt32(zlib.crc32(0, base.assumingMemoryBound(to: Bytef.self), uInt(content.count)))
-        }
-        let size = UInt32(content.count)
-
-        func appendU16(_ v: UInt16, to d: inout Data) {
-            var le = v.littleEndian
-            d.append(Data(bytes: &le, count: 2))
-        }
-        func appendU32(_ v: UInt32, to d: inout Data) {
-            var le = v.littleEndian
-            d.append(Data(bytes: &le, count: 4))
-        }
-
-        var out = Data()
-        // Local file header
-        appendU32(0x04034B50, to: &out)
-        appendU16(20, to: &out)
-        appendU16(0, to: &out)
-        appendU16(0, to: &out) // store
-        appendU16(0, to: &out)
-        appendU16(0, to: &out)
-        appendU32(crc, to: &out)
-        appendU32(size, to: &out)
-        appendU32(size, to: &out)
-        appendU16(UInt16(nameData.count), to: &out)
-        appendU16(0, to: &out)
-        out.append(nameData)
-        out.append(content)
-
-        let cdOffset = UInt32(out.count)
-        // Central directory header
-        appendU32(0x02014B50, to: &out)
-        appendU16(20, to: &out)
-        appendU16(20, to: &out)
-        appendU16(0, to: &out)
-        appendU16(0, to: &out)
-        appendU16(0, to: &out)
-        appendU16(0, to: &out)
-        appendU32(crc, to: &out)
-        appendU32(size, to: &out)
-        appendU32(size, to: &out)
-        appendU16(UInt16(nameData.count), to: &out)
-        appendU16(0, to: &out)
-        appendU16(0, to: &out)
-        appendU16(0, to: &out)
-        appendU16(0, to: &out)
-        appendU32(0, to: &out)
-        appendU32(0, to: &out)
-        out.append(nameData)
-
-        let cdSize = UInt32(out.count) - cdOffset
-        // End of central directory
-        appendU32(0x06054B50, to: &out)
-        appendU16(0, to: &out)
-        appendU16(0, to: &out)
-        appendU16(1, to: &out)
-        appendU16(1, to: &out)
-        appendU32(cdSize, to: &out)
-        appendU32(cdOffset, to: &out)
-        appendU16(0, to: &out)
-        return out
     }
 }
 
@@ -1855,90 +1785,31 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
         )
     }
 
-    /// Implicit FTPS `:990` upload (`PROT P` with `PROT C` fallback) + MQTT `project_file` start.
-    public static func uploadAndPrint(printer: ConnectedPrinter, gcodeURL: URL, slots: [PrintSlot], bedLeveling: Bool, timelapse: Bool = false) async throws {
+    /// Implicit FTPS `:990` upload + MQTT `project_file` start.
+    public static func uploadAndPrint(
+        printer: ConnectedPrinter,
+        gcodeURL: URL,
+        slots: [PrintSlot],
+        bedLeveling: Bool,
+        timelapse: Bool = false,
+        onStatus: (@Sendable (String) -> Void)? = nil
+    ) async throws {
         guard let ip = printer.ip, !ip.isEmpty else { throw LanPrinterError.message(String(localized: "Missing Bambu IP.")) }
-        let rawData = try Data(contentsOf: gcodeURL)
-        guard !rawData.isEmpty else { throw LanPrinterError.message(String(localized: "Sliced G-code file is empty.")) }
-        let is3mf = gcodeURL.lastPathComponent.lowercased().hasSuffix(".3mf")
-        let baseName = gcodeURL.deletingPathExtension().lastPathComponent
+        // iOS stores a letter like "ü" in file names as two characters.
+        let baseName = gcodeURL.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping
             .replacingOccurrences(of: ".gcode", with: "")
             .replacingOccurrences(of: " ", with: "_")
         let remote = "\(baseName.isEmpty ? "print" : String(baseName.prefix(60))).gcode.3mf"
-        let uploadData = is3mf ? rawData : MultiProtoUtil.buildSingleEntryZip(entryName: "Metadata/plate_1.gcode", content: rawData)
-
-        // FTPS :990 upload
-        guard let ftpPort = NWEndpoint.Port(rawValue: 990) else { throw LanPrinterError.message("Invalid FTPS port.") }
-        let ctrl = LanBlockingSocket(host: ip, port: ftpPort, useTLS: true, connectTimeoutSeconds: 10)
-        defer { ctrl.close() }
-        try await ctrl.connect()
-
-        var lineBuf = Data()
-        func readLine() throws -> String {
-            let nl = Data([0x0A])
-            while true {
-                if let r = lineBuf.range(of: nl) {
-                    let lineData = Data(lineBuf[..<r.lowerBound])
-                    lineBuf.removeSubrange(..<r.upperBound)
-                    return (String(data: lineData, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-                lineBuf.append(try ctrl.readSome(maxBytes: 4096, timeoutSeconds: 20))
-            }
+        let watch = TransferWatch(beforePrint: true)
+        let file = try await BambuFtps.run(watch) { try BambuPrintFile(gcode: gcodeURL) }
+        defer { file.remove() }
+        try await BambuFtps.upload(file.url, as: remote, host: ip, accessCode: printer.apiKey, watch: watch) { percent in
+            onStatus?(percent < 100
+                ? String(localized: "Uploading G-code… \(percent)%")
+                : String(localized: "Upload complete — waiting for the printer to process the file…"))
         }
-        func readResp() throws -> (Int, String) {
-            let first = try readLine()
-            let code = Int(first.prefix(3)) ?? 0
-            var full = first
-            if first.count >= 4, first[first.index(first.startIndex, offsetBy: 3)] == "-" {
-                let endPrefix = "\(code) "
-                while true {
-                    let l = try readLine()
-                    full += "\n" + l
-                    if l.hasPrefix(endPrefix) { break }
-                }
-            }
-            return (code, full)
-        }
-        func cmd(_ s: String) throws -> (Int, String) {
-            try ctrl.write(Data((s + "\r\n").utf8))
-            return try readResp()
-        }
-
-        let (gCode, _) = try readResp()
-        guard (200...299).contains(gCode) else { throw LanPrinterError.message(String(localized: "Bambu FTPS greeting failed (\(gCode)).")) }
-        _ = try cmd("USER bblp")
-        let (pCode, _) = try cmd("PASS \(printer.apiKey)")
-        guard (200...299).contains(pCode) else { throw LanPrinterError.message(String(localized: "Bambu FTPS rejected Access Code (\(pCode)).")) }
-        _ = try cmd("PBSZ 0")
-        var useTlsData = true
-        let (protP, _) = try cmd("PROT P")
-        if !(200...299).contains(protP) {
-            _ = try cmd("PROT C")
-            useTlsData = false
-        }
-        _ = try cmd("TYPE I")
-        let (pasvCode, pasvMsg) = try cmd("PASV")
-        guard pasvCode == 227,
-              let rx = try? NSRegularExpression(pattern: #"\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)"#),
-              let m = rx.firstMatch(in: pasvMsg, range: NSRange(pasvMsg.startIndex..., in: pasvMsg)),
-              let r5 = Range(m.range(at: 5), in: pasvMsg), let r6 = Range(m.range(at: 6), in: pasvMsg),
-              let p1 = Int(pasvMsg[r5]), let p2 = Int(pasvMsg[r6]),
-              let dataPort = NWEndpoint.Port(rawValue: UInt16(clamping: p1 * 256 + p2))
-        else { throw LanPrinterError.message(String(localized: "Bambu FTPS PASV failed (\(pasvCode)).")) }
-
-        let dataSock = LanBlockingSocket(host: ip, port: dataPort, useTLS: useTlsData, connectTimeoutSeconds: 10)
-        defer { dataSock.close() }
-        try await dataSock.connect()
-
-        let (storCode, _) = try cmd("STOR /\(remote)")
-        guard (100...199).contains(storCode) else {
-            throw LanPrinterError.message(String(localized: "Bambu FTPS STOR failed (\(storCode)). Check SD card."))
-        }
-        try dataSock.write(uploadData)
-        dataSock.close()
-        let (doneCode, _) = try readResp()
-        _ = try? cmd("QUIT")
-        guard (200...299).contains(doneCode) else { throw LanPrinterError.message(String(localized: "Bambu FTPS transfer failed (\(doneCode)).")) }
+        try Task.checkCancellation()
+        onStatus?(String(localized: "Starting print…"))
 
         // MQTT project_file start
         let mqttPort = UInt16(clamping: printer.port == 80 ? 8883 : printer.port)
@@ -1956,7 +1827,6 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
         guard !sn.isEmpty else { throw LanPrinterError.message(String(localized: "Missing Bambu serial number.")) }
 
         let useAms = !slots.isEmpty
-        let md5 = MultiProtoUtil.md5Hex(uploadData, uppercase: true)
         let maxTool = (slots.map { $0.t }.max() ?? 0) + 1
         var amsMap = Array(repeating: -1, count: max(1, maxTool))
         var amsMap2: [[String: Int]] = Array(repeating: ["ams_id": 255, "slot_id": 255], count: max(1, maxTool))
@@ -1971,7 +1841,7 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
             "subtask_name": baseName,
             "url": "ftp://\(remote)",
             "file": remote,
-            "md5": md5,
+            "md5": file.md5,
             "project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0", "job_id": 0,
             "bed_type": "auto", "bed_leveling": bedLeveling, "auto_bed_leveling": bedLeveling ? 1 : 0,
             "flow_cali": false, "vibration_cali": false, "layer_inspect": false, "timelapse": timelapse,
@@ -1984,112 +1854,8 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
 
     // MARK: - Implicit FTPS `:990` time-lapse listing / download / delete
 
-    private static func withBambuFtps<T>(
-        ip: String,
-        accessCode: String,
-        port: UInt16 = 990,
-        body: (
-            _ cmd: (String) throws -> (Int, String),
-            _ readResp: () throws -> (Int, String),
-            _ openPasv: () async throws -> LanBlockingSocket
-        ) async throws -> T
-    ) async throws -> T {
-        guard let ftpPort = NWEndpoint.Port(rawValue: port) else {
-            throw LanPrinterError.message("Invalid FTPS port.")
-        }
-        let ctrl = LanBlockingSocket(host: ip, port: ftpPort, useTLS: true, connectTimeoutSeconds: 10)
-        defer { ctrl.close() }
-        try await ctrl.connect()
-
-        var lineBuf = Data()
-        func readLine() throws -> String {
-            let nl = Data([0x0A])
-            while true {
-                if let r = lineBuf.range(of: nl) {
-                    let lineData = Data(lineBuf[..<r.lowerBound])
-                    lineBuf.removeSubrange(..<r.upperBound)
-                    return (String(data: lineData, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-                lineBuf.append(try ctrl.readSome(maxBytes: 4096, timeoutSeconds: 20))
-            }
-        }
-        func readResp() throws -> (Int, String) {
-            let first = try readLine()
-            let code = Int(first.prefix(3)) ?? 0
-            var full = first
-            if first.count >= 4, first[first.index(first.startIndex, offsetBy: 3)] == "-" {
-                let endPrefix = "\(code) "
-                while true {
-                    let l = try readLine()
-                    full += "\n" + l
-                    if l.hasPrefix(endPrefix) { break }
-                }
-            }
-            return (code, full)
-        }
-        func cmd(_ s: String) throws -> (Int, String) {
-            try ctrl.write(Data((s + "\r\n").utf8))
-            return try readResp()
-        }
-
-        let (gCode, _) = try readResp()
-        guard (200...299).contains(gCode) else { throw LanPrinterError.message(String(localized: "Bambu FTPS greeting failed (\(gCode)).")) }
-        _ = try cmd("USER bblp")
-        let (pCode, _) = try cmd("PASS \(accessCode)")
-        guard (200...299).contains(pCode) else { throw LanPrinterError.message(String(localized: "Bambu FTPS rejected Access Code (\(pCode)).")) }
-        _ = try cmd("PBSZ 0")
-        var useTlsData = true
-        let (protP, _) = try cmd("PROT P")
-        if !(200...299).contains(protP) {
-            _ = try cmd("PROT C")
-            useTlsData = false
-        }
-        _ = try cmd("TYPE I")
-
-        func openPasv() async throws -> LanBlockingSocket {
-            let (pasvCode, pasvMsg) = try cmd("PASV")
-            guard pasvCode == 227,
-                  let rx = try? NSRegularExpression(pattern: #"\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)"#),
-                  let m = rx.firstMatch(in: pasvMsg, range: NSRange(pasvMsg.startIndex..., in: pasvMsg)),
-                  let r5 = Range(m.range(at: 5), in: pasvMsg), let r6 = Range(m.range(at: 6), in: pasvMsg),
-                  let p1 = Int(pasvMsg[r5]), let p2 = Int(pasvMsg[r6]),
-                  let dataPort = NWEndpoint.Port(rawValue: UInt16(clamping: p1 * 256 + p2))
-            else {
-                throw LanPrinterError.message(String(localized: "Bambu FTPS PASV failed (\(pasvCode))."))
-            }
-            let ds = LanBlockingSocket(host: ip, port: dataPort, useTLS: useTlsData, connectTimeoutSeconds: 10)
-            try await ds.connect()
-            return ds
-        }
-
-        let result = try await body(cmd, readResp, openPasv)
-        _ = try? cmd("QUIT")
-        return result
-    }
-
     public static func listTimelapseFtps(ip: String, accessCode: String) async throws -> String {
-        try await withBambuFtps(ip: ip, accessCode: accessCode) { cmd, readResp, openPasv in
-            let ds = try await openPasv()
-            defer { ds.close() }
-            let (listCode, _) = try cmd("LIST /timelapse")
-            if listCode == 550 { return "" }
-            guard (100...199).contains(listCode) else {
-                throw LanPrinterError.message(String(localized: "Bambu FTPS LIST failed (\(listCode))."))
-            }
-            var data = Data()
-            while true {
-                do {
-                    let chunk = try ds.readSome(maxBytes: 65536, timeoutSeconds: 15)
-                    if chunk.isEmpty { break }
-                    data.append(chunk)
-                } catch {
-                    break
-                }
-            }
-            ds.close()
-            _ = try? readResp()
-            return String(data: data, encoding: .utf8) ?? ""
-        }
+        try await BambuFtps.list("/timelapse", host: ip, accessCode: accessCode)
     }
 
     public static func downloadTimelapseFtps(
@@ -2098,58 +1864,18 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
         remotePath: String,
         destURL: URL,
         expectedBytes: Int64?,
-        onProgress: @Sendable (Int64, Int64?) -> Void
+        onProgress: @escaping @Sendable (Int64, Int64?) -> Void
     ) async throws {
-        try await withBambuFtps(ip: ip, accessCode: accessCode) { cmd, readResp, openPasv in
-            let cleanPath = remotePath.hasPrefix("/") ? remotePath : "/timelapse/\(remotePath)"
-            let ds = try await openPasv()
-            defer { ds.close() }
-            let (retrCode, _) = try cmd("RETR \(cleanPath)")
-            guard (100...199).contains(retrCode) else {
-                throw LanPrinterError.message(String(localized: "Bambu FTPS transfer failed (\(retrCode))."))
-            }
-            let fm = FileManager.default
-            try fm.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let partURL = destURL.appendingPathExtension("part")
-            fm.createFile(atPath: partURL.path, contents: nil)
-            let fh = try FileHandle(forWritingTo: partURL)
-            var written: Int64 = 0
-            do {
-                while true {
-                    do {
-                        let chunk = try ds.readSome(maxBytes: 65536, timeoutSeconds: 25)
-                        if chunk.isEmpty { break }
-                        try fh.write(contentsOf: chunk)
-                        written += Int64(chunk.count)
-                        onProgress(written, expectedBytes)
-                    } catch {
-                        break
-                    }
-                }
-                try fh.close()
-            } catch {
-                try? fh.close()
-                try? fm.removeItem(at: partURL)
-                throw error
-            }
-            ds.close()
-            let (doneCode, _) = try readResp()
-            guard (200...299).contains(doneCode), written > 0 else {
-                try? fm.removeItem(at: partURL)
-                throw LanPrinterError.message(String(localized: "Bambu FTPS transfer failed (\(doneCode))."))
-            }
-            try? fm.removeItem(at: destURL)
-            try fm.moveItem(at: partURL, to: destURL)
+        try await BambuFtps.download(timelapsePath(remotePath), to: destURL, host: ip, accessCode: accessCode) {
+            onProgress($0, expectedBytes)
         }
     }
 
     public static func deleteTimelapseFtps(ip: String, accessCode: String, remotePath: String) async throws {
-        try await withBambuFtps(ip: ip, accessCode: accessCode) { cmd, _, _ in
-            let cleanPath = remotePath.hasPrefix("/") ? remotePath : "/timelapse/\(remotePath)"
-            let (code, _) = try cmd("DELE \(cleanPath)")
-            guard (200...299).contains(code) else {
-                throw LanPrinterError.message(String(localized: "Bambu FTPS delete failed (\(code))."))
-            }
-        }
+        try await BambuFtps.delete(timelapsePath(remotePath), host: ip, accessCode: accessCode)
+    }
+
+    private static func timelapsePath(_ path: String) -> String {
+        path.hasPrefix("/") ? path : "/timelapse/\(path)"
     }
 }

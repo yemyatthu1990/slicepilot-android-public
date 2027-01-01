@@ -1378,7 +1378,9 @@ public final class PrinterViewModel: ObservableObject {
 
             case .bambuLan:
                 onStatus?(String(localized: "Uploading G-code via FTPS to Bambu Lab…"))
-                try await BambuLanMonitor.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling, timelapse: recordTimelapse)
+                let background = BackgroundTime("StartPrint")
+                defer { background.end() }
+                try await BambuLanMonitor.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling, timelapse: recordTimelapse, onStatus: onStatus)
                 justStartedPrintUntil = Date().addingTimeInterval(30)
                 remainingTimeEstimator.reset(filename: gcodeURL.lastPathComponent, estimatedSeconds: estimatedSeconds)
                 activeLanMonitor?.resetForNewPrint(filename: gcodeURL.lastPathComponent, totalLayers: totalLayers, estimatedSeconds: estimatedSeconds)
