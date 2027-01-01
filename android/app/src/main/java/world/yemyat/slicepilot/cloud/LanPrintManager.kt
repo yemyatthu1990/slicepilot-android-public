@@ -94,7 +94,7 @@ class LanPrintManager {
                 PrinterProtocol.FLASHFORGE ->
                     return@withContext LanPrintMonitorFlashForge.uploadAndPrint(printer, gcode, accessCode, slots, bedLeveling, timelapse, onStatus)
                 PrinterProtocol.CREALITY_WS ->
-                    return@withContext LanPrintMonitorCreality.uploadAndPrint(printer, gcode, slots, timelapse, onStatus)
+                    return@withContext LanPrintMonitorCreality.uploadAndPrint(printer, gcode, slots, bedLeveling, timelapse, onStatus)
                 PrinterProtocol.BAMBU_LAN ->
                     return@withContext LanPrintMonitorBambu.uploadAndPrint(printer, gcode, accessCode, slots, bedLeveling, timelapse, onStatus)
                 PrinterProtocol.ANYCUBIC_LAN ->

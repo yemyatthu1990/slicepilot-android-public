@@ -474,6 +474,18 @@ class MultiPrinterProtocolsTest {
     }
 
     @Test
+    fun crealityIsToldWhetherToLevelTheBed() {
+        val path = "/mnt/UDISK/printer_data/gcodes/a.gcode"
+        val spools = LanPrintMonitorCreality.parseSpools(crealityBoxes())
+        for ((on, flag) in listOf(false to 0, true to 1)) {
+            val plain = LanPrintMonitorCreality.startCommands(path, emptyList(), null, on).single()
+            assertEquals(flag, plain.getInt("enableSelfTest"))
+            val unit = LanPrintMonitorCreality.startCommands(path, listOf(PrintSlot(0, 0, 2)), spools, on).last()
+            assertEquals(flag, unit.getJSONObject("multiColorPrint").getInt("enableSelfTest"))
+        }
+    }
+
+    @Test
     fun crealityNeverShowsMoreLayersThanThereAre() {
         val printing = PrintStatus(state = PrintJobState.PRINTING)
         fun layer(n: Int, total: Int) =

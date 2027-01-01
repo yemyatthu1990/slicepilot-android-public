@@ -1308,11 +1308,13 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
 
     /// What starts the uploaded file at [path]. [spools] is what the printer has now, nil when it didn't say.
     /// Only a filament unit is told which spool is which; without one the holder's spool prints.
-    static func startCommands(path: String, slots: [PrintSlot], spools: [Spool]?) -> [[String: Any]] {
+    static func startCommands(path: String, slots: [PrintSlot], spools: [Spool]?, bedLeveling: Bool) -> [[String: Any]] {
+        // What Creality calls the self test before a print.
+        let selfTest = bedLeveling ? 1 : 0
         let units = (spools ?? []).filter { $0.box > 0 }
         let chosen = slots.map { s in (s, units.first { $0.box == s.canvasId + 1 && $0.slot == s.trayId }) }
         let fromUnit = slots.count > 1 ? !units.isEmpty : chosen.first?.1?.loaded == true
-        guard fromUnit else { return [["opGcodeFile": "printprt:\(path)", "enableSelfTest": 0]] }
+        guard fromUnit else { return [["opGcodeFile": "printprt:\(path)", "enableSelfTest": selfTest]] }
         let list = chosen.map { s, spool -> [String: Any] in
             [
                 // The tool in the file, not the spool: T1A is T0, T1B is T1.
@@ -1325,7 +1327,7 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
         }
         return [
             ["colorMatch": ["path": path, "list": list] as [String: Any]],
-            ["multiColorPrint": ["gcode": path, "enableSelfTest": 0] as [String: Any]],
+            ["multiColorPrint": ["gcode": path, "enableSelfTest": selfTest] as [String: Any]],
         ]
     }
 
@@ -1447,7 +1449,9 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
         throw LanPrinterError.message(String(localized: "No Creality OS printer answered on ws://\(host):\(port)."))
     }
 
-    public static func uploadAndPrint(printer: ConnectedPrinter, gcodeURL: URL, slots: [PrintSlot] = [], timelapse: Bool = false) async throws {
+    public static func uploadAndPrint(
+        printer: ConnectedPrinter, gcodeURL: URL, slots: [PrintSlot] = [], bedLeveling: Bool = false, timelapse: Bool = false
+    ) async throws {
         guard let ip = printer.ip, !ip.isEmpty else { throw LanPrinterError.message(String(localized: "Missing printer IP.")) }
         let fileData = try Data(contentsOf: gcodeURL)
         guard !fileData.isEmpty else { throw LanPrinterError.message(String(localized: "Sliced G-code file is empty.")) }
@@ -1486,7 +1490,7 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
             try? await ws.send(.string(s))
         }
         let spools = slots.isEmpty ? nil : await askForSpools(ws)
-        for params in startCommands(path: "\(dir)/\(fname)", slots: slots, spools: spools) {
+        for params in startCommands(path: "\(dir)/\(fname)", slots: slots, spools: spools, bedLeveling: bedLeveling) {
             let d = try JSONSerialization.data(withJSONObject: ["method": "set", "params": params])
             try await ws.send(.string(String(decoding: d, as: UTF8.self)))
         }

@@ -1365,7 +1365,8 @@ public final class PrinterViewModel: ObservableObject {
 
             case .crealityWs:
                 onStatus?(String(localized: "Uploading G-code to Creality OS…"))
-                try await CrealityLanMonitor.uploadAndPrint(printer: printer, gcodeURL: gcodeURL, slots: slots, timelapse: recordTimelapse)
+                try await CrealityLanMonitor.uploadAndPrint(
+                    printer: printer, gcodeURL: gcodeURL, slots: slots, bedLeveling: bedLeveling, timelapse: recordTimelapse)
                 justStartedPrintUntil = Date().addingTimeInterval(30)
                 remainingTimeEstimator.reset(filename: gcodeURL.lastPathComponent, estimatedSeconds: estimatedSeconds)
                 activeLanMonitor?.resetForNewPrint(filename: gcodeURL.lastPathComponent, totalLayers: totalLayers, estimatedSeconds: estimatedSeconds)

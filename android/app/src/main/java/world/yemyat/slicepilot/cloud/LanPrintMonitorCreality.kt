@@ -346,12 +346,19 @@ class LanPrintMonitorCreality : PrintMonitor {
          * What starts the uploaded file at [path]. [spools] is what the printer has now, null when it didn't say.
          * Only a filament unit is told which spool is which; without one the holder's spool prints.
          */
-        internal fun startCommands(path: String, slots: List<PrintSlot>, spools: List<Spool>?): List<JSONObject> {
+        internal fun startCommands(
+            path: String,
+            slots: List<PrintSlot>,
+            spools: List<Spool>?,
+            bedLeveling: Boolean = false,
+        ): List<JSONObject> {
+            // What Creality calls the self test before a print.
+            val selfTest = if (bedLeveling) 1 else 0
             val units = spools.orEmpty().filter { it.box > 0 }
             val chosen = slots.map { s -> s to units.firstOrNull { it.box == s.canvasId + 1 && it.slot == s.trayId } }
             val fromUnit = if (slots.size > 1) units.isNotEmpty() else chosen.singleOrNull()?.second?.loaded == true
             if (!fromUnit) {
-                return listOf(JSONObject().put("opGcodeFile", "printprt:$path").put("enableSelfTest", 0))
+                return listOf(JSONObject().put("opGcodeFile", "printprt:$path").put("enableSelfTest", selfTest))
             }
             val list = JSONArray()
             for ((s, spool) in chosen) {
@@ -367,7 +374,7 @@ class LanPrintMonitorCreality : PrintMonitor {
             }
             return listOf(
                 JSONObject().put("colorMatch", JSONObject().put("path", path).put("list", list)),
-                JSONObject().put("multiColorPrint", JSONObject().put("gcode", path).put("enableSelfTest", 0)),
+                JSONObject().put("multiColorPrint", JSONObject().put("gcode", path).put("enableSelfTest", selfTest)),
             )
         }
 
@@ -573,6 +580,7 @@ class LanPrintMonitorCreality : PrintMonitor {
             printer: LanPrintManager.DiscoveredPrinter,
             gcode: File,
             slots: List<PrintSlot>,
+            bedLeveling: Boolean = false,
             timelapse: Boolean = false,
             onStatus: (String) -> Unit,
         ): CloudResult<Unit> =
@@ -648,7 +656,7 @@ class LanPrintMonitorCreality : PrintMonitor {
                         send("get", JSONObject().put("boxsInfo", 1))
                         spools = withTimeoutOrNull(3_000) { listed.await() }
                     }
-                    ok = startCommands(path, slots, spools).all { send("set", it) }
+                    ok = startCommands(path, slots, spools, bedLeveling).all { send("set", it) }
                     delay(500)
                 }
                 try { sock.close(1000, null) } catch (_: Exception) {}
