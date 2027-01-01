@@ -922,7 +922,7 @@ private struct DownloadPickerDialog: View {
                         .padding(.top, 2)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 100, maxWidth: .infinity, alignment: .leading)
 
             // The star: keep a permanent copy in "My models", distinct from downloading to slice
             // now. While a favourite request is in flight it becomes a spinner, and both actions
@@ -956,29 +956,19 @@ private struct DownloadPickerDialog: View {
             Button {
                 if downloadingFile == nil { onPick(file) }
             } label: {
-                HStack(spacing: 6) {
-                    if isDownloading {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(colors.onPrimary)
-                        Text("\(progress)%")
-                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                    } else {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 16, weight: .semibold))
-                        Text("Download")
-                            .font(.system(size: 13, weight: .semibold))
-                    }
+                // A long word ("Herunterladen") does not fit on a narrow iPhone: there the icon stands alone, as on Android.
+                ViewThatFits(in: .horizontal) {
+                    downloadLabel(isDownloading: isDownloading, showsWord: true)
+                    downloadLabel(isDownloading: isDownloading, showsWord: false)
                 }
                 .foregroundStyle(colors.onPrimary)
-                .padding(.horizontal, 14)
-                .frame(height: 40)
                 .background(
                     (downloadingFile == nil || isDownloading) ? colors.primary : colors.onSurface.opacity(0.18),
                     in: Capsule()
                 )
             }
             .buttonStyle(.plain)
+            .layoutPriority(1)  // the button is measured first, the file name gets the rest (at least its 100 pt)
             .disabled(downloadingFile != nil)
             .accessibilityLabel("Download \(file.name)")
         }
@@ -986,6 +976,28 @@ private struct DownloadPickerDialog: View {
         .padding(.vertical, 12)
         .contentShape(Rectangle())
         .onTapGesture { if downloadingFile == nil { onPick(file) } }
+    }
+
+    private func downloadLabel(isDownloading: Bool, showsWord: Bool) -> some View {
+        HStack(spacing: 6) {
+            if isDownloading {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(colors.onPrimary)
+                Text("\(progress)%")
+                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
+            } else {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                if showsWord {
+                    Text("Download")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+            }
+        }
+        .padding(.horizontal, isDownloading || showsWord ? 14 : 0)
+        .frame(minWidth: 40)
+        .frame(height: 40)
     }
 }
 
