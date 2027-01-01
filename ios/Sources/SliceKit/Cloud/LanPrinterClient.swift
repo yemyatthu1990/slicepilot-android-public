@@ -880,8 +880,8 @@ public enum LanPrinterClient {
 
     /// Asks for Elegoo CC2 (UDP 52700) and CC1 SDCP (UDP 3000) printers (`LanPrintManager.kt` `discoverAll`).
     /// Android broadcasts the question. iOS drops that broadcast (see `LanDiscovery`), so every address of the
-    /// network gets it directly too, which the printers answer just the same.
-    public static func discoverAll() async -> [DiscoveredPrinter] {
+    /// network gets it directly too, which the printers answer just the same. Ends early once `wanted` has answered.
+    public static func discoverAll(until wanted: String? = nil) async -> [DiscoveredPrinter] {
         await Task.detached(priority: .userInitiated) {
             var found: [String: DiscoveredPrinter] = [:]
             let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
@@ -906,7 +906,7 @@ public enum LanPrinterClient {
             var sent = 0
 
             var buf = [UInt8](repeating: 0, count: 8192)
-            while Date() < deadline {
+            while Date() < deadline, wanted.map({ found[$0] == nil }) ?? true {
                 let due = min(targets.count, Int(Date().timeIntervalSince(started) * perSecond) + 1)
                 while sent < due, Date() < deadline {
                     sendProbe(fd: fd, payload: cc2Payload, to: targets[sent], port: cc2DiscoveryPort)

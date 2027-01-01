@@ -11,6 +11,8 @@ enum LanReachability {
     static let recheckSeconds: Double = 2
     static let checkWhileAwaySeconds: Double = 5
     static let connectTimeout: Double = 4
+    /// How often to look for the printer at another address.
+    static let searchSeconds: Double = 60
 
     /// One missed answer is a hiccup, two in a row are not.
     static let misses = 2

@@ -33,6 +33,22 @@ enum LanDiscovery {
         )
     }
 
+    /// Where a saved printer answers now, nil when that is its saved address or it does not answer. Routers give out new
+    /// addresses. Only for printers that name their serial number, and only in the network of the saved address: nobody
+    /// wants their network searched because a visitor opened the app.
+    static func newAddress(of printer: ConnectedPrinter) async -> String? {
+        guard let ip = printer.ip, let dot = ip.lastIndex(of: "."),
+              localSubnetHosts(widest: 22).contains(where: { $0.hasPrefix(ip[...dot]) })
+        else { return nil }
+        let found: [DiscoveredPrinter]
+        switch printer.lanProtocol {
+        case .cc2Mqtt, .cc1Sdcp: found = await LanPrinterClient.discoverAll(until: printer.id)
+        case .anycubicLan: found = await AnycubicLan.discover()
+        default: return nil
+        }
+        return found.first { $0.id == printer.id && $0.lanMode && $0.ip != ip }?.ip
+    }
+
     /// Browses `_moonraker._tcp` and printer-named `_http._tcp` services (both listed in Info.plist) and confirms
     /// each with `GET /server/info`. A browser is also the one place where iOS says that the app may not use the
     /// local network: it reports ready first, then waits with `PolicyDenied`.

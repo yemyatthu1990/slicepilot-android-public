@@ -470,15 +470,27 @@ public final class PrinterViewModel: ObservableObject {
         guard let target else { return }
         lanWatchTask = Task { [weak self] in
             var misses = 0
+            var checks = 0
+            var nextSearch = ContinuousClock.now
             while !Task.isCancelled {
                 // An upload fills the connection, and says itself when it fails.
                 guard let sending = self.map({ $0.printsBeingSent > 0 }) else { return }
+                let asked = self?.lanRecheckWanted == true
                 self?.lanRecheckWanted = false
                 if !sending {
                     let reached = await LanReachability.canConnect(host: target.ip, port: target.port)
                     guard let self, !Task.isCancelled else { return }
-                    self.lanPrinterChecking = false
                     misses = reached ? 0 : misses + 1
+                    checks += 1
+                    // Something else can have the printer's old address by now. It answers, but not as the printer.
+                    let gone = reached ? checks > 1 && self.heardAt == nil : misses >= LanReachability.misses
+                    if gone, asked || .now >= nextSearch, let printer = self.selectedPrinter {
+                        nextSearch = .now + .seconds(LanReachability.searchSeconds)
+                        let ip = await LanDiscovery.newAddress(of: printer)
+                        guard !Task.isCancelled else { return }
+                        if let ip, self.printsBeingSent == 0 { return self.lanPrinterMoved(to: ip) }
+                    }
+                    self.lanPrinterChecking = false
                     if reached || misses >= LanReachability.misses { self.lanPrinterDidAnswer(reached) }
                 }
                 await self?.waitForNextLanCheck(LanReachability.wait(afterMisses: misses))
@@ -491,6 +503,20 @@ public final class PrinterViewModel: ObservableObject {
         let wait = Task { _ = try? await Task.sleep(for: .seconds(seconds)) }
         lanWait = wait
         await withTaskCancellationHandler { await wait.value } onCancel: { wait.cancel() }
+    }
+
+    /// Goes on with the printer at the address the router has given it. It is saved once the printer answers there.
+    private func lanPrinterMoved(to ip: String) {
+        guard var printer = selectedPrinter, printer.isLocal else { return }
+        FirebaseTelemetry.logEvent("lan_printer_moved", parameters: ["protocol": printer.lanProtocol.rawValue, "platform": "ios"])
+        // A printer added by its address is called after it.
+        printer.name = printer.name.replacingOccurrences(of: "(\(printer.ip ?? ""))", with: "(\(ip))")
+        printer.ip = ip
+        selectPrinter(printer)
+        if !cameraClaimants.isEmpty {
+            recomputeActiveCameraSurface()
+            startCamera()
+        }
     }
 
     private func lanPrinterDidAnswer(_ reached: Bool) {

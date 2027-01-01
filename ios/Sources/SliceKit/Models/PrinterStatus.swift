@@ -54,7 +54,7 @@ public enum CloudProvider: String, Hashable, Codable, Sendable {
 
 public struct ConnectedPrinter: Hashable, Identifiable, Sendable {
     public let id: String
-    public let name: String
+    public var name: String
 
     /// Machine model, e.g. `Centauri Carbon 2` — the string Home's status pill prints when the
     /// name is not usable.
