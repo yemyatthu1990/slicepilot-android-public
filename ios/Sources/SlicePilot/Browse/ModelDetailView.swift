@@ -840,7 +840,11 @@ private struct DownloadPickerDialog: View {
                         }
                         .frame(maxHeight: maxListHeight)
                     } else {
-                        fileRows
+                        // Without the scrolling, a small or turned iPhone cuts the names short to fit all rows in.
+                        ViewThatFits(in: .vertical) {
+                            fileRows
+                            ScrollView { fileRows }
+                        }
                     }
                     if let error {
                         Text(error)
@@ -908,7 +912,7 @@ private struct DownloadPickerDialog: View {
                 Text(file.name)
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(colors.onSurface)
-                    .lineLimit(2)
+                    .lineLimit(4)  // the parts of a model often differ only late in the name
                 let size = file.sizeBytes.map { fileSize($0) }
                 // For the plate, the title already says what a tap does.
                 if size != nil || !addingToPlate {
