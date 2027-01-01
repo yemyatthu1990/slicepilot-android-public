@@ -40,7 +40,7 @@
 "A plate holds %lld parts at most. Nothing was added." = "A plate holds %lld parts at most. Nothing was added.";
 "A sign-in code was emailed to your address." = "A sign-in code was emailed to your address.";
 "Already included in SlicePilot" = "Already included in SlicePilot";
-"AMS filament map" = "AMS filament map";
+"Filament map" = "Filament map";
 "API key" = "API key";
 "API key rejected by %@. Check your Moonraker API key." = "API key rejected by %@. Check your Moonraker API key.";
 "About %lld%% of the text hangs past the edge of this face. Move it or make it smaller." = "About %lld%% of the text hangs past the edge of this face. Move it or make it smaller.";

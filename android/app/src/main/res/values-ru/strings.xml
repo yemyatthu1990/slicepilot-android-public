@@ -850,7 +850,7 @@
     <string name="ps_include">Включить</string>
     <string name="ps_include_part">Включить деталь</string>
     <string name="ps_parts_will_print">Будет напечатано: %1$d из %2$d</string>
-    <string name="ps_ams_filament_map">Сопоставление филамента AMS</string>
+    <string name="ps_filament_map">Сопоставление филамента</string>
     <string name="ps_spool">Катушка</string>
     <string name="ps_slot_n_type">Слот %1$d · %2$s</string>
     <string name="ps_colour_n">Цвет %1$d</string>

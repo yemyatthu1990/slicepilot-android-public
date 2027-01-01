@@ -850,7 +850,7 @@
     <string name="ps_include">Einbeziehen</string>
     <string name="ps_include_part">Teil einbeziehen</string>
     <string name="ps_parts_will_print">%1$d von %2$d werden gedruckt</string>
-    <string name="ps_ams_filament_map">AMS-Filamentzuordnung</string>
+    <string name="ps_filament_map">Filamentzuordnung</string>
     <string name="ps_spool">Spule</string>
     <string name="ps_slot_n_type">Slot %1$d · %2$s</string>
     <string name="ps_colour_n">Farbe %1$d</string>

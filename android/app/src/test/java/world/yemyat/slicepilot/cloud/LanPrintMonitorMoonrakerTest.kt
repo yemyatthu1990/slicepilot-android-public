@@ -660,4 +660,42 @@ class LanPrintMonitorMoonrakerTest {
         )
         assertEquals("Centauri Carbon (COSMOS)", cc1Canvas.model)
     }
+
+    @Test
+    fun severalNozzlesShowTheMountedOneOrTheOneHeatingUp() {
+        val hw = LanPrintMonitorMoonraker.discoverHardwareMapping(
+            listOf("toolhead", "extruder", "extruder1", "extruder2", "extruder3", "extruder_offset_calibration", "print_task_config"),
+        )
+        assertEquals(listOf("extruder", "extruder1", "extruder2", "extruder3"), hw.extruderObjects)
+        val reports = JSONObject()
+        var status = PrintStatus()
+
+        fun report(json: String): Pair<Float, Float> {
+            val shown = LanPrintMonitorMoonraker.withShownNozzle(reports, JSONObject(json), hw.extruderObjects)
+            status = LanPrintMonitorMoonraker.mergeMoonrakerStatus(status, shown, hw)
+            return status.nozzleTemp to status.nozzleTarget
+        }
+
+        val cold = """{"temperature":24,"target":0}"""
+        assertEquals(24f to 0f, report("""{"toolhead":{"extruder":"extruder"},"extruder":$cold,"extruder1":$cold,"extruder2":$cold,"extruder3":$cold}"""))
+        // Head 2 heats up while head 1 is still mounted.
+        assertEquals(24f to 140f, report("""{"extruder1":{"target":140}}"""))
+        assertEquals(90f to 140f, report("""{"extruder1":{"temperature":90}}"""))
+        assertEquals(220f to 220f, report("""{"toolhead":{"extruder":"extruder1"},"extruder1":{"temperature":220,"target":220}}"""))
+        // Head 3 gets ready; the mounted one stays shown until the change.
+        assertEquals(220f to 220f, report("""{"extruder2":{"temperature":200,"target":230}}"""))
+        assertEquals(200f to 230f, report("""{"toolhead":{"extruder":"extruder2"}}"""))
+        // An update about something else changes nothing, and after the print the mounted one is shown as off.
+        assertEquals(200f to 230f, report("""{"fan":{"speed":1}}"""))
+        assertEquals(180f to 0f, report("""{"extruder1":{"target":0},"extruder2":{"temperature":180,"target":0}}"""))
+    }
+
+    @Test
+    fun onlyTheU1IsToldToLevelTheBedAmongKlipperPrinters() {
+        fun printer(model: String, protocol: PrinterProtocol) =
+            LanPrintManager.DiscoveredPrinter(ip = "10.0.0.2", serial = "", model = model, name = "", protocol = protocol)
+        assertTrue(printer("Snapmaker U1", PrinterProtocol.MOONRAKER).levelsBedFromApp)
+        assertFalse(printer("Klipper", PrinterProtocol.MOONRAKER).levelsBedFromApp)
+        assertTrue(printer("Centauri Carbon 2", PrinterProtocol.CC2_MQTT).levelsBedFromApp)
+    }
 }

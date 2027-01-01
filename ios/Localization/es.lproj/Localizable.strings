@@ -40,7 +40,7 @@
 "A plate holds %lld parts at most. Nothing was added." = "Una placa admite como máximo %1$lld piezas. No se ha añadido nada.";
 "A sign-in code was emailed to your address." = "Se envió un código de inicio de sesión a tu correo.";
 "Already included in SlicePilot" = "Ya incluido en SlicePilot";
-"AMS filament map" = "Mapa de filamentos AMS";
+"Filament map" = "Mapa de filamentos";
 "API key" = "Clave API";
 "API key rejected by %@. Check your Moonraker API key." = "%@ rechazó la clave API. Comprueba tu clave API de Moonraker.";
 "About %lld%% of the text hangs past the edge of this face. Move it or make it smaller." = "Alrededor del %lld%% del texto sobresale del borde de esta cara. Muévelo o hazlo más pequeño.";

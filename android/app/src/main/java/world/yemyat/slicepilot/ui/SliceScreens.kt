@@ -294,8 +294,6 @@ fun SlicePreviewScreen(
         selectedPrinter?.let { p ->
             p.isBambuCloud && (printStatus?.authorizationControl == true || bambuAuthControl[p.id] == true)
         } == true
-    val isMoonrakerPrinter =
-        selectedPrinter?.lanPrinter?.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.MOONRAKER
     val total = preview.layers.size
     // An empty or unparseable G-code gives 0 layers: the range 1..0 would throw in
     // coerceIn, so the drawable ceiling never drops below 1.
@@ -807,7 +805,7 @@ fun SlicePreviewScreen(
                                 )
                             }
                         }
-                        if (!isMoonrakerPrinter) {
+                        if (selectedPrinter?.lanPrinter?.levelsBedFromApp != false) {
                             Row(
                                 modifier =
                                     Modifier

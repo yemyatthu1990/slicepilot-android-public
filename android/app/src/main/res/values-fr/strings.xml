@@ -850,7 +850,7 @@
     <string name="ps_include">Inclure</string>
     <string name="ps_include_part">Inclure la pièce</string>
     <string name="ps_parts_will_print">%1$d sur %2$d seront imprimées</string>
-    <string name="ps_ams_filament_map">Correspondance filaments AMS</string>
+    <string name="ps_filament_map">Correspondance des filaments</string>
     <string name="ps_spool">Bobine</string>
     <string name="ps_slot_n_type">Emplacement %1$d · %2$s</string>
     <string name="ps_colour_n">Couleur %1$d</string>

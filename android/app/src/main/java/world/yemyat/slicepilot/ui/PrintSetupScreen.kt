@@ -810,9 +810,7 @@ fun PrintSetupScreen(vm: AppViewModel) {
             onCheckedChange = { vm.setSupportEnabled(it) },
         )
 
-        val isMoonrakerTarget =
-            printer?.lanPrinter?.protocol == world.yemyat.slicepilot.cloud.PrinterProtocol.MOONRAKER
-        if (!isMoonrakerTarget) {
+        if (printer?.lanPrinter?.levelsBedFromApp != false) {
             SwitchRow(
                 icon = Icons.Filled.GridOn,
                 title = stringResource(R.string.bed_leveling),
@@ -2040,7 +2038,7 @@ private fun AmsFilamentMapSection(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                BrandSectionLabel(stringResource(R.string.ps_ams_filament_map))
+                BrandSectionLabel(stringResource(R.string.ps_filament_map))
                 Text(
                     pluralStringResource(R.plurals.ps_colours_count_suffix, visibleRows.size, visibleRows.size),
                     style = MaterialTheme.typography.bodySmall,

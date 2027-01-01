@@ -53,6 +53,7 @@ class LanPrintMonitorMoonraker : PrintMonitor {
         val lightIsRgbOnly: Boolean = false,
         val hasAfc: Boolean = false,
         val afcLaneObjects: List<String> = emptyList(),
+        val extruderObjects: List<String> = listOf("extruder"),
     )
 
     private val http = SharedHttpClient.base.newBuilder()
@@ -88,6 +89,9 @@ class LanPrintMonitorMoonraker : PrintMonitor {
 
     /** Everything the Snapmaker U1 has said about its spools on this connection. */
     @Volatile private var u1TaskConfig = JSONObject()
+
+    /** The last report of every nozzle and of which one is mounted: updates only carry what changed. */
+    private var nozzleReports = JSONObject()
     @Volatile private var snapmakerWakeSupported: Boolean? = null
     @Volatile private var lastWebcams: JSONArray? = null
     @Volatile private var webcamsReceived: Boolean = false
@@ -195,6 +199,7 @@ class LanPrintMonitorMoonraker : PrintMonitor {
             isSnapmakerU1 = false
             _timelapseSupported.value = false
             u1TaskConfig = JSONObject()
+            nozzleReports = JSONObject()
             snapmakerWakeSupported = null
             lastWebcams = null
             webcamsReceived = false
@@ -481,10 +486,11 @@ class LanPrintMonitorMoonraker : PrintMonitor {
             .put("print_stats", JSONObject.NULL)
             .put("virtual_sdcard", JSONObject.NULL)
             .put("display_status", JSONObject.NULL)
-            .put("extruder", JSONArray(listOf("temperature", "target")))
             .put("heater_bed", JSONArray(listOf("temperature", "target")))
             .put("fan", JSONArray(listOf("speed")))
             .put("gcode_move", JSONArray(listOf("speed_factor")))
+        for (name in mapping.extruderObjects) objects.put(name, JSONArray(listOf("temperature", "target")))
+        if (mapping.extruderObjects.size > 1) objects.put("toolhead", JSONArray(listOf("extruder")))
         if (mapping.hasExcludeObject) {
             objects.put("exclude_object", JSONObject.NULL)
         }
@@ -533,7 +539,7 @@ class LanPrintMonitorMoonraker : PrintMonitor {
 
         val next = mergeMoonrakerStatus(
             base = _status.value ?: PrintStatus(),
-            statusObj = delta,
+            statusObj = if (hw.extruderObjects.size > 1) withShownNozzle(nozzleReports, delta, hw.extruderObjects) else delta,
             hw = hw,
             metadataLayers = metadataLayers,
             metadataDurationSec = metadataDurationSec,
@@ -846,6 +852,25 @@ class LanPrintMonitorMoonraker : PrintMonitor {
          * Detect Snapmaker U1 Klipper firmware from its distinctive Klipper object names
          * (stock firmware exposes `camera.start_monitor` + `/server/files/camera/monitor.jpg`).
          */
+        private val EXTRUDER_OBJECT = Regex("extruder\\d*")
+
+        /**
+         * For a printer with several nozzles: adds what [delta] says about them to [reports] and answers with
+         * [delta] whose "extruder" is the nozzle to show. That is the mounted one, or the one heating up while
+         * the mounted one is off.
+         */
+        internal fun withShownNozzle(reports: JSONObject, delta: JSONObject, nozzles: List<String>): JSONObject {
+            for (name in nozzles + "toolhead") {
+                val changed = delta.optJSONObject(name) ?: continue
+                val known = reports.optJSONObject(name) ?: JSONObject().also { reports.put(name, it) }
+                for (key in changed.keys()) if (!changed.isNull(key)) known.put(key, changed.get(key))
+            }
+            fun target(name: String) = reports.optJSONObject(name)?.optDouble("target", 0.0) ?: 0.0
+            val mounted = reports.optJSONObject("toolhead")?.optString("extruder").orEmpty().ifEmpty { "extruder" }
+            val shown = if (target(mounted) > 0.0) mounted else nozzles.maxByOrNull(::target)?.takeIf { target(it) > 0.0 } ?: mounted
+            return JSONObject(delta.toString()).put("extruder", reports.optJSONObject(shown))
+        }
+
         fun isSnapmakerU1Objects(objects: List<String>): Boolean {
             val set = objects.toSet()
             return "print_task_config" in set ||
@@ -1118,6 +1143,7 @@ class LanPrintMonitorMoonraker : PrintMonitor {
                 hasBedMesh = "bed_mesh" in set,
                 hasAfc = hasAfc,
                 afcLaneObjects = afcLanes,
+                extruderObjects = objects.filter { EXTRUDER_OBJECT.matches(it) }.ifEmpty { listOf("extruder") },
             )
         }
 

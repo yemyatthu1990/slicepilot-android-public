@@ -850,7 +850,7 @@
     <string name="ps_include">Include</string>
     <string name="ps_include_part">Include part</string>
     <string name="ps_parts_will_print">%1$d of %2$d will print</string>
-    <string name="ps_ams_filament_map">AMS filament map</string>
+    <string name="ps_filament_map">Filament map</string>
     <string name="ps_spool">Spool</string>
     <string name="ps_slot_n_type">Slot %1$d · %2$s</string>
     <string name="ps_colour_n">Colour %1$d</string>

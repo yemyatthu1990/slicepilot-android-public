@@ -40,7 +40,7 @@
 "A plate holds %lld parts at most. Nothing was added." = "На столе может быть не больше %1$lld деталей. Ничего не добавлено.";
 "A sign-in code was emailed to your address." = "Код для входа отправлен на вашу эл. почту.";
 "Already included in SlicePilot" = "Уже есть в SlicePilot";
-"AMS filament map" = "Сопоставление филамента AMS";
+"Filament map" = "Сопоставление филамента";
 "API key" = "Ключ API";
 "API key rejected by %@. Check your Moonraker API key." = "%@ отклонил API-ключ. Проверьте API-ключ Moonraker.";
 "About %lld%% of the text hangs past the edge of this face. Move it or make it smaller." = "Около %lld%% текста выходит за край этой грани. Сдвиньте его или уменьшите.";

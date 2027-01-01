@@ -72,6 +72,8 @@ public final class PrintNotificationManager {
     private var active: Bool = false
     private var justStarted: Bool = false
     private var startedAt: Date = .distantPast
+    /// What the printer said last, whether or not a print is being followed.
+    private var lastReport: (printerKey: String, state: PrintJobState)? = nil
     private var sawActiveState: Bool = false
     private var lastActive: (printerKey: String, printerName: String, status: PrintStatus)? = nil
     private var expectedEnd: Date? = nil
@@ -169,6 +171,8 @@ public final class PrintNotificationManager {
 
     public func onStatus(printerKey: String, printerName: String, status: PrintStatus) {
         let state = status.state
+        let previous = lastReport
+        if state != .connecting { lastReport = (printerKey, state) }
 
         // Auto-arm tracking when an active print is discovered on a connected printer.
         if !active && status.live && (state == .printing || state == .paused || state == .pausing || state == .resuming || state == .stopping) {
@@ -177,6 +181,11 @@ public final class PrintNotificationManager {
         guard active else { return }
 
         if state.isTerminal {
+            // Until the new print runs, a printer may go on reporting how the one before it ended.
+            if justStarted, previous == nil || previous!.printerKey != printerKey || previous!.state == state {
+                if Date().timeIntervalSince(startedAt) >= Self.graceSeconds { reset(clearDelivered: true) }
+                return
+            }
             reset(clearDelivered: true)
             postResult(title: String(localized: "Printing on \(printerName)"), body: resultText(state))
             return

@@ -40,7 +40,7 @@
 "A plate holds %lld parts at most. Nothing was added." = "Auf eine Platte passen höchstens %1$lld Teile. Es wurde nichts hinzugefügt.";
 "A sign-in code was emailed to your address." = "Ein Anmeldecode wurde an deine E-Mail-Adresse gesendet.";
 "Already included in SlicePilot" = "Bereits in SlicePilot enthalten";
-"AMS filament map" = "AMS-Filamentzuordnung";
+"Filament map" = "Filamentzuordnung";
 "API key" = "API-Schlüssel";
 "API key rejected by %@. Check your Moonraker API key." = "API-Schlüssel von %@ abgelehnt. Prüfe deinen Moonraker-API-Schlüssel.";
 "About %lld%% of the text hangs past the edge of this face. Move it or make it smaller." = "Etwa %lld %% des Texts ragen über den Rand dieser Fläche. Verschiebe ihn oder mach ihn kleiner.";

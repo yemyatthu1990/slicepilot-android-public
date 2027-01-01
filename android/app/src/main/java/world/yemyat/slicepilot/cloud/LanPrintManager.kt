@@ -62,6 +62,10 @@ class LanPrintManager {
     ) {
         /** Stable identity: the serial, or the IP for printers that report none. */
         val id: String get() = serial.ifBlank { ip }
+
+        /** Other Klipper printers level the bed from the commands in the G-code; the Snapmaker U1 is told before the print. */
+        val levelsBedFromApp: Boolean
+            get() = protocol != PrinterProtocol.MOONRAKER || model.contains("Snapmaker U1", ignoreCase = true)
     }
 
     suspend fun print(

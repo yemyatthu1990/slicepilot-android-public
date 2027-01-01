@@ -80,7 +80,7 @@ internal fun FileSpoolsSheet(
             verticalArrangement = Arrangement.spacedBy(Space.md),
         ) {
             Text(
-                stringResource(if (check.printing) R.string.ui_check_spools else R.string.ps_ams_filament_map),
+                stringResource(if (check.printing) R.string.ui_check_spools else R.string.ps_filament_map),
                 style = MaterialTheme.typography.titleLarge,
             )
             if (check.printing) {

@@ -19,7 +19,7 @@ struct FileSpoolsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.md) {
-            Text(check.printing ? String(localized: "Check the spools") : String(localized: "AMS filament map"))
+            Text(check.printing ? String(localized: "Check the spools") : String(localized: "Filament map"))
                 .styled(Typography.titleLarge)
                 .foregroundStyle(colors.onSurface)
 

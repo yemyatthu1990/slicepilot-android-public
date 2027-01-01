@@ -3045,8 +3045,11 @@ public final class PrinterViewModel: ObservableObject {
                     result.filename = prev.filename
                     result.totalLayer = prev.totalLayer
                 }
-            } else if result.state == .printing || Date() >= until {
+            } else if Date() >= until {
                 justStartedPrintUntil = nil
+            } else if result.state == .printing {
+                // A live report from just before the start can still come after the first answer that says "printing".
+                justStartedPrintUntil = min(until, Date().addingTimeInterval(3))
             }
         }
         return result

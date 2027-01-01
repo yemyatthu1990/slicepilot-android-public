@@ -613,6 +613,18 @@ public enum LanStatusMerger {
         }
     }
 
+    /// The nozzle to show on a printer with several: the mounted one, or the one heating up while that is off.
+    private static func shownNozzle(_ status: [String: Any]) -> [String: Any]? {
+        func nozzle(_ name: String) -> [String: Any]? { status[name] as? [String: Any] }
+        func target(_ name: String) -> Float { floatVal(nozzle(name)?["target"]) ?? 0 }
+        let mounted = ModelBrowserHTTP.stringValue((status["toolhead"] as? [String: Any])?["extruder"]) ?? "extruder"
+        if target(mounted) <= 0,
+           let heating = LanPrinterClient.moonrakerNozzles.max(by: { target($0) < target($1) }), target(heating) > 0 {
+            return nozzle(heating)
+        }
+        return nozzle(mounted)
+    }
+
     /// Merges a Moonraker `printer.objects.query` `status` dictionary into a `PrintStatus`.
     public static func mergeMoonrakerStatus(
         base: PrintStatus,
@@ -654,7 +666,7 @@ public enum LanStatusMerger {
         if let ds = status["display_status"] as? [String: Any], let prog = floatVal(ds["progress"]), s.progress == 0 {
             s.progress = min(100, max(0, Int((prog * 100).rounded())))
         }
-        if let ex = status["extruder"] as? [String: Any] {
+        if let ex = shownNozzle(status) {
             if let t = floatVal(ex["temperature"]) { s.nozzleTemp = t }
             if let t = floatVal(ex["target"]) { s.nozzleTarget = t }
         }
@@ -1109,20 +1121,27 @@ public enum LanPrinterClient {
 
     /// The Klipper objects `LanStatusMerger.mergeMoonrakerStatus` reads, with the fields worth a live update
     /// (nil: all of them). The tool's position, for one, changes all the time and is not shown.
-    private static let moonrakerStatusFields: [String: [String]?] = [
-        "print_stats": nil,
-        "virtual_sdcard": ["progress"],
-        "display_status": ["progress"],
-        "extruder": ["temperature", "target"],
-        "heater_bed": ["temperature", "target"],
-        "fan": ["speed"],
-        "gcode_move": ["speed_factor"],
-        "fan_generic aux_fan": ["speed"],
-        "fan_generic case_fan": ["speed"],
-        "led case": nil,
-        "temperature_sensor chamber": ["temperature"],
-        "exclude_object": nil,
-    ]
+    private static let moonrakerStatusFields: [String: [String]?] = {
+        var fields: [String: [String]?] = [
+            "toolhead": ["extruder"],
+            "print_stats": nil,
+            "virtual_sdcard": ["progress"],
+            "display_status": ["progress"],
+            "heater_bed": ["temperature", "target"],
+            "fan": ["speed"],
+            "gcode_move": ["speed_factor"],
+            "fan_generic aux_fan": ["speed"],
+            "fan_generic case_fan": ["speed"],
+            "led case": nil,
+            "temperature_sensor chamber": ["temperature"],
+            "exclude_object": nil,
+        ]
+        for name in moonrakerNozzles { fields[name] = ["temperature", "target"] }
+        return fields
+    }()
+
+    /// Klipper's names for the nozzles of a printer with up to eight.
+    static let moonrakerNozzles = ["extruder"] + (1...7).map { "extruder\($0)" }
 
     /// What `MoonrakerLiveFeed` subscribes to on a printer with these objects.
     static func moonrakerWatchedObjects(available: [String]) -> [String: Any] {

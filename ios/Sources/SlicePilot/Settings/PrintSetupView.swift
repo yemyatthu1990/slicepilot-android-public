@@ -1791,7 +1791,7 @@ private struct AmsFilamentMapSection: View {
 
         VStack(alignment: .leading, spacing: Space.sm) {
             HStack(spacing: 6) {
-                BrandSectionLabel(text: String(localized: "AMS filament map"))
+                BrandSectionLabel(text: String(localized: "Filament map"))
                 Text("· \(visibleRows.count) colours")
                     .styled(Typography.bodySmall)
                     .foregroundStyle(colors.onSurfaceVariant)
