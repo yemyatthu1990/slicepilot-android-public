@@ -21,21 +21,29 @@ on:
 permissions:
   contents: read
 
+env:
+  # Its iOS SDK decides which look and behaviour users get. The caches below are kept per version,
+  # so the engine and its libraries always come from the same compiler as the app.
+  XCODE_VERSION: "27.1"
+
 jobs:
   build-and-archive:
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
       - name: Select Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
           xcodebuild -version
 
       - name: Install build tools (cmake, ninja, xcodegen)
         run: |
-          brew install cmake ninja xcodegen
+          brew install ninja xcodegen
+          # Not from Homebrew: its CMake can need a newer macOS than this image has (actions/runner-images#15460).
+          pipx install cmake==4.5.1
+          pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
 
       # Repository secrets (Settings -> Secrets and variables -> Actions):
       #   BUILD_PROPERTIES                 contents of secrets/build.properties
@@ -67,7 +75,7 @@ jobs:
         id: ios-deps-cache
         with:
           path: ios/core/prefix/ios-arm64
-          key: ios-native-prefix-arm64-${{ hashFiles('ios/core/build-deps.sh', 'ios/core/toolchain-arm64-apple-ios.cmake', 'ios/core/patches/**') }}
+          key: ios-native-prefix-arm64-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('ios/core/build-deps.sh', 'ios/core/toolchain-arm64-apple-ios.cmake', 'ios/core/patches/**') }}
 
       - name: Build iOS native C++ dependencies
         if: steps.ios-deps-cache.outputs.cache-hit != 'true'
@@ -89,7 +97,7 @@ jobs:
             ios/core/build/liblibslic3r_cgal.a
             ios/core/build/deps
             ios/core/build/lib
-          key: ios-core-libs-arm64-${{ hashFiles('ios/core/CMakeLists.txt', 'ios/core/slice_engine.*', 'ios/core/compat/**', 'src/libslic3r/**', 'deps_src/**', 'android/core/jni/preview_parse.*', 'android/core/jni/text_emboss.*', 'android/core/stubs/**') }}
+          key: ios-core-libs-arm64-xcode${{ env.XCODE_VERSION }}-${{ hashFiles('ios/core/CMakeLists.txt', 'ios/core/slice_engine.*', 'ios/core/compat/**', 'src/libslic3r/**', 'deps_src/**', 'android/core/jni/preview_parse.*', 'android/core/jni/text_emboss.*', 'android/core/stubs/**') }}
 
       - name: Build libslice_core_ios.a
         if: steps.ios-core-cache.outputs.cache-hit != 'true'

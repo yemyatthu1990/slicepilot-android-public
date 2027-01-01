@@ -47,7 +47,7 @@ cd ios && xcodegen generate
 open SlicePilot.xcodeproj
 ```
 
-Automated TestFlight builds run on GitHub Actions (`macos-15`) via `.github/workflows/ios.yml` on `workflow_dispatch` or `ios-v*` tags. See `store_listing/ios_metadata.md` for App Store Connect metadata, App Review notes, and required GitHub Actions secrets (`ASC_API_KEY_ID`, `ASC_API_ISSUER_ID`, `ASC_API_KEY_P8_BASE64`).
+Automated TestFlight builds run on GitHub Actions (`xcode-27`, version in `XCODE_VERSION`) via `.github/workflows/ios.yml` on `workflow_dispatch` or `ios-v*` tags. See `store_listing/ios_metadata.md` for App Store Connect metadata, App Review notes, and required GitHub Actions secrets (`ASC_API_KEY_ID`, `ASC_API_ISSUER_ID`, `ASC_API_KEY_P8_BASE64`).
 
 ## Build on Linux (`xtool`)
 
