@@ -817,6 +817,7 @@ public final class CC1LanMonitor: LanLiveMonitor, @unchecked Sendable {
     private var reconnectAttempt: Int = 0
     private var running: Bool = false
     private var canvasSupported: Bool = false
+    private var checkingFileSeen: Date? = nil
     private var discoveredVideoURL: String? = nil
     private var autoResumeStart: Bool = false
     private var autoResumeEnd: Bool = false
@@ -831,6 +832,10 @@ public final class CC1LanMonitor: LanLiveMonitor, @unchecked Sendable {
     public var cameraStreamURL: String {
         lock.withLock { discoveredVideoURL } ?? "http://\(ip):3031/video"
     }
+
+    /// The printer is checking a file it just received (machine status 8) and can't print it yet.
+    /// Only true for 10 s after it said so, because a dead connection may just stay silent.
+    var isCheckingFile: Bool { lock.withLock { checkingFileSeen.map { Date().timeIntervalSince($0) < 10 } ?? false } }
 
     public init(ip: String, serial: String, wsPort: Int = CC1LanMonitor.wsPort) {
         self.ip = ip
@@ -1065,6 +1070,10 @@ public final class CC1LanMonitor: LanLiveMonitor, @unchecked Sendable {
         sendCmd(Self.cmdVideoStream, data: ["Enable": enable ? 1 : 0])
     }
 
+    func refreshStatus() {
+        sendCmd(Self.cmdGetStatus, data: [:])
+    }
+
     public func shutdown() {
         let (r, p, cr, ws, sess) = lock.withLock { () -> (Task<Void, Never>?, Task<Void, Never>?, Task<Void, Never>?, URLSessionWebSocketTask?, URLSession?) in
             running = false
@@ -1138,6 +1147,9 @@ public final class CC1LanMonitor: LanLiveMonitor, @unchecked Sendable {
         let (merged, shouldAutoResume): (PrintStatus, Bool) = lock.withLock {
             let next = LanStatusMerger.mergeCC1Status(base: currentStatus, status: statusObj)
             currentStatus = next
+            if let states = (statusObj["CurrentStatus"] ?? statusObj["CurrenStatus"]) as? [Any] {
+                checkingFileSeen = states.contains { ModelBrowserHTTP.intValue($0) == 8 } ? Date() : nil
+            }
             var resume = false
             if next.state == .paused {
                 if autoResumeStart && next.progress <= 1 && Date() < autoResumeDeadline {
@@ -1252,62 +1264,50 @@ public final class CC1LanMonitor: LanLiveMonitor, @unchecked Sendable {
         return parts[0] > 1 || (parts[0] == 1 && parts[1] > 1)
     }
 
-    /// One-shot SDCP WebSocket command (used for `CMD_START_PRINT` 128 after HTTP upload).
-    public static func oneShotCommand(
-        ip: String,
-        mainboard: String,
-        cmd: Int,
-        data: [String: Any],
-        port: Int = CC1LanMonitor.wsPort,
-        timeoutSeconds: TimeInterval = 12
-    ) async -> Bool {
-        guard let url = URL(string: "ws://\(ip):\(port)/websocket") else { return false }
+    /// Sends the start (`Cmd 128`) over a connection of its own and returns the printer's answer (`Ack`, 0 = started),
+    /// nil when none came within 30 s. Throws when the command did not get to the printer.
+    static func startPrint(ip: String, mainboard: String, data: [String: Any], port: Int) async throws -> Int? {
+        guard let url = URL(string: "ws://\(ip):\(port)/websocket") else { throw URLError(.badURL) }
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 8
         let session = URLSession(configuration: config)
         let ws = session.webSocketTask(with: url)
         ws.resume()
+        // `receive()` only ends with the connection, neither on a cancelled task nor after a time.
+        let limit = Task {
+            try await Task.sleep(for: .seconds(30))
+            ws.cancel()
+        }
         defer {
+            limit.cancel()
             ws.cancel(with: .normalClosure, reason: nil)
             session.invalidateAndCancel()
         }
-
-        let envelope = buildSdcpEnvelope(mainboardId: mainboard, cmd: cmd, data: data)
-        do {
-            try await ws.send(.string(envelope))
-            let deadline = Date().addingTimeInterval(timeoutSeconds)
-            while Date() < deadline {
-                let remaining = max(0.2, deadline.timeIntervalSinceNow)
-                let msg = try await withThrowingTaskGroup(of: URLSessionWebSocketTask.Message.self) { group in
-                    group.addTask { try await ws.receive() }
-                    group.addTask {
-                        try await Task.sleep(for: .milliseconds(Int(remaining * 1000)))
-                        throw URLError(.timedOut)
-                    }
-                    guard let first = try await group.next() else { throw URLError(.timedOut) }
-                    group.cancelAll()
-                    return first
-                }
-                let text: String
-                switch msg {
-                case .string(let s): text = s
-                case .data(let d): text = String(data: d, encoding: .utf8) ?? ""
-                @unknown default: continue
-                }
-                guard let raw = text.data(using: .utf8),
-                      let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
-                      let topic = ModelBrowserHTTP.stringValue(json["Topic"]),
-                      topic.contains("/response/"),
-                      let outer = json["Data"] as? [String: Any],
-                      let inner = outer["Data"] as? [String: Any],
-                      let ack = ModelBrowserHTTP.intValue(inner["Ack"])
-                else { continue }
-                return ack == 0
+        return try await withTaskCancellationHandler {
+            try await ws.send(.string(buildSdcpEnvelope(mainboardId: mainboard, cmd: cmdStartPrint, data: data)))
+            while let message = try? await ws.receive() {
+                if let ack = startAck(in: message) { return ack }
             }
-        } catch {
-            return false
+            try Task.checkCancellation()
+            return nil
+        } onCancel: {
+            ws.cancel()
         }
-        return false
+    }
+
+    /// The `Ack` if this message answers a start. The printer also sends its status and answers meant for other apps.
+    static func startAck(in message: URLSessionWebSocketTask.Message) -> Int? {
+        let raw: Data
+        switch message {
+        case .string(let text): raw = Data(text.utf8)
+        case .data(let data): raw = data
+        @unknown default: return nil
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+              let reply = json["Data"] as? [String: Any],
+              ModelBrowserHTTP.intValue(reply["Cmd"]) == cmdStartPrint
+        else { return nil }
+        return ModelBrowserHTTP.intValue((reply["Data"] as? [String: Any])?["Ack"])
     }
 
     public static let cmdGetHistory = 320

@@ -1984,7 +1984,7 @@ public enum LanPrinterClient {
 
     // MARK: - Elegoo CC1 SDCP Upload (`POST /uploadFile/upload`) + Start Print (`Cmd 128`)
 
-    /// Chunked 1 MiB multipart `POST /uploadFile/upload` + one-shot SDCP `Cmd 128` (`LanPrintManager.kt:153-273`).
+    /// Chunked 1 MiB multipart `POST /uploadFile/upload` + SDCP `Cmd 128` (`LanPrintManager.kt:153-273`).
     public static func uploadAndPrintCC1(
         printer: ConnectedPrinter,
         gcodeURL: URL,
@@ -1993,6 +1993,7 @@ public enum LanPrinterClient {
         timelapse: Bool = false,
         httpPort: Int? = nil,
         wsPort: Int = CC1LanMonitor.wsPort,
+        monitor: CC1LanMonitor? = nil,
         onStatus: (@Sendable (String) -> Void)? = nil
     ) async throws {
         guard let ip = printer.ip, !ip.isEmpty else {
@@ -2065,7 +2066,6 @@ public enum LanPrinterClient {
             onStatus?(String(localized: "Uploading G-code… \(pct)%"))
         }
 
-        onStatus?(String(localized: "Starting print…"))
         let slotArr: [[String: Any]] = slots.map { ["t": $0.t, "canvas_id": $0.canvasId, "tray_id": $0.trayId] }
         let params: [String: Any] = [
             "Filename": "/local/\(fileName)",
@@ -2075,15 +2075,49 @@ public enum LanPrinterClient {
             "Tlp_Switch": timelapse ? 1 : 0,
             "slot_map": slotArr,
         ]
-        let ok = await CC1LanMonitor.oneShotCommand(
-            ip: ip,
-            mainboard: serial,
-            cmd: CC1LanMonitor.cmdStartPrint,
-            data: params,
-            port: wsPort
-        )
-        guard ok else {
-            throw LanPrinterError.message(String(localized: "The printer rejected the print command."))
+        // The printer checks every new file, a big one for many seconds, and does not find it until then (Ack 2).
+        // Elegoo's slicer waits for the end of that check too, up to 60 s.
+        let waiting = String(localized: "Upload complete — waiting for the printer to process the file…")
+        onStatus?(waiting)
+        let uploaded = ContinuousClock.now
+        var ack: Int? = 2
+        var starts = 0
+        var unreachable = 0
+        while ack == 2, starts < 60 {
+            monitor?.refreshStatus()
+            try await Task.sleep(for: .seconds(1))
+            let waited = uploaded.duration(to: .now)
+            // iOS may have suspended the app for hours. A print must not start that late, there may be another one on the bed.
+            guard waited < .seconds(600) else {
+                throw LanPrinterError.message(String(localized: "The app was in the background too long, so the print wasn't started. Please try again."))
+            }
+            if monitor?.isCheckingFile == true, waited < .seconds(300) {
+                onStatus?(waiting)
+                continue
+            }
+            starts += 1
+            onStatus?(String(localized: "Starting print…"))
+            do {
+                ack = try await CC1LanMonitor.startPrint(ip: ip, mainboard: serial, data: params, port: wsPort)
+            } catch where unreachable < 10 && !Task.isCancelled {
+                // It did not get to the printer, so it can be sent again.
+                unreachable += 1
+            }
+        }
+        guard ack == 0 else {
+            throw LanPrinterError.message(cc1StartRefusal(ack))
+        }
+    }
+
+    /// Why the printer did not start a print, as the Android app says it (`lan_cc1_ack_*`).
+    static func cc1StartRefusal(_ ack: Int?) -> String {
+        switch ack {
+        case nil: String(localized: "Printer did not respond to start command.")
+        case 1: String(localized: "Printer is busy — finish or stop the current job first (Ack 1)")
+        case 2: String(localized: "Uploaded file wasn't found on the printer (Ack 2)")
+        case 3: String(localized: "Printer file verification failed — please slice and try again (Ack 3)")
+        case 4: String(localized: "Printer rejected the print command — check the printer screen (Ack 4)")
+        case let ack?: String(localized: "The printer rejected the print command (Ack \(ack))")
         }
     }
 

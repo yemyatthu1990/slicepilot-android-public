@@ -788,7 +788,9 @@
 "Printer downloading G-code…" = "La impresora está descargando el G-code…";
 "Printer downloading… %lld%%" = "La impresora está descargando… %lld%%";
 "Printer failed to download G-code (status %lld)." = "La impresora no pudo descargar el G-code (estado %lld).";
+"Printer file verification failed — please slice and try again (Ack 3)" = "La impresora no pudo verificar el archivo: vuelve a laminar e inténtalo de nuevo (Ack 3)";
 "Printer firmware requires Bambu Authorization Control for cloud controls. Enable LAN Developer Mode for direct control." = "El firmware de la impresora exige el control de autorización de Bambu para el control en la nube. Activa el modo desarrollador LAN para controlarla directamente.";
+"Printer is busy — finish or stop the current job first (Ack 1)" = "La impresora está ocupada: termina o detén primero el trabajo actual (Ack 1)";
 "Printer is busy — wait for the current operation to finish." = "La impresora está ocupada: espera a que termine la operación actual.";
 "Printer is not connected yet." = "La impresora aún no está conectada.";
 "Printer is offline — power it on and wait for it to reconnect." = "La impresora está desconectada; enciéndela y espera a que se vuelva a conectar.";
@@ -797,6 +799,7 @@
 "Printer rejected command: %@" = "La impresora rechazó el comando: %@";
 "Printer rejected parameters (error 1003)." = "La impresora rechazó los parámetros (error 1003).";
 "Printer rejected start (error %lld)." = "La impresora rechazó el inicio (error %lld).";
+"Printer rejected the print command — check the printer screen (Ack 4)" = "La impresora rechazó la orden de impresión: revisa su pantalla (Ack 4)";
 "Printer reported an error" = "La impresora informó de un error";
 "Printer serial number missing." = "Falta el número de serie de la impresora.";
 "Printer spool" = "Bobina de impresora";
@@ -975,6 +978,7 @@
 "Browse and download models from Cults3D and PrintPal right in the app. PrintPal needs no account, Cults3D asks for a free one when you download." = "Explora y descarga modelos de Cults3D y PrintPal directamente en la app. PrintPal no necesita cuenta y Cults3D pide una gratuita al descargar.";
 "SlicePilot in Your Language" = "SlicePilot en tu idioma";
 "The app now speaks German, French, Spanish, Italian and Russian. Switch any time with the gear on Home." = "La app ya está en alemán, francés, español, italiano y ruso. Cambia de idioma cuando quieras con el engranaje de Inicio.";
+"The app was in the background too long, so the print wasn't started. Please try again." = "La app estuvo demasiado tiempo en segundo plano y la impresión no se inició. Inténtalo de nuevo.";
 "Anycubic LAN Mode Fixed" = "Modo LAN de Anycubic corregido";
 "Kobra 3, S1 and X printers are found on your Wi-Fi again, with camera, temperatures and printing working in LAN mode. The false nozzle heating warning is gone too." = "Las Kobra 3, S1 y X vuelven a detectarse en tu Wi-Fi, y la cámara, las temperaturas y la impresión funcionan en modo LAN. También desaparece el falso aviso de calentamiento de la boquilla.";
 "Slicing Progress & Prime Tower Fixes" = "Progreso de laminado y torre de purga corregidos";
@@ -1073,7 +1077,7 @@
 "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)" = "La impresora rechazó la conexión LAN en el puerto %lld. Cierra Anycubic Slicer Next u otras apps LAN, desactiva y vuelve a activar el modo LAN en la impresora y reinténtalo. (%@)";
 "The printer refused to skip \"%@\". Parts can only be skipped while it is printing." = "La impresora rechazó omitir «%@». Las piezas solo se pueden omitir mientras imprime.";
 "The printer rejected the access code. Enter the code shown on its screen." = "La impresora rechazó el código de acceso. Introduce el código que aparece en su pantalla.";
-"The printer rejected the print command." = "La impresora rechazó el comando de impresión.";
+"The printer rejected the print command (Ack %lld)" = "La impresora rechazó la orden de impresión (Ack %lld)";
 "The printer will home all axes and probe a full bed mesh (G28 + BED_MESH_CALIBRATE). Make sure the build plate is clear before starting." = "La impresora hará home y calibrará la malla completa (G28 + BED_MESH_CALIBRATE). Asegúrate de despejar la cama.";
 "The printer will home and run auto bed leveling (~3 min). Make sure the build plate is clear." = "La impresora hará home y nivelación automática (~3 min). Asegúrate de despejar la cama.";
 "The printer will pause at the current position. You can resume from here or from the notification." = "La impresora se pausará aquí. Puedes reanudar desde aquí o la notificación.";
@@ -1141,6 +1145,7 @@
 "Updated from v%@ to v%@" = "Actualizado de v%@ a v%@";
 "Upload complete — waiting for Elegoo Cloud…" = "Subida completa: esperando a Elegoo Cloud…";
 "Upload complete — waiting for the printer to process the file…" = "Subida completa: esperando a que la impresora procese el archivo…";
+"Uploaded file wasn't found on the printer (Ack 2)" = "No se encontró el archivo enviado en la impresora (Ack 2)";
 "Uploading G-code to %@…" = "Subiendo G-code a %@…";
 "Uploading G-code to Anycubic LAN…" = "Subiendo G-code a Anycubic LAN…";
 "Uploading G-code to Creality OS…" = "Subiendo G-code a Creality OS…";

@@ -1319,6 +1319,9 @@ public final class PrinterViewModel: ObservableObject {
 
             case .cc1Sdcp:
                 let wsPort = printer.port == 80 ? CC1LanMonitor.wsPort : printer.port
+                // The print should also start when the app is left while the printer checks the file.
+                let background = BackgroundTime("StartPrint")
+                defer { background.end() }
                 try await LanPrinterClient.uploadAndPrintCC1(
                     printer: printer,
                     gcodeURL: gcodeURL,
@@ -1327,6 +1330,7 @@ public final class PrinterViewModel: ObservableObject {
                     timelapse: recordTimelapse,
                     httpPort: 80,
                     wsPort: wsPort,
+                    monitor: activeLanMonitor as? CC1LanMonitor,
                     onStatus: onStatus
                 )
                 justStartedPrintUntil = Date().addingTimeInterval(30)

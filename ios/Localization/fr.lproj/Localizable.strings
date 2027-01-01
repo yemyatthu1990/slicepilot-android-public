@@ -788,7 +788,9 @@
 "Printer downloading G-code…" = "L'imprimante télécharge le G-code…";
 "Printer downloading… %lld%%" = "L'imprimante télécharge… %lld%%";
 "Printer failed to download G-code (status %lld)." = "L'imprimante n'a pas pu télécharger le G-code (statut %lld).";
+"Printer file verification failed — please slice and try again (Ack 3)" = "Échec de la vérification du fichier par l'imprimante — relancez le découpage et réessayez (Ack 3)";
 "Printer firmware requires Bambu Authorization Control for cloud controls. Enable LAN Developer Mode for direct control." = "Le firmware de l'imprimante exige le contrôle d'autorisation Bambu pour les commandes cloud. Activez le mode développeur LAN pour un contrôle direct.";
+"Printer is busy — finish or stop the current job first (Ack 1)" = "L'imprimante est occupée — terminez ou arrêtez d'abord la tâche en cours (Ack 1)";
 "Printer is busy — wait for the current operation to finish." = "L'imprimante est occupée — attendez la fin de l'opération en cours.";
 "Printer is not connected yet." = "L'imprimante n'est pas encore connectée.";
 "Printer is offline — power it on and wait for it to reconnect." = "L'imprimante est hors ligne — allumez-la et attendez qu'elle se reconnecte.";
@@ -797,6 +799,7 @@
 "Printer rejected command: %@" = "L'imprimante a refusé la commande : %@";
 "Printer rejected parameters (error 1003)." = "L'imprimante a refusé les paramètres (erreur 1003).";
 "Printer rejected start (error %lld)." = "L'imprimante a refusé le démarrage (erreur %lld).";
+"Printer rejected the print command — check the printer screen (Ack 4)" = "L'imprimante a refusé la commande d'impression — vérifiez son écran (Ack 4)";
 "Printer reported an error" = "L'imprimante signale une erreur";
 "Printer serial number missing." = "Numéro de série de l'imprimante manquant.";
 "Printer spool" = "Bobine imprimante";
@@ -975,6 +978,7 @@
 "Browse and download models from Cults3D and PrintPal right in the app. PrintPal needs no account, Cults3D asks for a free one when you download." = "Parcourez et téléchargez des modèles de Cults3D et PrintPal directement dans l'app. PrintPal ne demande aucun compte, Cults3D en demande un gratuit au téléchargement.";
 "SlicePilot in Your Language" = "SlicePilot dans votre langue";
 "The app now speaks German, French, Spanish, Italian and Russian. Switch any time with the gear on Home." = "L'app est maintenant disponible en allemand, français, espagnol, italien et russe. Changez de langue à tout moment avec l'engrenage de l'accueil.";
+"The app was in the background too long, so the print wasn't started. Please try again." = "L'app est restée trop longtemps en arrière-plan, l'impression n'a donc pas démarré. Veuillez réessayer.";
 "Anycubic LAN Mode Fixed" = "Mode LAN Anycubic corrigé";
 "Kobra 3, S1 and X printers are found on your Wi-Fi again, with camera, temperatures and printing working in LAN mode. The false nozzle heating warning is gone too." = "Les Kobra 3, S1 et X sont de nouveau détectées sur votre Wi-Fi, et la caméra, les températures et l'impression fonctionnent en mode LAN. La fausse alerte de chauffe de la buse a aussi disparu.";
 "Slicing Progress & Prime Tower Fixes" = "Progression du tranchage et tour de purge corrigées";
@@ -1073,7 +1077,7 @@
 "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)" = "L'imprimante a refusé la connexion LAN sur le port %lld. Fermez Anycubic Slicer Next ou les autres apps LAN, désactivez puis réactivez le mode LAN sur l'imprimante, puis réessayez. (%@)";
 "The printer refused to skip \"%@\". Parts can only be skipped while it is printing." = "L'imprimante a refusé d'ignorer « %@ ». Une pièce ne peut être ignorée que pendant l'impression.";
 "The printer rejected the access code. Enter the code shown on its screen." = "L'imprimante a refusé le code d'accès. Saisissez le code affiché sur son écran.";
-"The printer rejected the print command." = "L'imprimante a refusé la commande d'impression.";
+"The printer rejected the print command (Ack %lld)" = "L'imprimante a refusé la commande d'impression (Ack %lld)";
 "The printer will home all axes and probe a full bed mesh (G28 + BED_MESH_CALIBRATE). Make sure the build plate is clear before starting." = "L'imprimante va initialiser les axes et sonder un maillage complet (G28 + BED_MESH_CALIBRATE). Libérez le plateau avant.";
 "The printer will home and run auto bed leveling (~3 min). Make sure the build plate is clear." = "L'imprimante va lancer le nivellement auto (~3 min). Assurez-vous que le plateau est vide.";
 "The printer will pause at the current position. You can resume from here or from the notification." = "L'imprimante va se mettre en pause. Reprenez ici ou depuis la notification.";
@@ -1141,6 +1145,7 @@
 "Updated from v%@ to v%@" = "Mis à jour de la v%@ à la v%@";
 "Upload complete — waiting for Elegoo Cloud…" = "Envoi terminé — en attente de Elegoo Cloud…";
 "Upload complete — waiting for the printer to process the file…" = "Envoi terminé — en attente du traitement du fichier par l'imprimante…";
+"Uploaded file wasn't found on the printer (Ack 2)" = "Le fichier envoyé est introuvable sur l'imprimante (Ack 2)";
 "Uploading G-code to %@…" = "Envoi du G-code à %@…";
 "Uploading G-code to Anycubic LAN…" = "Envoi du G-code vers Anycubic LAN…";
 "Uploading G-code to Creality OS…" = "Envoi du G-code vers Creality OS…";
