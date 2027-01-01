@@ -94,6 +94,14 @@ DESKTOP-CLASS ON-DEVICE SLICING ENGINE
 
 SlicePilot is an independent app. SlicePilot is not affiliated with, endorsed by, or sponsored by MakerWorld, Bambu Lab, Printables, Prusa Research, Thingiverse, Nexprint, OpenCentauri, or Elegoo. All trademarks belong to their respective owners.
 
+## What's new (1.24.1)
+• Creality SPARKX i7: slicer profiles, camera and spools
+• Import your own printer, filament and process profiles from OrcaSlicer
+• See when your Wi-Fi printer is offline
+• The print notification keeps updating after you close the app
+• Bed leveling switch works on Creality printers and the Snapmaker U1, which now shows the nozzle in use
+• Slicing progress no longer starts over with every part
+
 ## What's new (1.24.0)
 • Time-lapse videos: record, browse, download and share them over Wi-Fi
 • Your saved and liked models from MakerWorld, Printables, Nexprint and Cults3D in Files

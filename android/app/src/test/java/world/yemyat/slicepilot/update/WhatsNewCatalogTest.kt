@@ -41,6 +41,22 @@ class WhatsNewCatalogTest {
     }
 
     @Test
+    fun upgradeFrom1240To1241ShowsOnlyTheNewRelease() {
+        val result =
+            WhatsNewCatalog.resolve(
+                currentVersionCode = 97,
+                currentVersionName = "1.24.1-android",
+                previousVersionCode = 96,
+                previousVersionName = "1.24.0-android",
+                isUpgradedFromUntrackedVersion = false,
+            )
+        assertEquals("1.24.1", result!!.currentVersionName)
+        assertEquals(6, result.entries.size)
+        assertTrue(result.entries.all { it.versionCode == 97 && it.versionLabel == "v1.24.1" })
+        assertEquals(WhatsNewIcon.MULTI_VENDOR_PROFILES, result.entries.first().icon)
+    }
+
+    @Test
     fun upgradeFrom1230To1240ShowsOnlyTheNewRelease() {
         val result =
             WhatsNewCatalog.resolve(

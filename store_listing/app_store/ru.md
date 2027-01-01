@@ -38,11 +38,11 @@ SlicePilot — это полноценный 3D-слайсер (движок Orc
 SlicePilot — независимое приложение и не связано с Elegoo, Bambu Lab, Prusa Research, MakerBot, Snapmaker, Creality или OpenCentauri.
 
 ## What's New
-• Видео таймлапсов: записывайте, смотрите, скачивайте и отправляйте их по Wi-Fi, если принтер это умеет
-• Сохранённые и отмеченные модели с MakerWorld, Printables, Nexprint и Cults3D теперь видны в «Файлах»
-• Сохранение исходного файла модели из «Настройки печати»
-• Принтеры с Klipper и Snapmaker U1 обновляются в реальном времени
-• Исправления: цвета катушек Snapmaker U1, катушки, введённые вручную, и подключение Centauri Carbon 2 по Wi-Fi
+• Creality SPARKX i7: профили слайсера, камера и катушки
+• Импорт своих профилей принтера, филамента и процесса из OrcaSlicer
+• Видно, когда принтер по Wi-Fi офлайн
+• Уведомления показывают, когда печать должна закончиться, а их кнопки работают и при закрытом приложении
+• Исправления: отказ Centauri Carbon 2 печатать по Wi-Fi (ошибка 1021), выравнивание стола на принтерах Creality, температура сопла Snapmaker U1, ход нарезки
 
 ## App Review Information (Notes for Apple Reviewer)
 > Testing without a physical 3D printer: open a model from Home or Files, select a printer profile, tap Slice, inspect the Metal 3D G-code preview, and save G-code.

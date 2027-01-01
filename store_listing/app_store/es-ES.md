@@ -38,11 +38,11 @@ CONTROL CLOUD Y WI-FI MULTIMARCA
 SlicePilot es una aplicación independiente sin afiliación con Elegoo, Bambu Lab, Prusa Research, MakerBot, Snapmaker, Creality ni OpenCentauri.
 
 ## What's New
-• Vídeos time-lapse: grábalos, míralos, descárgalos y compártelos por Wi-Fi, si tu impresora lo permite
-• Tus modelos guardados y favoritos de MakerWorld, Printables, Nexprint y Cults3D aparecen en Archivos
-• Guarda el archivo original del modelo desde Configuración
-• Las impresoras Klipper y la Snapmaker U1 se actualizan en directo
-• Correcciones: colores de bobinas de la Snapmaker U1, bobinas introducidas a mano y conexión Wi-Fi de la Centauri Carbon 2
+• Creality SPARKX i7: perfiles de laminado, cámara y bobinas
+• Importa tus propios perfiles de impresora, filamento y proceso de OrcaSlicer
+• Ve cuándo tu impresora Wi-Fi está sin conexión
+• Las notificaciones de impresión indican cuándo debería terminar, y sus botones funcionan con la app cerrada
+• Correcciones: impresiones por Wi-Fi rechazadas en la Centauri Carbon 2 (error 1021), nivelación de cama en impresoras Creality, temperatura de boquilla de la Snapmaker U1, progreso del laminado
 
 ## App Review Information (Notes for Apple Reviewer)
 > Testing without a physical 3D printer: open a model from Home or Files, select a printer profile, tap Slice, inspect the Metal 3D G-code preview, and save G-code.

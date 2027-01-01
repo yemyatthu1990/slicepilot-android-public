@@ -28,12 +28,14 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LayersClear
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Print
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -413,4 +416,7 @@ private fun WhatsNewIcon.toVector(): ImageVector =
         WhatsNewIcon.TIMELAPSE -> Icons.Filled.Movie
         WhatsNewIcon.SAVED_MODELS -> Icons.Filled.Bookmarks
         WhatsNewIcon.SAVE_FILE -> Icons.Filled.SaveAlt
+        WhatsNewIcon.PROFILE_IMPORT -> Icons.Filled.FileDownload
+        WhatsNewIcon.PRINTER_OFFLINE -> Icons.Filled.WifiOff
+        WhatsNewIcon.PRINT_STATUS -> Icons.Filled.NotificationsActive
     }

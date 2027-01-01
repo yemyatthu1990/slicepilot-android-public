@@ -37,6 +37,9 @@ enum class WhatsNewIcon {
     TIMELAPSE,
     SAVED_MODELS,
     SAVE_FILE,
+    PROFILE_IMPORT,
+    PRINTER_OFFLINE,
+    PRINT_STATUS,
 }
 
 data class WhatsNewEntry(
@@ -74,6 +77,54 @@ object WhatsNewCatalog {
 
     val ENTRIES: List<WhatsNewEntry> =
         listOf(
+            WhatsNewEntry(
+                versionCode = 97,
+                versionLabel = "v1.24.1",
+                titleRes = R.string.sys_wn_v97_i7_title,
+                descriptionRes = R.string.sys_wn_v97_i7_body,
+                icon = WhatsNewIcon.MULTI_VENDOR_PROFILES,
+                badgeRes = R.string.sys_wn_badge_new,
+            ),
+            WhatsNewEntry(
+                versionCode = 97,
+                versionLabel = "v1.24.1",
+                titleRes = R.string.sys_wn_v97_import_title,
+                descriptionRes = R.string.sys_wn_v97_import_body,
+                icon = WhatsNewIcon.PROFILE_IMPORT,
+                badgeRes = R.string.sys_wn_badge_new,
+            ),
+            WhatsNewEntry(
+                versionCode = 97,
+                versionLabel = "v1.24.1",
+                titleRes = R.string.sys_wn_v97_offline_title,
+                descriptionRes = R.string.sys_wn_v97_offline_body,
+                icon = WhatsNewIcon.PRINTER_OFFLINE,
+                badgeRes = R.string.sys_wn_badge_improved,
+            ),
+            WhatsNewEntry(
+                versionCode = 97,
+                versionLabel = "v1.24.1",
+                titleRes = R.string.sys_wn_v97_closed_title,
+                descriptionRes = R.string.sys_wn_v97_closed_body,
+                icon = WhatsNewIcon.PRINT_STATUS,
+                badgeRes = R.string.sys_wn_badge_fixed,
+            ),
+            WhatsNewEntry(
+                versionCode = 97,
+                versionLabel = "v1.24.1",
+                titleRes = R.string.sys_wn_v97_level_title,
+                descriptionRes = R.string.sys_wn_v97_level_body,
+                icon = WhatsNewIcon.BED_LEVELING,
+                badgeRes = R.string.sys_wn_badge_fixed,
+            ),
+            WhatsNewEntry(
+                versionCode = 97,
+                versionLabel = "v1.24.1",
+                titleRes = R.string.sys_wn_v97_progress_title,
+                descriptionRes = R.string.sys_wn_v97_progress_body,
+                icon = WhatsNewIcon.FIXES,
+                badgeRes = R.string.sys_wn_badge_fixed,
+            ),
             WhatsNewEntry(
                 versionCode = 96,
                 versionLabel = "v1.24.0",

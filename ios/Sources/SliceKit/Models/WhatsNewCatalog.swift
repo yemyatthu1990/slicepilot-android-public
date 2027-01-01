@@ -32,6 +32,55 @@ public enum WhatsNewCatalog {
     /// Newest first.
     public static let entries: [WhatsNewEntry] = [
         WhatsNewEntry(
+            version: "1.24.1",
+            title: String(localized: "Creality SPARKX i7"),
+            description: String(localized: "The SPARKX i7 now has its own slicer profiles for all four nozzle sizes, picked by themselves when you connect it over Wi-Fi. Its camera and the spools in its filament unit show up in the app too."),
+            symbol: "printer",
+            badge: String(localized: "NEW")
+        ),
+        WhatsNewEntry(
+            version: "1.24.1",
+            title: String(localized: "Import OrcaSlicer Profiles"),
+            description: String(localized: "Bring your own printer, filament and process profiles from OrcaSlicer. In Print setup, open the printer list and tap Import OrcaSlicer profiles. It takes .json files and the bundles OrcaSlicer exports."),
+            symbol: "tray.and.arrow.down",
+            badge: String(localized: "NEW")
+        ),
+        WhatsNewEntry(
+            version: "1.24.1",
+            title: String(localized: "See When Your Printer Is Offline"),
+            description: String(localized: "If a Wi-Fi printer can't be reached, the app now says so instead of showing its last values. The notice goes away by itself when the printer answers again."),
+            symbol: "wifi.slash",
+            badge: String(localized: "IMPROVED")
+        ),
+        WhatsNewEntry(
+            version: "1.24.1",
+            title: String(localized: "Print Notifications"),
+            description: String(localized: "When you leave the app, the notification now tells you when the print should be done, not an old percentage. Its buttons work with the app closed, and you also hear about a finished print while the app is open."),
+            symbol: "bell.badge",
+            badge: String(localized: "FIXED")
+        ),
+        WhatsNewEntry(
+            version: "1.24.1",
+            title: String(localized: "Centauri Carbon 2 Accepts More Files"),
+            description: String(localized: "Printing over Wi-Fi no longer fails with error 1021 when the file name has letters like ü or ’ or Chinese characters, or when the upload was interrupted."),
+            symbol: "paperplane",
+            badge: String(localized: "FIXED")
+        ),
+        WhatsNewEntry(
+            version: "1.24.1",
+            title: String(localized: "Bed Leveling and Nozzle Temperature"),
+            description: String(localized: "The bed leveling switch now works on Creality printers, and the Snapmaker U1 shows the temperature of the nozzle in use, not always the first one."),
+            symbol: "ruler",
+            badge: String(localized: "FIXED")
+        ),
+        WhatsNewEntry(
+            version: "1.24.1",
+            title: String(localized: "Slicing Progress"),
+            description: String(localized: "On plates with several parts, the progress no longer starts over with every part. The percentage only goes up."),
+            symbol: "gauge.with.dots.needle.67percent",
+            badge: String(localized: "FIXED")
+        ),
+        WhatsNewEntry(
             version: "1.24.0",
             title: String(localized: "Time-lapse Videos"),
             description: String(localized: "Turn on Time-lapse before you print and your printer records a video. Browse, download and share the videos from the Printer tab or Files > Media. It works over Wi-Fi only, and some printers can record but not send their videos."),

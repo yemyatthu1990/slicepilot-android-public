@@ -1318,3 +1318,17 @@
 "The Snapmaker U1 now shows the colours of its spools. Spools you enter by hand no longer disappear, and stay until the printer reports a new one in that slot." = "La Snapmaker U1 ora mostra i colori delle sue bobine. Le bobine inserite a mano non spariscono più e restano finché la stampante non ne segnala una nuova in quello slot.";
 "Centauri Carbon 2 over Wi-Fi" = "Centauri Carbon 2 via Wi-Fi";
 "Status and camera now connect as soon as you switch the printer to Wi-Fi or enter its access code, without restarting the app." = "Stato e fotocamera si collegano appena passi la stampante al Wi-Fi o inserisci il suo codice di accesso, senza riavviare l'app.";
+"Creality SPARKX i7" = "Creality SPARKX i7";
+"The SPARKX i7 now has its own slicer profiles for all four nozzle sizes, picked by themselves when you connect it over Wi-Fi. Its camera and the spools in its filament unit show up in the app too." = "La SPARKX i7 ora ha i suoi profili di slicing per tutte e quattro le misure di ugello, scelti da soli quando la colleghi via Wi-Fi. Nell'app vedi anche la sua fotocamera e le bobine dell'unità filamenti.";
+"Import OrcaSlicer Profiles" = "Importa profili OrcaSlicer";
+"Bring your own printer, filament and process profiles from OrcaSlicer. In Print setup, open the printer list and tap Import OrcaSlicer profiles. It takes .json files and the bundles OrcaSlicer exports." = "Usa i tuoi profili di stampante, filamento e processo di OrcaSlicer. In Setup stampa, apri l'elenco delle stampanti e tocca Importa profili OrcaSlicer. Accetta file .json e i pacchetti esportati da OrcaSlicer.";
+"See When Your Printer Is Offline" = "Vedi quando la stampante è offline";
+"If a Wi-Fi printer can't be reached, the app now says so instead of showing its last values. The notice goes away by itself when the printer answers again." = "Se una stampante Wi-Fi non è raggiungibile, ora l'app lo dice invece di mostrare gli ultimi valori. L'avviso sparisce da solo quando la stampante risponde di nuovo.";
+"Print Notifications" = "Notifiche di stampa";
+"When you leave the app, the notification now tells you when the print should be done, not an old percentage. Its buttons work with the app closed, and you also hear about a finished print while the app is open." = "Quando esci dall'app, la notifica ora indica quando dovrebbe finire la stampa, non una vecchia percentuale. I suoi pulsanti funzionano ad app chiusa, e la fine di una stampa viene segnalata anche ad app aperta.";
+"Centauri Carbon 2 Accepts More Files" = "Centauri Carbon 2: file rifiutati";
+"Printing over Wi-Fi no longer fails with error 1021 when the file name has letters like ü or ’ or Chinese characters, or when the upload was interrupted." = "La stampa via Wi-Fi non fallisce più con l'errore 1021 quando il nome del file contiene caratteri come ü, ’ o cinesi, o quando l'invio è stato interrotto.";
+"Bed Leveling and Nozzle Temperature" = "Livellamento e temperatura ugello";
+"The bed leveling switch now works on Creality printers, and the Snapmaker U1 shows the temperature of the nozzle in use, not always the first one." = "L'interruttore del livellamento del piatto ora funziona con le stampanti Creality, e la Snapmaker U1 mostra la temperatura dell'ugello in uso, non sempre quella del primo.";
+"Slicing Progress" = "Avanzamento dello slicing";
+"On plates with several parts, the progress no longer starts over with every part. The percentage only goes up." = "Sui piatti con più parti, l'avanzamento non riparte più a ogni parte. La percentuale può solo salire.";
