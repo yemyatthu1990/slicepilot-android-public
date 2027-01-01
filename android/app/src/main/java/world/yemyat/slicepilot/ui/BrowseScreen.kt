@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1696,7 +1698,7 @@ private fun DownloadPickerDialog(
                                     Text(
                                         file.name,
                                         fontSize = 14.sp,
-                                        maxLines = 2,
+                                        maxLines = 3,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     val size = file.sizeBytes?.let(::fileSize)
@@ -1745,16 +1747,10 @@ private fun DownloadPickerDialog(
                                         )
                                     }
                                 }
-                                Icon(
-                                    Icons.Filled.Download,
-                                    stringResource(R.string.download),
-                                    tint =
-                                        if (downloadingFile == null) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    modifier = Modifier.padding(start = Space.xs, end = Space.sm),
+                                DownloadPill(
+                                    progress = progress.takeIf { isDownloading },
+                                    enabled = downloadingFile == null,
+                                    modifier = Modifier.padding(end = Space.sm),
                                 )
                             }
                         }
@@ -1768,6 +1764,44 @@ private fun DownloadPickerDialog(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
+            }
+        }
+    }
+}
+
+/** The download button of a file row, drawn as on the iPhone. The row around it takes the tap. */
+@Composable
+private fun DownloadPill(
+    /** The percentage while this file downloads, else null. */
+    progress: Int?,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val lit = enabled || progress != null
+    val content = if (lit) colors.onPrimary else colors.onSurface.copy(alpha = 0.38f)
+    val style = LocalTextStyle.current.copy(content, 13.sp, FontWeight.SemiBold, letterSpacing = 0.1.sp)
+    val word = stringResource(R.string.download)
+    val wordWidth = rememberTextMeasurer().measure(word, style).size.width
+    BoxWithConstraints(modifier) {
+        // The button is 52 dp wide without its word, and the file name keeps at least 100 dp. A long word
+        // ("Herunterladen") does not always fit beside that, with large text for example: then the icon stands alone.
+        val showWord = constraints.maxWidth - wordWidth >= with(LocalDensity.current) { 152.dp.toPx() }
+        Row(
+            Modifier
+                .height(40.dp)
+                .widthIn(min = 40.dp)
+                .background(if (lit) colors.primary else colors.onSurface.copy(alpha = 0.12f), CircleShape)
+                .padding(horizontal = if (showWord || progress != null) 14.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (progress != null) {
+                CircularProgressIndicator(Modifier.size(16.dp), color = content, strokeWidth = 2.dp)
+                Text("$progress%", style = style, maxLines = 1)
+            } else {
+                Icon(Icons.Filled.Download, word.takeIf { !showWord }, Modifier.size(18.dp), tint = content)
+                if (showWord) Text(word, style = style, maxLines = 1)
             }
         }
     }
