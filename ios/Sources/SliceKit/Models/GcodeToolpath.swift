@@ -293,11 +293,13 @@ public enum GcodeToolpathParser {
             let hadExtrusion = sawExtrusionInLayer
             sawExtrusionInLayer = false
             if !curSegments.isEmpty {
+                // Copies that are only as big as the layer. Sharing the arrays gives every later layer the room of the biggest
+                // one so far, and a tall print with one dense layer then used up the address space iOS gives an app.
                 layers.append(GcodeLayerToolpath(
                     index: layers.count + 1,
                     z: layerZ,
-                    segments: curSegments,
-                    travelSegments: curTravels
+                    segments: curSegments.withUnsafeBufferPointer { Array($0) },
+                    travelSegments: curTravels.withUnsafeBufferPointer { Array($0) }
                 ))
                 curSegments.removeAll(keepingCapacity: true)
                 curTravels.removeAll(keepingCapacity: true)
