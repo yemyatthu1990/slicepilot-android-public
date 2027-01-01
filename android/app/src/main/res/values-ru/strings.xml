@@ -767,6 +767,7 @@
     <string name="lan_cc1_ack_rejected_screen">Принтер отклонил команду печати — проверьте его экран (Ack 4)</string>
     <string name="lan_cc1_ack_no_response">Принтер не ответил на команду запуска</string>
     <string name="lan_cc1_ack_rejected">Принтер отклонил команду печати (Ack %1$d)</string>
+    <string name="lan_cc1_start_too_late">Приложение слишком долго было в фоновом режиме, поэтому печать не началась. Попробуйте ещё раз.</string>
     <string name="lan_any_no_printer">Ни один принтер Anycubic в режиме LAN не ответил на %1$s:%2$d. Включите режим LAN на экране принтера.</string>
     <string name="lan_any_handshake_refused">Anycubic отклонил LAN-подключение (HTTP %1$d).</string>
     <string name="lan_any_handshake_failed">Ошибка LAN-подключения к Anycubic: %1$s</string>

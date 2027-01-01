@@ -767,6 +767,7 @@
     <string name="lan_cc1_ack_rejected_screen">La impresora rechazó la orden de impresión: revisa su pantalla (Ack 4)</string>
     <string name="lan_cc1_ack_no_response">La impresora no respondió a la orden de inicio</string>
     <string name="lan_cc1_ack_rejected">La impresora rechazó la orden de impresión (Ack %1$d)</string>
+    <string name="lan_cc1_start_too_late">La app estuvo demasiado tiempo en segundo plano y la impresión no se inició. Inténtalo de nuevo.</string>
     <string name="lan_any_no_printer">Ninguna impresora Anycubic en modo LAN respondió en %1$s:%2$d. Activa el modo LAN en la pantalla de la impresora.</string>
     <string name="lan_any_handshake_refused">Anycubic rechazó el enlace LAN (HTTP %1$d).</string>
     <string name="lan_any_handshake_failed">Error en el enlace LAN con Anycubic: %1$s</string>

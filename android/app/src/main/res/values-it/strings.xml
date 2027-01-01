@@ -767,6 +767,7 @@
     <string name="lan_cc1_ack_rejected_screen">La stampante ha rifiutato il comando di stampa: controlla il display (Ack 4)</string>
     <string name="lan_cc1_ack_no_response">La stampante non ha risposto al comando di avvio</string>
     <string name="lan_cc1_ack_rejected">La stampante ha rifiutato il comando di stampa (Ack %1$d)</string>
+    <string name="lan_cc1_start_too_late">L\'app è rimasta troppo a lungo in background, quindi la stampa non è stata avviata. Riprova.</string>
     <string name="lan_any_no_printer">Nessuna stampante Anycubic in modalità LAN ha risposto su %1$s:%2$d. Attiva la modalità LAN dal display della stampante.</string>
     <string name="lan_any_handshake_refused">Handshake LAN Anycubic rifiutato (HTTP %1$d).</string>
     <string name="lan_any_handshake_failed">Handshake LAN Anycubic non riuscito: %1$s</string>

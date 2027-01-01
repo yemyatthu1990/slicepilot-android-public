@@ -767,6 +767,7 @@
     <string name="lan_cc1_ack_rejected_screen">Printer rejected the print command — check the printer screen (Ack 4)</string>
     <string name="lan_cc1_ack_no_response">The printer didn\'t respond to the start command</string>
     <string name="lan_cc1_ack_rejected">The printer rejected the print command (Ack %1$d)</string>
+    <string name="lan_cc1_start_too_late">The app was in the background too long, so the print wasn\'t started. Please try again.</string>
     <string name="lan_any_no_printer">No Anycubic LAN Mode printer answered on %1$s:%2$d. Turn on LAN Mode on the printer screen.</string>
     <string name="lan_any_handshake_refused">Anycubic LAN handshake refused (HTTP %1$d).</string>
     <string name="lan_any_handshake_failed">Anycubic LAN handshake failed: %1$s</string>

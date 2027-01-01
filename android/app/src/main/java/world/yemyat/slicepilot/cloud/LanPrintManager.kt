@@ -218,38 +218,24 @@ class LanPrintManager {
                 "duration_ms" to (System.currentTimeMillis() - uploadStartedAt),
             ),
         )
-        onStatus(AppStrings.get(R.string.cl_status_starting_print))
         val params = buildCc1StartPrintParams(gcode.name, slots, bedLeveling, timelapse)
-        var res = LanPrintMonitorCC1.oneShotCommandDetailed(
-            printer.ip, printer.serial, LanPrintMonitorCC1.CMD_START_PRINT, params,
-        )
-        // CC1 firmware occasionally needs a beat to flush/index a freshly uploaded file before
-        // accepting CMD_START_PRINT (Ack 2 = file not found); retry once after a short pause.
-        if (!res.ok && res.ack == 2) {
-            delay(600)
-            res = LanPrintMonitorCC1.oneShotCommandDetailed(
-                printer.ip, printer.serial, LanPrintMonitorCC1.CMD_START_PRINT, params,
-            )
-        }
+        val res = LanPrintMonitorCC1.startUploadedPrint(printer.ip, printer.serial, params, onStatus = onStatus)
+        val details = mapOf("transport" to "lan-cc1", "starts" to res.starts, "waited_ms" to res.waitedMs)
         return if (res.ok) {
-            EventNotifier.trackEvent(
-                "lan_cc1_print_started",
-                mapOf("transport" to "lan-cc1"),
-            )
+            EventNotifier.trackEvent("lan_cc1_print_started", details)
             CloudResult.Ok(Unit)
         } else {
-            val friendly = LanPrintMonitorCC1.friendlyStartPrintAck(res.ack)
             EventNotifier.trackError(
                 "lan_cc1_start_print_failed",
                 null,
-                mapOf(
-                    "transport" to "lan-cc1",
-                    "ack" to (res.ack ?: -1),
-                    "reason" to res.reason,
-                    "message" to friendly,
-                ),
+                details +
+                    mapOf(
+                        "ack" to (res.ack ?: -1),
+                        "reason" to res.reason,
+                        "message" to res.error,
+                    ),
             )
-            CloudResult.Err(friendly)
+            CloudResult.Err(res.error)
         }
     }
 

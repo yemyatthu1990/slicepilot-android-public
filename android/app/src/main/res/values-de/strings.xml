@@ -767,6 +767,7 @@
     <string name="lan_cc1_ack_rejected_screen">Drucker hat den Druckbefehl abgelehnt – prüfe das Druckerdisplay (Ack 4)</string>
     <string name="lan_cc1_ack_no_response">Der Drucker hat nicht auf den Startbefehl reagiert</string>
     <string name="lan_cc1_ack_rejected">Der Drucker hat den Druckbefehl abgelehnt (Ack %1$d)</string>
+    <string name="lan_cc1_start_too_late">Die App war zu lange im Hintergrund, deshalb wurde der Druck nicht gestartet. Bitte versuche es erneut.</string>
     <string name="lan_any_no_printer">Kein Anycubic-Drucker im LAN-Modus hat unter %1$s:%2$d geantwortet. Aktiviere den LAN-Modus am Druckerdisplay.</string>
     <string name="lan_any_handshake_refused">Anycubic-LAN-Handshake abgelehnt (HTTP %1$d).</string>
     <string name="lan_any_handshake_failed">Anycubic-LAN-Handshake fehlgeschlagen: %1$s</string>

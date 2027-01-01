@@ -767,6 +767,7 @@
     <string name="lan_cc1_ack_rejected_screen">L\'imprimante a refusé la commande d\'impression — vérifiez son écran (Ack 4)</string>
     <string name="lan_cc1_ack_no_response">L\'imprimante n\'a pas répondu à la commande de démarrage</string>
     <string name="lan_cc1_ack_rejected">L\'imprimante a refusé la commande d\'impression (Ack %1$d)</string>
+    <string name="lan_cc1_start_too_late">L\'app est restée trop longtemps en arrière-plan, l\'impression n\'a donc pas démarré. Veuillez réessayer.</string>
     <string name="lan_any_no_printer">Aucune imprimante Anycubic en mode LAN n\'a répondu sur %1$s:%2$d. Activez le mode LAN sur l\'écran de l\'imprimante.</string>
     <string name="lan_any_handshake_refused">Négociation LAN Anycubic refusée (HTTP %1$d).</string>
     <string name="lan_any_handshake_failed">Échec de la négociation LAN Anycubic : %1$s</string>

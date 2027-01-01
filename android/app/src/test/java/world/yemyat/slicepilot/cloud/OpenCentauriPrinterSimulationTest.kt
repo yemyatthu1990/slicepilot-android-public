@@ -6,6 +6,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import world.yemyat.slicepilot.model.GcodePreviewParser
@@ -23,6 +24,7 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /**
@@ -285,6 +287,98 @@ class OpenCentauriPrinterSimulationTest {
                 monitor.shutdown()
             }
         }
+    }
+
+    /**
+     * Starts an uploaded file on a CC1 that answers the n-th question for its status with [machine] and the n-th start
+     * with [ack]; null hangs up. Returns the result, how often it was asked, and the texts shown.
+     */
+    private fun startOnCc1(
+        machine: (Int) -> Int?,
+        ack: (Int) -> Int?,
+        now: () -> Long = { 0L },
+    ): Triple<LanPrintMonitorCC1.Companion.StartResult, Int, List<String>> {
+        val asked = AtomicInteger()
+        val started = AtomicInteger()
+        val texts = CopyOnWriteArrayList<String>()
+        SimulatedHttpWsServer(
+            onWsText = { conn, text ->
+                val cmd = JSONObject(text).getJSONObject("Data").getInt("Cmd")
+                val answer = if (cmd == LanPrintMonitorCC1.CMD_START_PRINT) ack(started.incrementAndGet()) else machine(asked.incrementAndGet())
+                if (answer == null) {
+                    conn.closeQuietly()
+                } else {
+                    val code = if (cmd == LanPrintMonitorCC1.CMD_START_PRINT) answer else 0
+                    conn.sendText("""{"Data":{"Cmd":$cmd,"Data":{"Ack":$code}},"Topic":"sdcp/response/m"}""")
+                    if (cmd == LanPrintMonitorCC1.CMD_GET_STATUS) {
+                        conn.sendText("""{"Status":{"CurrentStatus":[$answer]},"Topic":"sdcp/status/m"}""")
+                    }
+                }
+            },
+        ).use { server ->
+            val result =
+                runBlocking {
+                    LanPrintMonitorCC1.startUploadedPrint("127.0.0.1", "m", JSONObject(), server.port, pauseMs = 1, now = now) { texts.add(it) }
+                }
+            assertEquals("Every start that went out is counted", started.get(), result.starts)
+            return Triple(result, asked.get(), texts.distinct())
+        }
+    }
+
+    @Test
+    fun cc1StartWaitsUntilThePrinterHasCheckedTheFile() {
+        // Reported as machine status 8, here with the connection cut in between.
+        val (reported, asked, texts) = startOnCc1(machine = { if (it == 3) null else if (it < 6) 8 else 0 }, ack = { 0 })
+        assertTrue(reported.ok)
+        assertEquals(1, reported.starts)
+        assertEquals(6, asked)
+        assertEquals(2, texts.size)
+        assertTrue(texts[0].startsWith("Upload complete"))
+        assertTrue(texts[1].startsWith("Starting print"))
+
+        // Not reported: only the answer to a start tells.
+        val (silent, _, _) = startOnCc1(machine = { 0 }, ack = { if (it < 4) 2 else 0 })
+        assertTrue(silent.ok)
+        assertEquals(4, silent.starts)
+
+        // A check that never ends is not waited for longer than 5 minutes.
+        val clock = AtomicInteger(-60_000)
+        val (stuck, _, _) = startOnCc1(machine = { 8 }, ack = { 0 }, now = { clock.addAndGet(60_000).toLong() })
+        assertTrue(stuck.ok)
+        assertEquals(1, stuck.starts)
+        assertTrue(stuck.waitedMs in 300_000..480_000)
+    }
+
+    @Test
+    fun cc1StartIsOnlyRepeatedWhenTheFileWasNotFound() {
+        val (busy, _, _) = startOnCc1(machine = { 0 }, ack = { 1 })
+        assertEquals(1, busy.starts)
+        assertEquals(1, busy.ack)
+        assertTrue(busy.error.contains("busy"))
+
+        // No answer: it may have started all the same.
+        val (hungUp, _, _) = startOnCc1(machine = { 0 }, ack = { null })
+        assertEquals(1, hungUp.starts)
+        assertNull(hungUp.ack)
+        assertTrue(hungUp.error.contains("didn't respond"))
+
+        val (lost, _, _) = startOnCc1(machine = { 0 }, ack = { 2 })
+        assertEquals(60, lost.starts)
+        assertTrue(lost.error.contains("wasn't found"))
+    }
+
+    @Test
+    fun cc1StartIsNotSentToAPrinterThatIsGoneOrHoursLater() {
+        val (gone, asked, _) = startOnCc1(machine = { null }, ack = { 0 })
+        assertEquals(0, gone.starts)
+        assertEquals(8, asked)
+        assertTrue(gone.error.contains("didn't respond"))
+
+        val times = AtomicInteger()
+        val (late, _, _) = startOnCc1(machine = { 0 }, ack = { 0 }, now = { if (times.getAndIncrement() == 0) 0L else 600_000L })
+        assertEquals(0, late.starts)
+        assertFalse(late.ok)
+        assertTrue(late.error.contains("in the background too long"))
     }
 
     // =========================================================================

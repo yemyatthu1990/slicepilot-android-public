@@ -2,14 +2,19 @@ package world.yemyat.slicepilot.cloud
 
 import world.yemyat.slicepilot.AppStrings
 import world.yemyat.slicepilot.R
+import android.os.SystemClock
 import android.util.Log
 import world.yemyat.slicepilot.tracking.EventNotifier
+import java.io.EOFException
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -465,11 +470,21 @@ class LanPrintMonitorCC1 : PrintMonitor {
         private fun requestId(): String =
             java.util.UUID.randomUUID().toString().replace("-", "").take(16)
 
-        data class OneShotResult(
-            val ok: Boolean,
-            val ack: Int? = null,
-            val reason: String = "",
-        )
+        /** How starting a print ended: [ack] is the printer's answer (0 = started), null when none came. */
+        data class StartResult(
+            val ack: Int?,
+            val reason: String,
+            /** How often the start was sent, and the time from the upload until this result. */
+            val starts: Int,
+            val waitedMs: Long,
+        ) {
+            val ok: Boolean get() = ack == 0
+            val error: String
+                get() =
+                    if (reason == TOO_LATE) AppStrings.get(R.string.lan_cc1_start_too_late) else friendlyStartPrintAck(ack)
+        }
+
+        private const val TOO_LATE = "too_late"
 
         internal fun friendlyStartPrintAck(ack: Int?): String =
             when (ack) {
@@ -482,80 +497,141 @@ class LanPrintMonitorCC1 : PrintMonitor {
             }
 
         /**
-         * Open a short-lived SDCP WebSocket, send one command and wait for its matching Ack
-         * (used for START_PRINT after upload, where no monitor is running yet).
+         * Start the print of a file that was just uploaded. The printer checks the file first, longer for a big one,
+         * and answers a start with "file not found" (Ack 2) until that is done. So this works like ELEGOO's own slicer
+         * (ElegooLink.cpp in OrcaSlicer): on one connection, ask for the status every second while it says that a file
+         * is being checked, then send the start. Ack 2 repeats this, for printers that do not report the check.
          */
-        suspend fun oneShotCommandDetailed(
+        internal suspend fun startUploadedPrint(
             ip: String,
             mainboard: String,
-            cmd: Int,
             data: JSONObject,
-            timeoutMs: Long = 12_000,
-        ): OneShotResult = withContext(Dispatchers.IO) {
-            val client = oneShotHttp
-            val ack = CompletableDeferred<OneShotResult>()
-            val reqId = requestId()
-            val listener = object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    val msg = JSONObject()
-                        .put("Id", mainboard)
-                        .put("Topic", "sdcp/request/$mainboard")
-                        .put(
-                            "Data",
-                            JSONObject()
-                                .put("Cmd", cmd)
-                                .put("Data", data)
-                                .put("RequestID", reqId)
-                                .put("MainboardID", mainboard)
-                                .put("TimeStamp", System.currentTimeMillis())
-                                .put("From", 1),
-                        )
-                    webSocket.send(msg.toString())
-                }
-
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    val json = try { JSONObject(text) } catch (_: Exception) { return }
-                    if (!json.optString("Topic").contains("/response/")) return
-                    val outerData = json.optJSONObject("Data") ?: return
-                    val respCmd = outerData.optInt("Cmd", -1)
-                    val respReqId = outerData.optString("RequestID", "")
-                    if (respReqId.isNotEmpty() && respReqId != reqId && respCmd != cmd) return
-                    if (respCmd != -1 && respCmd != cmd) return
-                    val inner = outerData.optJSONObject("Data") ?: return
-                    if (inner.has("Ack") && !ack.isCompleted) {
-                        val code = inner.optInt("Ack", -1)
-                        ack.complete(
-                            OneShotResult(
-                                ok = code == 0,
-                                ack = code,
-                                reason = if (code == 0) "ok" else "ack_$code",
-                            ),
-                        )
+            port: Int = CC1_WS_PORT,
+            pauseMs: Long = 1_000,
+            now: () -> Long = { SystemClock.elapsedRealtime() },
+            onStatus: (String) -> Unit,
+        ): StartResult {
+            val waiting = AppStrings.get(R.string.lan_status_upload_complete)
+            onStatus(waiting)
+            val uploadedAt = now()
+            var ack: Int? = 2
+            var starts = 0
+            var failures = 0
+            var link: StartLink? = null
+            fun ended(answer: Int?, reason: String) = StartResult(answer, reason, starts, now() - uploadedAt)
+            try {
+                while (ack == 2 && starts < 60) {
+                    delay(pauseMs * (1 + failures))
+                    try {
+                        val printer = link ?: StartLink(ip, port, mainboard).also { link = it }
+                        val checking = printer.isChecking()
+                        failures = 0
+                        val waited = now() - uploadedAt
+                        // The phone may have put the app to sleep for hours. By now there can be another print on the bed.
+                        if (waited >= 600_000) return ended(null, TOO_LATE)
+                        if (checking && waited < 300_000) {
+                            onStatus(waiting)
+                            continue
+                        }
+                        onStatus(AppStrings.get(R.string.cl_status_starting_print))
+                        ack = printer.start(data)
+                        starts++
+                    } catch (e: IOException) {
+                        // The start did not go out, so connect again. Half a minute is enough for a phone to get back on the Wi-Fi.
+                        link?.close()
+                        link = null
+                        if (++failures >= 8) return ended(null, "${e.javaClass.simpleName}: ${e.message.orEmpty()}")
                     }
                 }
-
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    if (!ack.isCompleted) {
-                        ack.complete(
-                            OneShotResult(
-                                ok = false,
-                                ack = null,
-                                reason = "${t.javaClass.simpleName}: ${t.message.orEmpty()}",
-                            ),
-                        )
-                    }
-                }
+                return ended(ack, if (ack == null) "no_answer" else "ack_$ack")
+            } finally {
+                link?.close()
             }
-            val webSocket = client.newWebSocket(
-                Request.Builder().url("ws://$ip:$CC1_WS_PORT/websocket").build(),
-                listener,
-            )
-            val result =
-                withTimeoutOrNull(timeoutMs) { ack.await() }
-                    ?: OneShotResult(ok = false, ack = null, reason = "timeout")
-            try { webSocket.close(1000, null) } catch (_: Exception) {}
-            result
         }
+
+        /** The connection of [startUploadedPrint]. Throws an [IOException] when it is lost before a start was sent. */
+        private class StartLink(ip: String, port: Int, private val mainboard: String) : WebSocketListener() {
+            private val opened = CompletableDeferred<Unit>()
+            private val checking = Channel<Boolean>(Channel.CONFLATED)
+            private val acks = Channel<Int>(Channel.UNLIMITED)
+            private var answered = false
+            private val socket =
+                oneShotHttp.newWebSocket(Request.Builder().url("ws://$ip:$port/websocket").build(), this)
+
+            /** Asks for the status. */
+            suspend fun isChecking(): Boolean {
+                opened.await()
+                checking.tryReceive() // an older status
+                send(CMD_GET_STATUS, JSONObject())
+                val answer = withTimeoutOrNull(10_000) { checking.receive() }
+                // A dead connection just stays silent. A new one tells whether the printer is still there.
+                if (answer == null && answered) throw SocketTimeoutException("no status")
+                answered = answer != null
+                return answer == true
+            }
+
+            /** The printer's answer, null when none came. It may have started all the same then, so do not send it again. */
+            suspend fun start(data: JSONObject): Int? {
+                send(CMD_START_PRINT, data)
+                return withTimeoutOrNull(30_000) { acks.receiveCatching().getOrNull() }
+            }
+
+            fun close() {
+                socket.close(1000, null)
+            }
+
+            private fun send(cmd: Int, data: JSONObject) {
+                val msg = JSONObject()
+                    .put("Id", mainboard)
+                    .put("Topic", "sdcp/request/$mainboard")
+                    .put(
+                        "Data",
+                        JSONObject()
+                            .put("Cmd", cmd)
+                            .put("Data", data)
+                            .put("RequestID", requestId())
+                            .put("MainboardID", mainboard)
+                            .put("TimeStamp", System.currentTimeMillis())
+                            .put("From", 1),
+                    )
+                if (!socket.send(msg.toString())) throw IOException("connection lost")
+            }
+
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                opened.complete(Unit)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val json = try { JSONObject(text) } catch (_: Exception) { return }
+                extractStatusObject(json)?.let { checking.trySend(isCheckingFile(it)) }
+                startAck(json)?.let { acks.trySend(it) }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+                lost(EOFException("closed by the printer"))
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
+                lost(t as? IOException ?: IOException(t))
+
+            private fun lost(e: IOException) {
+                opened.completeExceptionally(e)
+                checking.close(e)
+                acks.close(e)
+            }
+        }
+
+        /** The `Ack` if this message answers a start. The printer also answers other questions, and other apps. */
+        private fun startAck(json: JSONObject): Int? {
+            val reply = json.optJSONObject("Data")?.takeIf { it.optInt("Cmd", -1) == CMD_START_PRINT } ?: return null
+            return reply.optJSONObject("Data")?.takeIf { it.has("Ack") }?.optInt("Ack", -1)
+        }
+
+        /** The printer is checking an uploaded file: 8 in its machine status `CurrentStatus` (or typo `CurrenStatus`). */
+        private fun isCheckingFile(status: JSONObject): Boolean =
+            (status.optJSONArray("CurrentStatus") ?: status.optJSONArray("CurrenStatus"))
+                ?.let { states -> (0 until states.length()).any { states.optInt(it, -1) == 8 } } == true
 
         /**
          * Open a short-lived SDCP WebSocket, send one query command (e.g. `320` history list or
@@ -613,15 +689,6 @@ class LanPrintMonitorCC1 : PrintMonitor {
             try { webSocket.close(1000, null) } catch (_: Exception) {}
             result
         }
-
-        /** Backwards-compatible boolean wrapper around [oneShotCommandDetailed]. */
-        suspend fun oneShotCommand(
-            ip: String,
-            mainboard: String,
-            cmd: Int,
-            data: JSONObject,
-            timeoutMs: Long = 12_000,
-        ): Boolean = oneShotCommandDetailed(ip, mainboard, cmd, data, timeoutMs).ok
 
         /**
          * Parse SDCP `Cmd 386` video stream response (`Data.VideoUrl`), normalizing bare
