@@ -1735,7 +1735,11 @@ public final class PrinterViewModel: ObservableObject {
                     }
                 }
                 activeLanMonitor = monitor
-                watchTask = Task { _ = await monitor.start() }
+                watchTask = Task { [weak self] in
+                    if await !monitor.start(), monitor.accessCodeRejected, !Task.isCancelled {
+                        self?.cloudMessage = LanPrinterClient.accessCodeRejectedMessage
+                    }
+                }
 
             case .anycubicLan:
                 guard let ip = printer.ip, !ip.isEmpty else { return }

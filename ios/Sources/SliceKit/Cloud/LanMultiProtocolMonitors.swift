@@ -1515,8 +1515,12 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
 
     private let lock = NSLock()
     private var running = false
+    /// Goes up with every `start()` and `shutdown()`, so that what an older connection reports late is ignored.
+    private var generation = 0
     private var client: MqttWireClient?
     private var pollTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var codeRejected = false
     private var currentStatus = PrintStatus(state: .connecting)
     private var seq = 1
 
@@ -1535,11 +1539,28 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
         self.port = mqttPort
     }
 
+    /// The printer refused the access code, so it is not asked again.
+    public var accessCodeRejected: Bool { lock.withLock { codeRejected } }
+
+    /// A printer that is off, restarting or out of reach is tried again until `shutdown()` (`scheduleReconnect`
+    /// in LanPrintMonitorBambu.kt).
     public func start() async -> Bool {
         shutdown()
-        lock.withLock { running = true; currentStatus = PrintStatus(state: .connecting) }
+        let gen = lock.withLock {
+            running = true
+            codeRejected = false
+            currentStatus = PrintStatus(state: .connecting)
+            return generation
+        }
         onStatus?(PrintStatus(state: .connecting))
+        let ok = await connectOnce(gen: gen)
+        if !ok { scheduleReconnect(gen: gen) }
+        return ok
+    }
 
+    private func isCurrent(_ gen: Int) -> Bool { lock.withLock { running && generation == gen } }
+
+    private func connectOnce(gen: Int) async -> Bool {
         let mqtt = MqttWireClient(
             endpoint: .tls(host: ip, port: port),
             version: .v311,
@@ -1549,9 +1570,16 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
             keepAlive: 30
         )
         mqtt.onMessage = { [weak self] msg in
-            self?.handleReport(msg.text)
+            guard let self, self.isCurrent(gen) else { return }
+            self.handleReport(msg.text)
         }
-        lock.withLock { client = mqtt }
+        mqtt.onDisconnect = { [weak self, weak mqtt] _ in self?.connectionLost(mqtt) }
+        let wanted = lock.withLock { () -> Bool in
+            guard running, generation == gen else { return false }
+            client = mqtt
+            return true
+        }
+        guard wanted else { return false }
 
         do {
             try await mqtt.connect(timeoutSeconds: 10)
@@ -1559,21 +1587,61 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
                 if serial.isEmpty, let cn = mqtt.peerCommonName, !cn.isEmpty { serial = cn }
                 return serial
             }
-            guard !sn.isEmpty else { mqtt.disconnect(); return false }
+            guard !sn.isEmpty else { throw MqttClientError.protocolError("no serial number") }
             try await mqtt.subscribe(topics: ["device/\(sn)/report"], timeoutSeconds: 8)
-            sendPushAll()
-            let task = Task.detached(priority: .utility) { [weak self] in
+        } catch {
+            mqtt.disconnect()
+            lock.withLock {
+                if client === mqtt { client = nil }
+                if (error as? MqttClientError)?.isAuthFailure == true { codeRejected = true }
+            }
+            return false
+        }
+        // It may have dropped again already, or the printer is no longer wanted.
+        guard lock.withLock({ client === mqtt }) else { mqtt.disconnect(); return false }
+        sendPushAll()
+        let task = Task.detached(priority: .utility) { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard let self, !Task.isCancelled, self.isCurrent(gen) else { break }
+                self.sendPushAll()
+            }
+        }
+        let old = lock.withLock { () -> Task<Void, Never>? in let old = pollTask; pollTask = task; return old }
+        old?.cancel()
+        return true
+    }
+
+    private func connectionLost(_ mqtt: MqttWireClient?) {
+        let lost = lock.withLock { () -> (PrintStatus, Int)? in
+            guard running, let mqtt, client === mqtt else { return nil }
+            client = nil
+            currentStatus.live = false
+            return (currentStatus, generation)
+        }
+        guard let (stale, gen) = lost else { return }
+        onStatus?(stale)
+        scheduleReconnect(gen: gen)
+    }
+
+    private func scheduleReconnect(gen: Int) {
+        lock.withLock {
+            guard running, generation == gen, !codeRejected, reconnectTask == nil else { return }
+            reconnectTask = Task.detached(priority: .utility) { [weak self] in
+                var waits: [Double] = [3, 6, 12, 20]
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(60))
-                    guard let self, self.lock.withLock({ self.running }) else { break }
-                    self.sendPushAll()
+                    try? await Task.sleep(for: .seconds(waits.count > 1 ? waits.removeFirst() : waits[0]))
+                    guard let self, self.isCurrent(gen) else { return }
+                    _ = await self.connectOnce(gen: gen)
+                    let done = self.lock.withLock { () -> Bool in
+                        guard self.generation == gen else { return true }
+                        guard self.client != nil || self.codeRejected else { return false }
+                        self.reconnectTask = nil
+                        return true
+                    }
+                    if done { return }
                 }
             }
-            lock.withLock { pollTask = task }
-            return true
-        } catch {
-            shutdown()
-            return false
         }
     }
 
@@ -1649,13 +1717,15 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
         onStatus?(updated)
     }
     public func shutdown() {
-        let (t, c) = lock.withLock { () -> (Task<Void, Never>?, MqttWireClient?) in
+        let (tasks, c) = lock.withLock { () -> ([Task<Void, Never>?], MqttWireClient?) in
             running = false
-            let out = (pollTask, client)
-            pollTask = nil; client = nil
+            generation += 1
+            let out = ([pollTask, reconnectTask], client)
+            pollTask = nil; reconnectTask = nil; client = nil
             return out
         }
-        t?.cancel(); c?.disconnect()
+        tasks.forEach { $0?.cancel() }
+        c?.disconnect()
     }
 
     public static func parseAmsFilament(_ pr: [String: Any]) -> FilamentInfo? {
