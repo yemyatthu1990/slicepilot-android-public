@@ -731,29 +731,31 @@ struct SliceFlowView: View {
                 }
 
                 // Bed leveling toggle (`SliceScreens.kt:411`)
-                Button { vm.bedLeveling.toggle() } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "square.grid.3x3")
-                            .font(.system(size: 17))
-                            .foregroundStyle(vm.bedLeveling ? colors.primary : colors.onSurfaceVariant)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Bed leveling")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(colors.onSurface)
-                            Text(vm.bedLeveling ? "Probe bed before printing (~3 min)" : "Skip · use saved bed mesh")
-                                .font(.system(size: 11))
-                                .foregroundStyle(colors.onSurfaceVariant)
+                if setup.printerVM.selectedPrinter?.levelsBedFromApp != false {
+                    Button { vm.bedLeveling.toggle() } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "square.grid.3x3")
+                                .font(.system(size: 17))
+                                .foregroundStyle(vm.bedLeveling ? colors.primary : colors.onSurfaceVariant)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Bed leveling")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(colors.onSurface)
+                                Text(vm.bedLeveling ? "Probe bed before printing (~3 min)" : "Skip · use saved bed mesh")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(colors.onSurfaceVariant)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            Toggle("", isOn: $vm.bedLeveling)
+                                .labelsHidden()
+                                .allowsHitTesting(false)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        Toggle("", isOn: $vm.bedLeveling)
-                            .labelsHidden()
-                            .allowsHitTesting(false)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(colors.surfaceVariant.opacity(0.45), in: RoundedRectangle(cornerRadius: 12, style: .circular))
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(colors.surfaceVariant.opacity(0.45), in: RoundedRectangle(cornerRadius: 12, style: .circular))
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
 
                 if setup.printerVM.timelapseCapabilities.canRecord {
                     Button { setup.printerVM.timelapseRecording.toggle() } label: {

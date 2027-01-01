@@ -633,10 +633,13 @@ fun PrintSetupScreen(vm: AppViewModel) {
             Column(verticalArrangement = Arrangement.spacedBy(Space.md)) {
                 val isMultiColourModel = modelFilamentInfo?.isMultiColour == true
                 if (isMultiColourModel && amsCapable) {
+                    // Only Bambu Lab calls its spool changer AMS.
+                    val multiColour =
+                        if (config.printer.orEmpty().startsWith("Bambu Lab")) R.string.ps_multi_colour_ams else R.string.ps_multi_colour
                     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                         BrandSectionLabel(stringResource(R.string.ps_colour_mode))
                         SegmentedControl(
-                            options = listOf(stringResource(R.string.ps_multi_colour_ams), stringResource(R.string.ps_single_colour)),
+                            options = listOf(stringResource(multiColour), stringResource(R.string.ps_single_colour)),
                             selectedIndex = if (multiColourEnabled) 0 else 1,
                             onSelect = { vm.setMultiColourEnabled(it == 0) },
                         )

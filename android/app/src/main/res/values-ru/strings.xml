@@ -824,6 +824,7 @@
     <string name="ps_reading_model_pct">Чтение модели… %1$d%%</string>
     <string name="ps_model_vs_max_size">Модель %1$d×%2$d×%3$d мм · Макс. %4$d×%5$d×%6$d мм</string>
     <string name="ps_colour_mode">Режим цвета</string>
+    <string name="ps_multi_colour">Многоцветная</string>
     <string name="ps_multi_colour_ams">Многоцветная (AMS)</string>
     <string name="ps_single_colour">Одноцветная</string>
     <string name="ps_single_colour_printer">Одноцветный принтер</string>

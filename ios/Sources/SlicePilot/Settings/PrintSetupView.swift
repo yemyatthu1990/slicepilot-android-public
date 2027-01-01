@@ -774,10 +774,12 @@ struct PrintSetupView: View {
         return BrandCard {
             VStack(alignment: .leading, spacing: Space.md) {
                 if isMultiColourModel && amsCapable {
+                    // Only Bambu Lab calls its spool changer AMS.
+                    let isBambu = (vm.config.printer ?? "").hasPrefix("Bambu Lab")
                     VStack(alignment: .leading, spacing: Space.xs) {
                         BrandSectionLabel(text: String(localized: "Colour mode"))
                         SegmentedControl(
-                            options: [String(localized: "Multi-colour (AMS)"), String(localized: "Single colour")],
+                            options: [isBambu ? String(localized: "Multi-colour (AMS)") : String(localized: "Multi-colour"), String(localized: "Single colour")],
                             selectedIndex: vm.multiColourEnabled ? 0 : 1,
                             onSelect: { vm.setMultiColourEnabled($0 == 0) }
                         )

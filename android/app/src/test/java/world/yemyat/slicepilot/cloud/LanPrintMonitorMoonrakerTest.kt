@@ -697,5 +697,6 @@ class LanPrintMonitorMoonrakerTest {
         assertTrue(printer("Snapmaker U1", PrinterProtocol.MOONRAKER).levelsBedFromApp)
         assertFalse(printer("Klipper", PrinterProtocol.MOONRAKER).levelsBedFromApp)
         assertTrue(printer("Centauri Carbon 2", PrinterProtocol.CC2_MQTT).levelsBedFromApp)
+        assertTrue(printer("SPARKX i7", PrinterProtocol.CREALITY_WS).levelsBedFromApp)
     }
 }

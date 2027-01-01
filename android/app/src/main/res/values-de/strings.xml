@@ -824,6 +824,7 @@
     <string name="ps_reading_model_pct">Modell wird gelesen… %1$d %%</string>
     <string name="ps_model_vs_max_size">Modell %1$d×%2$d×%3$d mm · Max. %4$d×%5$d×%6$d mm</string>
     <string name="ps_colour_mode">Farbmodus</string>
+    <string name="ps_multi_colour">Mehrfarbig</string>
     <string name="ps_multi_colour_ams">Mehrfarbig (AMS)</string>
     <string name="ps_single_colour">Einfarbig</string>
     <string name="ps_single_colour_printer">Einfarbiger Drucker</string>

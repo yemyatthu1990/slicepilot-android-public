@@ -90,6 +90,12 @@ public struct ConnectedPrinter: Hashable, Identifiable, Sendable {
         isLocal ? lanProtocol : nil
     }
 
+    /// Klipper printers level the bed from the commands in the G-code; only the Snapmaker U1 among them is told
+    /// before the print (Kotlin `DiscoveredPrinter.levelsBedFromApp`).
+    public var levelsBedFromApp: Bool {
+        localProtocol != .moonraker || model.localizedCaseInsensitiveContains("Snapmaker U1")
+    }
+
     /// Telemetry label for how a print reaches this printer, e.g. `lan:CC2_MQTT` or `cloud:ELEGOO`.
     public var transportLabel: String {
         if let proto = localProtocol { return "lan:\(proto.rawValue)" }
