@@ -2085,7 +2085,7 @@ public enum LanPrinterClient {
         var unreachable = 0
         while ack == 2, starts < 60 {
             monitor?.refreshStatus()
-            try await Task.sleep(for: .seconds(1))
+            try await Task.sleep(for: .seconds(1 + unreachable))
             let waited = uploaded.duration(to: .now)
             // iOS may have suspended the app for hours. A print must not start that late, there may be another one on the bed.
             guard waited < .seconds(600) else {
@@ -2099,8 +2099,9 @@ public enum LanPrinterClient {
             onStatus?(String(localized: "Starting print…"))
             do {
                 ack = try await CC1LanMonitor.startPrint(ip: ip, mainboard: serial, data: params, port: wsPort)
-            } catch where unreachable < 10 && !Task.isCancelled {
-                // It did not get to the printer, so it can be sent again.
+                unreachable = 0
+            } catch where unreachable < 7 && !Task.isCancelled {
+                // It did not get to the printer, so it can be sent again. Half a minute is enough to get back on the Wi-Fi.
                 unreachable += 1
             }
         }
