@@ -280,12 +280,13 @@ enum class ModelSource(
 
 /**
  * Searches model repositories (MakerWorld, Printables, Thingiverse, Nexprint, PrintPal) through their web APIs
- * and downloads STL/3MF files into the app cache, feeding the existing
+ * and downloads STL/3MF files into the work folder, feeding the existing
  * "open model" pipeline.
  */
 class ModelBrowser(
     private val prefs: SharedPreferences,
     private val cacheDir: File,
+    private val work: WorkFolder,
     private val cloudTokenProvider: () -> String? = { null },
     val favorites: FavoritesStore,
     /** Hosts the unseen web view Cults3D is read through (see [CultsWeb]). */
@@ -320,7 +321,7 @@ class ModelBrowser(
         private set
 
     /** MakerWorld parametric-model customization (see [MakerworldCustomizer]). */
-    val customizer = MakerworldCustomizer(prefs, cacheDir)
+    val customizer = MakerworldCustomizer(prefs, work.dir)
 
     // Results cache keyed by "source|query", so re-visiting a tab is instant.
     private val resultsCache = HashMap<String, List<ModelListing>>()
@@ -1032,7 +1033,11 @@ class ModelBrowser(
         val archive =
             cached ?: run {
                 val offered = onCults { it.freeDownload(slug) }.copy(name = "cults-$slug.zip")
-                File(withContext(Dispatchers.IO) { downloadToCache(offered) }).also { cultsArchive = slug to it }
+                val old = cultsArchive
+                File(withContext(Dispatchers.IO) { downloadFile(offered) }).also {
+                    cultsArchive = slug to it
+                    if (old != null && old.second != it) old.second.delete()
+                }
             }
         return withContext(Dispatchers.IO) { extractFromModelZip(archive.path, file.name, only) }
     }
@@ -1042,9 +1047,14 @@ class ModelBrowser(
             fetchFromCults(file)
         } else {
             withContext(Dispatchers.IO) {
-                if (file.webUserAgent != null) unwrapModelZip(downloadToCache(file)) else fetchFromSite(file)
+                if (file.webUserAgent != null) fetchFromWebPage(file) else fetchFromSite(file)
             }
         }
+
+    private fun fetchFromWebPage(file: ModelFile): String {
+        val got = downloadFile(file)
+        return unwrapModelZip(got).also { if (it != got) File(got).delete() }
+    }
 
     /**
      * Downloads [file] and returns the model in it. Sites pack several files into one ZIP, and PrintPal
@@ -1055,7 +1065,7 @@ class ModelBrowser(
         siteArchive?.takeIf { picked != null && it.first == origin && it.second.isFile }?.let {
             return extractZipEntry(it.second, picked!!, file.name).path
         }
-        val got = File(downloadToCache(file.copy(url = origin)))
+        val got = File(downloadFile(file.copy(url = origin)))
         val models = modelsInZip(got, file) ?: return got.path
         // Out of the way first: a file inside may have the very name the ZIP was saved under.
         val archive = File(got.parentFile, "site-models.zip")
@@ -1576,6 +1586,7 @@ class ModelBrowser(
                 // A ZIP is already unpacked here, so the kept copy is named after what is in it.
                 val name = File(path).name
                 val entry = favorites.add(File(path), name, detail.listing.source, key, detail.listing.id)
+                File(path).delete()
                 favorites.setThumb(entry, detail.listing.thumbnailUrl ?: detail.images.firstOrNull())
                 android.util.Log.i("ModelBrowser", "favorited ${file.name} (${entry.path})")
                 _state.update { it.copy(favoritingFile = null) }
@@ -1725,8 +1736,8 @@ class ModelBrowser(
         return file.url
     }
 
-    private fun downloadToCache(file: ModelFile): String {
-        val dir = File(cacheDir, "downloads").apply { mkdirs() }
+    private fun downloadFile(file: ModelFile): String {
+        val dir = File(work.dir, "downloads").apply { mkdirs() }
         val safeName = file.name.replace(Regex("[/\\\\:*?\"<>|\\x00-\\x1F]"), "_")
         val target = File(dir, safeName)
         val url = resolveUrl(file)

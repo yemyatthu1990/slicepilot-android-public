@@ -39,21 +39,16 @@ internal object InternalIntentAuth {
     }
 
     /**
-     * Confines an internal file path extra to SlicePilot's own [cacheDir] or [filesDir].
+     * Confines an internal file path extra to SlicePilot's own folders, [roots].
      * Returns the canonical absolute path if inside app-owned storage, or null otherwise.
      */
     fun sanitizeAppPath(
         rawPath: String?,
-        cacheDir: File,
-        filesDir: File,
+        vararg roots: File,
     ): String? {
         if (rawPath.isNullOrBlank()) return null
         val canonicalFile = runCatching { File(rawPath).canonicalFile }.getOrNull() ?: return null
-        val allowedRoots =
-            listOfNotNull(
-                runCatching { cacheDir.canonicalFile }.getOrNull(),
-                runCatching { filesDir.canonicalFile }.getOrNull(),
-            )
+        val allowedRoots = roots.mapNotNull { runCatching { it.canonicalFile }.getOrNull() }
         return if (allowedRoots.any { isStrictlyUnder(canonicalFile, it) }) {
             canonicalFile.path
         } else {

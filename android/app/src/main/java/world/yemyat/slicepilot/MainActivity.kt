@@ -49,6 +49,7 @@ import kotlinx.coroutines.withContext
 import world.yemyat.slicepilot.cloud.CloudRemoteConfig
 import world.yemyat.slicepilot.cloud.ElegooCloudClient
 import world.yemyat.slicepilot.model.ModelParser
+import world.yemyat.slicepilot.repo.WorkFolder
 import world.yemyat.slicepilot.tracking.EventNotifier
 import world.yemyat.slicepilot.tracking.TrackingBootstrap
 import world.yemyat.slicepilot.ui.*
@@ -69,6 +70,7 @@ class MainActivity : ComponentActivity() {
         viewModelFactory { initializer { AppStateHolder(PrintForegroundService.printSession, MainScope()) } }
     }
     private lateinit var inAppUpdate: InAppUpdateCoordinator
+    private val work by lazy { WorkFolder.of(applicationContext) }
 
     /** True once the slicer engine is loaded and [vm] exists; the start screen shows until then. */
     private var isOpen by mutableStateOf(false)
@@ -169,26 +171,8 @@ class MainActivity : ComponentActivity() {
                 prefs.getBoolean("pending_device_status", false).also {
                     if (it) prefs.edit().remove("pending_device_status").apply()
                 }
-        val initialGcodePath =
-            if (openPreview) {
-                InternalIntentAuth.sanitizeAppPath(
-                    intent?.getStringExtra("gcode_path"),
-                    appContext.cacheDir,
-                    appContext.filesDir,
-                )
-            } else {
-                null
-            }
-        val initialModelPath =
-            if (openPreview) {
-                InternalIntentAuth.sanitizeAppPath(
-                    intent?.getStringExtra("model_path"),
-                    appContext.cacheDir,
-                    appContext.filesDir,
-                )
-            } else {
-                null
-            }
+        val initialGcodePath = if (openPreview) ownFile(intent, "gcode_path") else null
+        val initialModelPath = if (openPreview) ownFile(intent, "model_path") else null
         // Reopening the app from Recents delivers its first intent again: an old "Stop" must not hit
         // whatever is printing by then.
         val fromRecents =
@@ -206,6 +190,7 @@ class MainActivity : ComponentActivity() {
                     AppViewModel(
                         cloud = cloud,
                         cacheDir = appContext.cacheDir,
+                        work = work,
                         prefs = prefs,
                         context = appContext,
                         initialOpenPreviewGcodePath = initialGcodePath,
@@ -271,19 +256,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         if (InternalIntentAuth.isAuthorized(intent)) {
             if (intent.getBooleanExtra("open_preview", false)) {
-                val safeGcodePath =
-                    InternalIntentAuth.sanitizeAppPath(
-                        intent.getStringExtra("gcode_path"),
-                        applicationContext.cacheDir,
-                        applicationContext.filesDir,
-                    )
-                val safeModelPath =
-                    InternalIntentAuth.sanitizeAppPath(
-                        intent.getStringExtra("model_path"),
-                        applicationContext.cacheDir,
-                        applicationContext.filesDir,
-                    )
-                if (!vm.openPreviewFromPaths(safeGcodePath, safeModelPath)) {
+                if (!vm.openPreviewFromPaths(ownFile(intent, "gcode_path"), ownFile(intent, "model_path"))) {
                     vm.openPreviewIfReady()
                 }
             }
@@ -372,13 +345,7 @@ class MainActivity : ComponentActivity() {
         val rawPath =
             when {
                 openPreview -> null
-                internalAuthorized -> {
-                    InternalIntentAuth.sanitizeAppPath(
-                        intent.getStringExtra("model_path"),
-                        applicationContext.cacheDir,
-                        applicationContext.filesDir,
-                    )
-                }
+                internalAuthorized -> ownFile(intent, "model_path")
                 BuildConfig.DEBUG -> intent.getStringExtra("model_path") ?: intent.getStringExtra("model")
                 else -> null
             }
@@ -422,10 +389,9 @@ class MainActivity : ComponentActivity() {
             }
 
         if (uri != null && (uri.scheme == "content" || uri.scheme == "file")) {
-            val appCtx = applicationContext
             lifecycleScope.launch(Dispatchers.IO) {
                 try {
-                    val f = copyToCache(appCtx, uri)
+                    val f = copyIn(uri, File(work.dir, "picked"))
                     vm.requestLoadModel(f.absolutePath)
                 } catch (e: Exception) {
                     android.util.Log.e("MainActivity", "Failed to load model from uri: $uri", e)
@@ -503,6 +469,7 @@ class MainActivity : ComponentActivity() {
                 world.yemyat.slicepilot.repo.ModelBrowser(
                     prefs = applicationContext.getSharedPreferences("slicer_prefs", Context.MODE_PRIVATE),
                     cacheDir = applicationContext.cacheDir,
+                    work = work,
                     cloudTokenProvider = { cloud.auth.accessToken.takeIf { cloud.auth.isLoggedIn } },
                     favorites = favorites,
                     appContext = applicationContext,
@@ -558,12 +525,7 @@ class MainActivity : ComponentActivity() {
                         }
                         try {
                             // Two folders can both have a "cube.stl".
-                            val folder = if (uris.size == 1) cacheDir else File(cacheDir, "picked/$index")
-                            picked +=
-                                withContext(Dispatchers.IO) {
-                                    folder.mkdirs()
-                                    copyToCache(this@MainActivity, uri, folder).absolutePath
-                                }
+                            picked += withContext(Dispatchers.IO) { copyIn(uri, File(work.dir, "picked/$index")).absolutePath }
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -1107,16 +1069,23 @@ class MainActivity : ComponentActivity() {
     private fun isExternalUriAccessError(e: Throwable): Boolean =
         e is SecurityException || e is java.io.FileNotFoundException
 
-    private fun copyToCache(
-        context: Context,
+    /** The path in [extra] of [intent], if it leads to one of the app's own files. */
+    private fun ownFile(
+        intent: android.content.Intent?,
+        extra: String,
+    ): String? = InternalIntentAuth.sanitizeAppPath(intent?.getStringExtra(extra), cacheDir, filesDir, work.dir)
+
+    /** Copies the model at [uri] into [folder], under a name that says what is in it. */
+    private fun copyIn(
         uri: Uri,
-        folder: File = context.cacheDir,
+        folder: File,
     ): File {
-        val rawName = runCatching { queryName(context, uri) }.getOrNull() ?: uri.lastPathSegment ?: "model"
+        val rawName = runCatching { queryName(this, uri) }.getOrNull() ?: uri.lastPathSegment ?: "model"
         val safeName = sanitizeName(rawName)
+        folder.mkdirs()
         val temp = File(folder, "temp_${System.currentTimeMillis()}_$safeName")
         try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
+            contentResolver.openInputStream(uri)?.use { input ->
                 temp.outputStream().use { input.copyTo(it) }
             } ?: throw java.io.FileNotFoundException("Cannot open $uri")
 
@@ -1154,11 +1123,11 @@ class MainActivity : ComponentActivity() {
 
     /**
      * If [zipFile] is a plain ZIP archive (no `.model` entry) that contains a `.3mf` or `.stl`
-     * file inside, extract that inner model into [cacheDir] and return it; otherwise return null.
+     * file inside, extract that inner model into [folder] and return it; otherwise return null.
      */
     private fun extractWrappedModelIfNeeded(
         zipFile: File,
-        cacheDir: File,
+        folder: File,
     ): File? =
         try {
             java.util.zip.ZipFile(zipFile).use { zip ->
@@ -1171,7 +1140,7 @@ class MainActivity : ComponentActivity() {
                         ?: entries.firstOrNull { it.name.endsWith(".stl", ignoreCase = true) && !it.name.contains("__MACOSX") }
                         ?: return null
                 val outName = sanitizeName(inner.name)
-                val out = File(cacheDir, outName)
+                val out = File(folder, outName)
                 if (out.exists()) out.delete()
                 zip.getInputStream(inner).use { input ->
                     out.outputStream().use { input.copyTo(it) }

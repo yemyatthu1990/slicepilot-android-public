@@ -38,7 +38,7 @@ import kotlin.math.sqrt
  */
 class MakerworldCustomizer(
     private val prefs: SharedPreferences,
-    private val cacheDir: File,
+    private val folder: File,
 ) {
     private val token: String
         get() = world.yemyat.slicepilot.cloud.auth.SecureTokenStore.getString(prefs, "bambu_token").orEmpty()
@@ -432,7 +432,7 @@ class MakerworldCustomizer(
         val unikey = info.unikey
         val isProtected = info.isProtected
         runCatching {
-            File(File(cacheDir, "downloads"), "scad_debug.scad").apply { parentFile?.mkdirs() }.writeText(scad)
+            File(File(folder, "downloads"), "scad_debug.scad").apply { parentFile?.mkdirs() }.writeText(scad)
         }
         val makeId = makeIdFor(info)
         Log.i(TAG, "make for ${unikey.take(8)}: ${makeId ?: "unknown"}")
@@ -613,7 +613,7 @@ class MakerworldCustomizer(
             job.mtlUrl?.let { mtl ->
                 runCatching { downloadBytes(mtl).toString(Charsets.UTF_8) }.getOrNull()
             }
-        return writeNormalizedMesh(raw, progressName, cacheDir, mtlText)
+        return writeNormalizedMesh(raw, progressName, folder, mtlText)
     }
 
     /**
@@ -625,7 +625,7 @@ class MakerworldCustomizer(
         suggestedName: String,
     ): File {
         val raw = downloadBytes(url)
-        return writeNormalizedMesh(raw, suggestedName, cacheDir, mtlText = null)
+        return writeNormalizedMesh(raw, suggestedName, folder, mtlText = null)
     }
 
     private fun downloadBytes(url: String): ByteArray {
@@ -747,7 +747,7 @@ class MakerworldCustomizer(
         internal fun writeNormalizedMesh(
             raw: ByteArray,
             suggestedName: String,
-            cacheDir: File,
+            folder: File,
             mtlText: String? = null,
         ): File {
             val isZip =
@@ -790,7 +790,7 @@ class MakerworldCustomizer(
                 }
             }
 
-            return File(File(cacheDir, "downloads"), "$baseName.$ext").apply {
+            return File(File(folder, "downloads"), "$baseName.$ext").apply {
                 parentFile?.mkdirs()
                 writeBytes(payload)
             }

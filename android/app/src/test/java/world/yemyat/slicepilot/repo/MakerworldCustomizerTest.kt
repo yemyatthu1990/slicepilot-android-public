@@ -253,7 +253,7 @@ class MakerworldCustomizerTest {
                 MakerworldCustomizer.writeNormalizedMesh(
                     raw = obj.toByteArray(Charsets.UTF_8),
                     suggestedName = "custom_3049453.stl",
-                    cacheDir = tmpDir,
+                    folder = tmpDir,
                     mtlText = mtl,
                 )
             assertEquals("3mf", out.extension)

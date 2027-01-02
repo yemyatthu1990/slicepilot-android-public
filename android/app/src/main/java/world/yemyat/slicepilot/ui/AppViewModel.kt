@@ -89,6 +89,7 @@ import world.yemyat.slicepilot.repo.FileSpool
 import world.yemyat.slicepilot.repo.GcodeHistoryEntry
 import world.yemyat.slicepilot.repo.GcodeHistoryStore
 import world.yemyat.slicepilot.repo.OrcaCloud
+import world.yemyat.slicepilot.repo.WorkFolder
 import world.yemyat.slicepilot.tracking.EventNotifier
 import java.io.File
 import java.io.IOException
@@ -108,6 +109,7 @@ private const val MAX_PLATE_TITLE = 60
 class AppViewModel(
     private val cloud: ElegooCloudClient,
     private val cacheDir: File,
+    private val work: WorkFolder,
     private val prefs: android.content.SharedPreferences,
     context: Context,
     private val initialOpenPreviewGcodePath: String? = null,
@@ -4262,9 +4264,10 @@ class AppViewModel(
             return
         }
 
-        if (File(next.modelPath).isFile) {
+        val model = work.open(next.modelPath)
+        if (model != null) {
             pendingInitialPlateIndex = next.nextPlateIndex
-            onModelPicked(next.modelPath, toPlate = false)
+            onModelPicked(model.absolutePath, toPlate = false)
         } else {
             _cloudMessage.value = AppStrings.get(R.string.vm_original_3mf_not_cached, next.nextPlateName)
             _screen.value = Screen.Home
@@ -7023,7 +7026,7 @@ class AppViewModel(
         val adding = toPlate && _plateFiles.value.isNotEmpty()
         forgetPickedTogether()
         EventNotifier.trackEvent("models_picked_together", mapOf("models" to paths.size, "left_out" to leftOut.size, "to_plate" to adding))
-        for (path in paths) asModelFile(File(path))?.let { pickedTogether += keepForPlate(it) }
+        for (path in paths) asModelFile(File(path))?.let { pickedTogether += keep(it) }
         val files = pickedTogether
         plateReport = PlateReport(paths.size + leftOut.size, notAdded = leftOut)
         when {
@@ -7106,7 +7109,9 @@ class AppViewModel(
         _amsSlotOverrides.value = emptyMap()
         _multiColourEnabled.value = amsCapablePrinter()
         _screen.value = Screen.Home
-        val file = keepForPlate(picked)
+        val file = keep(picked)
+        val replaced = loadedPaths()
+        val reading = plateJobs + listOfNotNull(loadJob)
         loadJob?.cancel()
         stopAddingModels()
         _plateFiles.value = emptyList()
@@ -7120,6 +7125,7 @@ class AppViewModel(
             ),
         )
         modelPath = file.absolutePath
+        letGo(replaced, reading)
         loadJob =
             viewModelScope.launch {
                 _modelLoading.value = true
@@ -7265,7 +7271,7 @@ class AppViewModel(
     /** Models joining or leaving the plate. They take turns, each working on what the one before left. */
     private var plateJobs = emptyList<Job>()
 
-    /** Files being read by [addModel], which nothing may overwrite either (see [keepForPlate]). */
+    /** Files being read by [addModel]. */
     private val joiningPaths = ArrayList<String>()
 
     /** How the models did that are joining the plate now. */
@@ -7302,7 +7308,7 @@ class AppViewModel(
      * brings its parts and their colours. When it can't be read the plate stays as it is.
      */
     private fun addModel(picked: File) {
-        val file = keepForPlate(picked)
+        val file = keep(picked)
         joiningPaths += file.absolutePath
         plateReport = plateReport.copy(asked = maxOf(plateReport.asked, joiningPaths.size))
         _addingToPlate.value = false
@@ -7582,27 +7588,26 @@ class AppViewModel(
         return (volume?.first ?: 256f) to (volume?.second ?: 256f)
     }
 
-    /**
-     * Where [picked] is kept while it is on the plate. Imports and downloads land under their own
-     * name in one folder each, where the next "cube.stl" takes the place of the one the slicer
-     * still has to read.
-     */
-    private fun keepForPlate(picked: File): File {
-        val path = picked.absolutePath
-        val kept = File(cacheDir, "plate")
-        if (!path.startsWith("${cacheDir.absolutePath}/") || path.startsWith("${kept.absolutePath}/") || isDemoModel(path)) return picked
-        return moveToPlateFolder(picked)
-    }
+    /** The model that is open, and the others on the plate or on their way to it. */
+    private fun loadedPaths(): List<String> = (listOfNotNull(modelPath) + _plateFiles.value.map { it.path } + joiningPaths).distinct()
 
-    private fun moveToPlateFolder(file: File): File {
-        val inUse = _plateFiles.value.map { it.path } + joiningPaths + pickedTogether.map { it.absolutePath } +
-                listOfNotNull(modelPath, _nextPlateAfterPrint.value?.modelPath)
-        val target =
-            generateSequence(0) { it + 1 }
-                .map { File(cacheDir, "plate/$it/${file.name}") }
-                .first { it.absolutePath !in inUse }
-        target.parentFile?.mkdirs()
-        return if (file.renameTo(target)) target else file
+    /** [picked] where the next file of the same name can't take its place. */
+    private fun keep(picked: File): File = if (isDemoModel(picked.absolutePath)) picked else work.keep(picked)
+
+    /**
+     * Lets go of those of [models] that are not loaded any more, once the cancelled jobs [reading] them are done. One that
+     * a slice on the shelf was cut from stays, for that slice to be opened with.
+     */
+    private fun letGo(
+        models: List<String>,
+        reading: List<Job>,
+    ) {
+        viewModelScope.launch {
+            // A slice that was just finished is still being put on the shelf, along with its model.
+            (reading + listOfNotNull(sliceFinalizeJob)).joinAll()
+            val left = (models - loadedPaths()).filterNot { isDemoModel(it) || it == _nextPlateAfterPrint.value?.modelPath }
+            work.letGo(left, wanted = gcodeHistory.entries.value.mapNotNull { it.modelPath })
+        }
     }
 
     /** Copies the model file at [path], as it was imported or downloaded, to where the user chose to save it. */
@@ -7651,7 +7656,7 @@ class AppViewModel(
     /** The library is about to delete the model at [path]. One that is on the plate moves out first and stays there. */
     fun keepWhatLibraryDeletes(path: String) {
         if (path != modelPath && _plateFiles.value.none { it.path == path }) return
-        val kept = moveToPlateFolder(File(path)).absolutePath
+        val kept = work.takeOver(File(path)).absolutePath
         if (modelPath == path) modelPath = kept
         _plateFiles.value = _plateFiles.value.map { if (it.path == path) it.copy(path = kept) else it }
     }
@@ -7671,7 +7676,7 @@ class AppViewModel(
         demoModelLoading = true
         viewModelScope.launch {
             try {
-                val file = File(cacheDir, DEMO_MODEL_FILE)
+                val file = File(work.dir, DEMO_MODEL_FILE)
                 if (!file.exists() || file.length() == 0L) {
                     withContext(Dispatchers.IO) {
                         context.assets.open(DEMO_MODEL_ASSET).use { input ->
@@ -7692,13 +7697,14 @@ class AppViewModel(
 
     /**
      * Forget the working model, and whatever else is on the plate. With [discardFiles] the imported
-     * copies (and any g-code cut from them) are deleted too, which is what "discard" has to mean:
-     * the cache used to keep every file the app ever opened, because nothing else ever removed one. Files the library owns
-     * ([world.yemyat.slicepilot.repo.FavoritesStore] adopts them instead of copying) and the
-     * demo cube stay on disk.
+     * copies (and any g-code cut from them) are deleted, which is what "discard" has to mean; else
+     * those stay that past slices were cut from. Files the library owns
+     * ([world.yemyat.slicepilot.repo.FavoritesStore] adopts them instead of copying) and the demo
+     * cube stay on disk.
      */
     fun clearModel(discardFiles: Boolean = false) {
-        val models = (listOfNotNull(modelPath) + _plateFiles.value.map { it.path } + joiningPaths).distinct()
+        val models = loadedPaths()
+        val reading = plateJobs + listOfNotNull(loadJob)
         val gcode = gcodePath
         forgetPickedTogether()
         stopLoadingModel()
@@ -7728,14 +7734,16 @@ class AppViewModel(
             gcode
                 ?.takeUnless { gcodeHistory.owns(it) }
                 ?.let { runCatching { File(it).delete() } }
+        } else {
+            letGo(models, reading)
         }
         if (_demoMode.value) ensureDemoModel()
     }
 
     /** The app's own sample model, regenerated from assets whenever it is missing. */
-    private fun isDemoModel(path: String): Boolean = path == File(cacheDir, DEMO_MODEL_FILE).absolutePath
+    private fun isDemoModel(path: String): Boolean = path == File(work.dir, DEMO_MODEL_FILE).absolutePath
 
-    /** True for a model the Files library keeps in private storage rather than the cache. */
+    /** True for a model the Files library keeps. */
     private fun ownedByLibrary(path: String): Boolean = File(path).absolutePath.startsWith(File(context.filesDir, "favorites").absolutePath)
 
     /** Goes back to the user's own settings and puts those of the open project, if it has any, on top. They leave with it. */
@@ -7891,7 +7899,7 @@ class AppViewModel(
         val spools =
             if (multiColourActive) FileSpools.of(multiAssignments) else FileSpools.of(printSlots, reportedPrinterTrays())
         val plateFiles = _plateFiles.value
-        val out = File(cacheDir, suggestedGcodeName).absolutePath
+        val out = File(work.dir, suggestedGcodeName).absolutePath
         val jobId = (++sliceGeneration).toLong()
         activeSliceJobId = jobId
         sliceFinalizeJob?.cancel()
@@ -8289,7 +8297,7 @@ class AppViewModel(
         }
 
         this.gcodePath = gcodeFile.absolutePath
-        val slicedFrom = modelPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }?.absolutePath
+        val slicedFrom = modelPath?.let(work::open)?.takeIf { it.length() > 0L }?.absolutePath
         // Never in place of the model that is loaded: the plate would show one file and slice another.
         if (this.modelPath == null) this.modelPath = slicedFrom
         persistSliceResult(this.gcodePath, slicedFrom ?: soleModelPath)
@@ -9492,7 +9500,7 @@ class AppViewModel(
         prefs.edit().remove("demo_mode").apply()
         if (wasDemo) {
             EventNotifier.trackEvent("demo_mode_disabled")
-            if (modelPath == File(cacheDir, DEMO_MODEL_FILE).absolutePath) {
+            if (modelPath?.let(::isDemoModel) == true) {
                 if (_plateFiles.value.size > 1) removeFromPlate(0) else clearModel()
             }
             if (_selectedPrinterId.value == DEMO_PRINTER_ID || _selectedPrinter.value?.cloudPrinter?.id == DEMO_PRINTER_ID) {
