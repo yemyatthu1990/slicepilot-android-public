@@ -760,8 +760,8 @@ public enum LanTimelapse {
             let path = ((item["path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !path.isEmpty, isVideoFilename(path) else { continue }
             let size = int64Positive(item["size"])
-            let modified = (item["modified"] as? NSNumber).flatMap { $0.doubleValue > 0 ? Int64($0.doubleValue) : nil }
-            let printDur = (item["print_duration"] as? NSNumber).flatMap { $0.doubleValue > 0 ? Int($0.doubleValue) : nil }
+            let modified = (item["modified"] as? NSNumber).flatMap { $0.doubleValue > 0 ? Int64($0.doubleValue.wholeNumber) : nil }
+            let printDur = (item["print_duration"] as? NSNumber).flatMap { $0.doubleValue > 0 ? $0.doubleValue.wholeNumber : nil }
             let clean = (path as NSString).lastPathComponent
             let title = (clean as NSString).deletingPathExtension
             let thumbUrl: String?

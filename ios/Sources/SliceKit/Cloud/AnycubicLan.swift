@@ -430,8 +430,8 @@ public enum AnycubicLan {
             if let p = ModelBrowserHTTP.intValue(proj["progress"]) { s.progress = min(100, max(0, p)) }
             if let l = ModelBrowserHTTP.intValue(proj["curr_layer"]) { s.currentLayer = max(0, l) }
             if let tl = ModelBrowserHTTP.intValue(proj["total_layers"]) { s.totalLayer = max(0, tl) }
-            if let pt = ModelBrowserHTTP.intValue(proj["print_time"]) { s.elapsedSec = max(0, pt * 60) }
-            if let rem = ModelBrowserHTTP.intValue(proj["remain_time"]) { s.remainingSec = max(0, rem * 60) }
+            if let pt = ModelBrowserHTTP.printerNumber(proj["print_time"]) { s.elapsedSec = max(0, pt * 60) }
+            if let rem = ModelBrowserHTTP.printerNumber(proj["remain_time"]) { s.remainingSec = max(0, rem * 60) }
         }
         let temp = (data["temp"] as? [String: Any]) ?? (msgType == "tempature" ? data : [:])
         if let v = (temp["curr_nozzle_temp"] as? NSNumber)?.floatValue { s.nozzleTemp = v }
@@ -440,9 +440,9 @@ public enum AnycubicLan {
         if let v = (temp["target_hotbed_temp"] as? NSNumber)?.floatValue { s.bedTarget = v }
         if let v = (temp["curr_chamber_temp"] as? NSNumber)?.floatValue, v > 0 { s.chamberTemp = v }
         let settings = (data["settings"] as? [String: Any]) ?? (proj["settings"] as? [String: Any]) ?? [:]
-        if let f = ModelBrowserHTTP.intValue(data["fan_speed_pct"] ?? settings["fan_speed_pct"]) { s.partFanSpeed = min(255, max(0, f * 255 / 100)) }
-        if let f = ModelBrowserHTTP.intValue(data["aux_fan_speed_pct"] ?? settings["aux_fan_speed_pct"]) { s.auxFanSpeed = min(255, max(0, f * 255 / 100)) }
-        if let f = ModelBrowserHTTP.intValue(data["box_fan_level"] ?? settings["box_fan_level"]) { s.boxFanSpeed = min(255, max(0, f * 255 / 100)) }
+        if let f = ModelBrowserHTTP.printerNumber(data["fan_speed_pct"] ?? settings["fan_speed_pct"]) { s.partFanSpeed = min(255, max(0, f * 255 / 100)) }
+        if let f = ModelBrowserHTTP.printerNumber(data["aux_fan_speed_pct"] ?? settings["aux_fan_speed_pct"]) { s.auxFanSpeed = min(255, max(0, f * 255 / 100)) }
+        if let f = ModelBrowserHTTP.printerNumber(data["box_fan_level"] ?? settings["box_fan_level"]) { s.boxFanSpeed = min(255, max(0, f * 255 / 100)) }
         if msgType == "light" {
             if let list = data["lights"] as? [[String: Any]], let l = list.first {
                 s.lightOn = ModelBrowserHTTP.intValue(l["status"]) == 1
@@ -881,8 +881,8 @@ public final class AnycubicLanMonitor: LanLiveMonitor, @unchecked Sendable {
         guard extruder != nil || bed != nil else { return }
         sendCommand(type: "tempature", action: "set", data: [
             "type": kind,
-            "target_nozzle_temp": max(0, extruder ?? Int(current.nozzleTarget)),
-            "target_hotbed_temp": max(0, bed ?? Int(current.bedTarget)),
+            "target_nozzle_temp": max(0, extruder ?? current.nozzleTarget.wholeNumber),
+            "target_hotbed_temp": max(0, bed ?? current.bedTarget.wholeNumber),
         ], channel: "web")
     }
 

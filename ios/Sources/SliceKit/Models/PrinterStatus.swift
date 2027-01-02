@@ -257,7 +257,7 @@ private func firstMatch(_ pattern: String, in text: String) -> String? {
 /// too (an extension here rather than a file-private helper, because both screens' gauges use it).
 public extension Float {
     func round1() -> String {
-        let tenths = Int(self * 10)
+        let tenths = (self * 10).wholeNumber
         return "\(tenths / 10).\(Swift.abs(tenths % 10))"
     }
 }

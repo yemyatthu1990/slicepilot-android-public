@@ -441,8 +441,8 @@ struct TargetPicker: View {
 
     private var currentTargetInt: Int {
         switch setting {
-        case .nozzle: Int(vm.printStatus?.nozzleTarget ?? 0)
-        case .bed: Int(vm.printStatus?.bedTarget ?? 0)
+        case .nozzle: (vm.printStatus?.nozzleTarget ?? 0).wholeNumber
+        case .bed: (vm.printStatus?.bedTarget ?? 0).wholeNumber
         }
     }
 
@@ -455,7 +455,7 @@ struct TargetPicker: View {
         case .bed: target = vm.printStatus?.bedTarget
         }
         guard let target, target > 0 else { return String(localized: "Off") }
-        return "\(Int(target)) °C"
+        return "\(target.wholeNumber) °C"
     }
 
     private func pick(_ temp: Int) {

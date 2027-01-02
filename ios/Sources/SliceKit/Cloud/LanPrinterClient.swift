@@ -119,7 +119,7 @@ public enum LanStatusMerger {
             if let tot = ModelBrowserHTTP.intValue(ps["total_layer"]) { s.totalLayer = max(0, tot) }
             if let elapsed = floatVal(ps["print_duration"]) { s.elapsedSec = max(0, Int(elapsed)) }
             // `total_duration` is no estimate: it is the time since the start, heating and pauses included.
-            if let rem = ModelBrowserHTTP.intValue(ps["remaining_time_sec"]) {
+            if let rem = ModelBrowserHTTP.printerNumber(ps["remaining_time_sec"]) {
                 s.remainingSec = max(0, rem)
             } else if ps["print_duration"] != nil, let prevRem = s.remainingSec {
                 let deltaElapsed = s.elapsedSec - prevElapsed
@@ -254,11 +254,11 @@ public enum LanStatusMerger {
             s.chamberTemp = box
         }
         if let fans = status["CurrentFanSpeed"] as? [String: Any] {
-            if let m = ModelBrowserHTTP.intValue(fans["ModelFan"]) ?? ModelBrowserHTTP.intValue(fans["ModeFan"]) {
+            if let m = ModelBrowserHTTP.printerNumber(fans["ModelFan"]) ?? ModelBrowserHTTP.printerNumber(fans["ModeFan"]) {
                 s.partFanSpeed = m * 255 / 100
             }
-            if let a = ModelBrowserHTTP.intValue(fans["AuxiliaryFan"]) { s.auxFanSpeed = a * 255 / 100 }
-            if let b = ModelBrowserHTTP.intValue(fans["BoxFan"]) { s.boxFanSpeed = b * 255 / 100 }
+            if let a = ModelBrowserHTTP.printerNumber(fans["AuxiliaryFan"]) { s.auxFanSpeed = a * 255 / 100 }
+            if let b = ModelBrowserHTTP.printerNumber(fans["BoxFan"]) { s.boxFanSpeed = b * 255 / 100 }
         }
         if let light = status["LightStatus"] as? [String: Any],
            let second = ModelBrowserHTTP.intValue(light["SecondLight"])
@@ -269,7 +269,7 @@ public enum LanStatusMerger {
             if let fn = ModelBrowserHTTP.stringValue(info["Filename"]) { s.filename = fn }
             if let cur = ModelBrowserHTTP.intValue(info["CurrentLayer"]) { s.currentLayer = max(0, cur) }
             if let tot = ModelBrowserHTTP.intValue(info["TotalLayer"]) { s.totalLayer = max(0, tot) }
-            if let ticks = ModelBrowserHTTP.intValue(info["CurrentTicks"]) { s.elapsedSec = max(0, ticks) }
+            if let ticks = ModelBrowserHTTP.printerNumber(info["CurrentTicks"]) { s.elapsedSec = max(0, ticks) }
             if let pct = ModelBrowserHTTP.intValue(info["Progress"]) { s.progress = min(100, max(0, pct)) }
             if let spdPct = ModelBrowserHTTP.intValue(info["PrintSpeedPct"]) {
                 s.reportedSpeedPercent = max(1, spdPct)
@@ -285,8 +285,8 @@ public enum LanStatusMerger {
                     s.state = mapped
                 }
             }
-            if let totalTicks = ModelBrowserHTTP.intValue(info["TotalTicks"]),
-               let currentTicks = ModelBrowserHTTP.intValue(info["CurrentTicks"])
+            if let totalTicks = ModelBrowserHTTP.printerNumber(info["TotalTicks"]),
+               let currentTicks = ModelBrowserHTTP.printerNumber(info["CurrentTicks"])
             {
                 s.remainingSec = max(0, totalTicks - currentTicks)
             }

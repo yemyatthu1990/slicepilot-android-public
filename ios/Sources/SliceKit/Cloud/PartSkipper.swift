@@ -57,7 +57,7 @@ struct PartSkipper: Sendable {
             gone = 0
             layer = max(layer, now.currentLayer)
             guard now.state == .printing, now.currentLayer >= StockPartSkip.heatFromLayer else { continue }
-            let target = Int(now.nozzleTarget)
+            let target = now.nozzleTarget.wholeNumber
             switch talk.on(target) {
             case .heat: await heat()
             case .skipped:

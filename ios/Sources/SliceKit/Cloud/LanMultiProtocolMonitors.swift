@@ -242,9 +242,9 @@ public final class OctoPrintLanMonitor: LanLiveMonitor, @unchecked Sendable {
             if !fn.isEmpty { s.filename = fn }
         }
         if let prog = job?["progress"] as? [String: Any] {
-            if let c = (prog["completion"] as? NSNumber)?.doubleValue { s.progress = min(100, max(0, Int(c))) }
-            if let pt = (prog["printTime"] as? NSNumber)?.intValue { s.elapsedSec = max(0, pt) }
-            if let pl = (prog["printTimeLeft"] as? NSNumber)?.intValue { s.remainingSec = max(0, pl) }
+            if let c = (prog["completion"] as? NSNumber)?.doubleValue { s.progress = min(100, max(0, c.wholeNumber)) }
+            if let pt = ModelBrowserHTTP.printerNumber(prog["printTime"]) { s.elapsedSec = max(0, pt) }
+            if let pl = ModelBrowserHTTP.printerNumber(prog["printTimeLeft"]) { s.remainingSec = max(0, pl) }
         }
         if s.state == .idle {
             s.progress = 0; s.elapsedSec = 0; s.remainingSec = nil
@@ -542,15 +542,15 @@ public final class PrusaLinkLanMonitor: LanLiveMonitor, @unchecked Sendable {
             if let v = (p["target_nozzle"] as? NSNumber)?.floatValue { s.nozzleTarget = v }
             if let v = (p["temp_bed"] as? NSNumber)?.floatValue { s.bedTemp = v }
             if let v = (p["target_bed"] as? NSNumber)?.floatValue { s.bedTarget = v }
-            if let spd = (p["speed"] as? NSNumber)?.intValue, spd > 0 {
+            if let spd = ModelBrowserHTTP.printerNumber(p["speed"]), spd > 0 {
                 s.reportedSpeedPercent = spd
                 s.speedModeReported = true
             }
         }
         if let j = status["job"] as? [String: Any] {
-            if let p = (j["progress"] as? NSNumber)?.doubleValue { s.progress = min(100, max(0, Int(p))) }
-            if let e = (j["time_printing"] as? NSNumber)?.intValue { s.elapsedSec = max(0, e) }
-            if let r = (j["time_remaining"] as? NSNumber)?.intValue { s.remainingSec = max(0, r) }
+            if let p = (j["progress"] as? NSNumber)?.doubleValue { s.progress = min(100, max(0, p.wholeNumber)) }
+            if let e = ModelBrowserHTTP.printerNumber(j["time_printing"]) { s.elapsedSec = max(0, e) }
+            if let r = ModelBrowserHTTP.printerNumber(j["time_remaining"]) { s.remainingSec = max(0, r) }
         }
         if let f = job?["file"] as? [String: Any] {
             let fn = (f["display_name"] as? String) ?? (f["name"] as? String) ?? ""
@@ -848,7 +848,7 @@ public final class FlashForgeLanMonitor: LanLiveMonitor, @unchecked Sendable {
         }
         s.isLeveling = raw == "calibrating"
         if let p = (detail["printProgress"] as? NSNumber)?.doubleValue {
-            s.progress = min(100, max(0, p <= 1.0 ? Int(p * 100) : Int(p)))
+            s.progress = min(100, max(0, (p <= 1.0 ? p * 100 : p).wholeNumber))
         }
         if let nt = (detail["nozzleTemps"] as? [NSNumber])?.first?.floatValue { s.nozzleTemp = nt }
         else if let rt = (detail["rightTemp"] as? NSNumber)?.floatValue { s.nozzleTemp = rt }
@@ -860,10 +860,10 @@ public final class FlashForgeLanMonitor: LanLiveMonitor, @unchecked Sendable {
         if let fn = detail["printFileName"] as? String, !fn.isEmpty { s.filename = fn }
         if let l = ModelBrowserHTTP.intValue(detail["printLayer"]) { s.currentLayer = max(0, l) }
         if let tl = ModelBrowserHTTP.intValue(detail["targetPrintLayer"]) { s.totalLayer = max(0, tl) }
-        if let dur = ModelBrowserHTTP.intValue(detail["printDuration"]) { s.elapsedSec = max(0, dur) }
-        if let rem = ModelBrowserHTTP.intValue(detail["estimatedTime"]) { s.remainingSec = max(0, rem) }
-        if let cf = ModelBrowserHTTP.intValue(detail["coolingFanSpeed"]) { s.partFanSpeed = min(255, max(0, cf * 255 / 100)) }
-        if let bf = ModelBrowserHTTP.intValue(detail["chamberFanSpeed"]) { s.boxFanSpeed = min(255, max(0, bf * 255 / 100)) }
+        if let dur = ModelBrowserHTTP.printerNumber(detail["printDuration"]) { s.elapsedSec = max(0, dur) }
+        if let rem = ModelBrowserHTTP.printerNumber(detail["estimatedTime"]) { s.remainingSec = max(0, rem) }
+        if let cf = ModelBrowserHTTP.printerNumber(detail["coolingFanSpeed"]) { s.partFanSpeed = min(255, max(0, cf * 255 / 100)) }
+        if let bf = ModelBrowserHTTP.printerNumber(detail["chamberFanSpeed"]) { s.boxFanSpeed = min(255, max(0, bf * 255 / 100)) }
         if let ls = detail["lightStatus"] as? String { s.lightOn = ls.lowercased() == "open" }
         if let sp = ModelBrowserHTTP.intValue(detail["printSpeedAdjust"]), sp > 0 {
             s.reportedSpeedPercent = sp
@@ -1317,12 +1317,12 @@ public final class CrealityLanMonitor: LanLiveMonitor, @unchecked Sendable {
         if let tl = ModelBrowserHTTP.intValue(json["TotalLayer"]) { s.totalLayer = max(0, tl) }
         // The i7 counts a layer twice when it was paused at its start.
         if s.totalLayer > 0 { s.currentLayer = min(s.currentLayer, s.totalLayer) }
-        if let e = ModelBrowserHTTP.intValue(json["printJobTime"]) { s.elapsedSec = max(0, e) }
-        if let r = ModelBrowserHTTP.intValue(json["printLeftTime"]) { s.remainingSec = max(0, r) }
+        if let e = ModelBrowserHTTP.printerNumber(json["printJobTime"]) { s.elapsedSec = max(0, e) }
+        if let r = ModelBrowserHTTP.printerNumber(json["printLeftTime"]) { s.remainingSec = max(0, r) }
         if let fn = json["printFileName"] as? String, !fn.isEmpty { s.filename = (fn as NSString).lastPathComponent }
-        if let f = ModelBrowserHTTP.intValue(json["modelFanPct"]) { s.partFanSpeed = min(255, max(0, f * 255 / 100)) }
-        if let f = ModelBrowserHTTP.intValue(json["caseFanPct"]) { s.boxFanSpeed = min(255, max(0, f * 255 / 100)) }
-        if let f = ModelBrowserHTTP.intValue(json["auxiliaryFanPct"]) { s.auxFanSpeed = min(255, max(0, f * 255 / 100)) }
+        if let f = ModelBrowserHTTP.printerNumber(json["modelFanPct"]) { s.partFanSpeed = min(255, max(0, f * 255 / 100)) }
+        if let f = ModelBrowserHTTP.printerNumber(json["caseFanPct"]) { s.boxFanSpeed = min(255, max(0, f * 255 / 100)) }
+        if let f = ModelBrowserHTTP.printerNumber(json["auxiliaryFanPct"]) { s.auxFanSpeed = min(255, max(0, f * 255 / 100)) }
         if let sw = ModelBrowserHTTP.intValue(json["lightSw"]) { s.lightOn = sw != 0 }
         if let sp = ModelBrowserHTTP.intValue(json["curFeedratePct"]), sp > 0 {
             s.reportedSpeedPercent = sp
@@ -1796,7 +1796,7 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
         if let p = ModelBrowserHTTP.intValue(pr["mc_percent"]) { s.progress = min(100, max(0, p)) }
         if let l = ModelBrowserHTTP.intValue(pr["layer_num"]) { s.currentLayer = max(0, l) }
         if let tl = ModelBrowserHTTP.intValue(pr["total_layer_num"]) { s.totalLayer = max(0, tl) }
-        if let rem = ModelBrowserHTTP.intValue(pr["mc_remaining_time"]) { s.remainingSec = max(0, rem * 60) }
+        if let rem = ModelBrowserHTTP.printerNumber(pr["mc_remaining_time"]) { s.remainingSec = max(0, rem * 60) }
         if let fn = ((pr["subtask_name"] as? String) ?? (pr["gcode_file"] as? String)), !fn.isEmpty {
             s.filename = (fn as NSString).lastPathComponent
         }

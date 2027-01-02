@@ -256,9 +256,14 @@ enum ModelBrowserHTTP {
 
     static func intValue(_ any: Any?) -> Int? {
         if let i = any as? Int { return i }
-        if let n = any as? NSNumber { return n.intValue }
+        if let n = any as? NSNumber { return n.doubleValue.wholeNumber }
         if let s = any as? String { return Int(s) }
         return nil
+    }
+
+    /// A time or percentage from a printer, to calculate with: within 32 bits, because a sum that overflows ends the app.
+    static func printerNumber(_ any: Any?) -> Int? {
+        intValue(any).map { Double($0).wholeNumber }
     }
 
     static func int64Value(_ any: Any?) -> Int64? {
