@@ -115,12 +115,13 @@ sealed interface PrintablesLogin {
  *       so `MainActivity.handleAuthLink` hands it to [deliverCallback] - the same static handoff
  *       `BambuSocialLogin.notifyAppReturned` uses, because the live `ModelBrowser` lives in the
  *       composition and `handleAuthLink` cannot reach it.
- *    3. [exchange] posts the code + verifier to `/o/token/`, and the result is what every later
+ *    3. [completeSignIn] posts the code + verifier to `/o/token/`, and the result is what every later
  *       Printables call authenticates with - so a sign-in happens once and downloads stay native.
  */
 class PrintablesAuth(
     private val prefs: SharedPreferences,
     private val now: () -> Long = System::currentTimeMillis,
+    private val send: (endpoint: String, form: Map<String, String>) -> Pair<Int, String?> = { endpoint, form -> postRaw(endpoint, form) },
 ) {
     private val random = SecureRandom()
 
@@ -253,30 +254,38 @@ class PrintablesAuth(
     /**
      * Step 3: the redirect came back - check the state, spend the code at `/o/token/`, store it.
      *
-     * Returns the tokens (also saved), or null when [url] is not an answer to the flow we started:
-     * a wrong state, a missing code, or an `error=` answer. The caller decides what to show, because
-     * a half-finished sign-in is a message to the user rather than a stack trace.
+     * It fails when [url] is not an answer to the flow we started (a wrong state, a missing code, an
+     * `error=` answer), when the account refuses the code, and without a connection. Null when no sign-in
+     * is waiting: the same answer can arrive twice, at once even, so they are handled one after the other.
      */
-    fun completeSignIn(url: String): PrintablesTokens? {
-        val verifier = prefs.getString(KEY_VERIFIER, "").orEmpty()
-        if (verifier.isBlank()) return null
-        val expectedState = prefs.getString(KEY_STATE, "").orEmpty()
-        val returnedState = paramFrom(url, "state").orEmpty()
-        // An OAuth answer with an error and no state must not be mistaken for a wrong state, so the
-        // error itself is checked first (it is the difference between "denied" and "tampered").
-        if (paramFrom(url, "error") != null) return null
-        if (expectedState.isNotBlank() && returnedState != expectedState) return null
-        val code = paramFrom(url, "code") ?: return null
-        val tokens = exchange(clientId, redirectUri, code, verifier, now()) ?: return null
-        // The verifier is single-use: dropping it here makes a replayed redirect a no-op.
-        prefs
-            .edit()
-            .remove(KEY_VERIFIER)
-            .remove(KEY_STATE)
-            .apply()
-        save(tokens)
-        return tokens
-    }
+    fun completeSignIn(url: String): PrintablesLogin? =
+        synchronized(answerLock) {
+            val verifier = prefs.getString(KEY_VERIFIER, "").orEmpty()
+            if (verifier.isBlank()) return null
+            val unfinished = PrintablesLogin.Failure(AppStrings.get(R.string.cl_prusa_sign_in_unfinished))
+            val expectedState = prefs.getString(KEY_STATE, "").orEmpty()
+            val returnedState = paramFrom(url, "state").orEmpty()
+            // An OAuth answer with an error and no state must not be mistaken for a wrong state, so the
+            // error itself is checked first (it is the difference between "denied" and "tampered").
+            if (paramFrom(url, "error") != null) return unfinished
+            if (expectedState.isNotBlank() && returnedState != expectedState) return unfinished
+            val code = paramFrom(url, "code") ?: return unfinished
+            val (status, body) =
+                try {
+                    send(TOKEN_URL, codeForm(clientId, redirectUri, code, verifier))
+                } catch (_: IOException) {
+                    return PrintablesLogin.Failure(AppStrings.get(R.string.cl_host_unreachable, "account.prusa3d.com"))
+                }
+            // The code is used up, also when the account refused it: a replayed redirect is a no-op.
+            prefs
+                .edit()
+                .remove(KEY_VERIFIER)
+                .remove(KEY_STATE)
+                .apply()
+            val tokens = tokensFrom(body, now()).takeIf { status in 200..299 } ?: return unfinished
+            save(tokens)
+            PrintablesLogin.Success(tokens)
+        }
 
     /** The sheet's answer to any navigation: is this the OAuth redirect we are waiting for? */
     fun isAuthRedirect(url: String): Boolean = isConfigured && url.startsWith(redirectUri.substringBefore('?'), ignoreCase = true)
@@ -296,6 +305,9 @@ class PrintablesAuth(
         private const val KEY_EXPIRES_AT = "printables_token_expiry"
         private const val KEY_VERIFIER = "printables_pkce_verifier"
         private const val KEY_STATE = "printables_oauth_state"
+
+        /** Shared by all instances: every open page of the app has its own. */
+        private val answerLock = Any()
 
         const val ACCOUNT_URL = "https://account.prusa3d.com"
         const val AUTHORIZE_URL = "$ACCOUNT_URL/o/authorize/"
@@ -453,26 +465,19 @@ class PrintablesAuth(
                 }.firstOrNull()
         }
 
-        /** The authorization-code grant: POST the code and the verifier, get the tokens. */
-        fun exchange(
+        /** The authorization-code grant body: the code, and the verifier that proves we asked for it. */
+        fun codeForm(
             clientId: String,
             redirectUri: String,
             code: String,
             codeVerifier: String,
-            now: Long,
-        ): PrintablesTokens? =
-            tokensFrom(
-                post(
-                    TOKEN_URL,
-                    mapOf(
-                        "grant_type" to "authorization_code",
-                        "code" to code,
-                        "client_id" to clientId,
-                        "redirect_uri" to redirectUri,
-                        "code_verifier" to codeVerifier,
-                    ),
-                ),
-                now,
+        ): Map<String, String> =
+            mapOf(
+                "grant_type" to "authorization_code",
+                "code" to code,
+                "client_id" to clientId,
+                "redirect_uri" to redirectUri,
+                "code_verifier" to codeVerifier,
             )
 
         /** The refresh grant - how a long-lived session survives a token's short life. */
@@ -542,8 +547,6 @@ class PrintablesAuth(
         ): String? {
             val (status, body) = postRaw(endpoint, form)
             if (status in 200..299) return body
-            // The body still matters here: an OAuth error answer carries the reason in JSON, and the
-            // caller of a code/refresh grant shows it as the failure text.
             throw IOException("$endpoint returned HTTP $status")
         }
 

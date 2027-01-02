@@ -733,17 +733,18 @@ class ModelBrowser(
     fun onPrintablesCallback(url: String) {
         val method = printablesPendingAuthMethod
         scope.launch {
-            val tokens = withContext(Dispatchers.IO) { printablesAuth.completeSignIn(url) }
-            if (tokens == null) {
-                _state.value =
-                    _state.value.copy(
-                        printablesSigningIn = false,
-                        error = AppStrings.get(R.string.cl_prusa_sign_in_unfinished),
-                    )
-            } else {
-                printablesAdopt(tokens)
-                _state.value = _state.value.copy(printablesEmail = printablesAuth.savedEmail)
-                EventNotifier.trackEvent("printables_login_success", mapOf("method" to method))
+            when (val result = withContext(Dispatchers.IO) { printablesAuth.completeSignIn(url) }) {
+                is PrintablesLogin.Success -> {
+                    printablesAdopt(result.tokens)
+                    _state.value = _state.value.copy(printablesEmail = printablesAuth.savedEmail)
+                    EventNotifier.trackEvent("printables_login_success", mapOf("method" to method))
+                }
+
+                is PrintablesLogin.Failure ->
+                    _state.value = _state.value.copy(printablesSigningIn = false, error = result.message)
+
+                // Another copy of this answer was first. It may have signed in from a page that is closed by now.
+                null -> printablesAuth.stored?.let(::printablesAdopt)
             }
         }
     }

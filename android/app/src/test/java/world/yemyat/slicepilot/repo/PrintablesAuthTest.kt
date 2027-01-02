@@ -1,12 +1,19 @@
 package world.yemyat.slicepilot.repo
 
+import android.content.SharedPreferences
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.lang.reflect.Proxy
 import java.security.SecureRandom
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The two ways SlicePilot can hold a Printables credential, proven without a browser or a password:
@@ -138,6 +145,88 @@ class PrintablesAuthTest {
         val url = "world.yemyat.slicepilot://oauth/callback?error=access_denied&state=xyz"
         assertNull(PrintablesAuth.paramFrom(url, "code"))
         assertEquals("access_denied", PrintablesAuth.paramFrom(url, "error"))
+    }
+
+    // ---- the browser's answer -------------------------------------------------------------------
+
+    private val answer = "world.yemyat.slicepilot://oauth/callback?code=c&state=st"
+
+    /** What is stored while a sign-in waits for the browser's answer. */
+    private fun waitingPrefs(): SharedPreferences {
+        val data = ConcurrentHashMap<String, Any>(mapOf("printables_pkce_verifier" to "v", "printables_oauth_state" to "st"))
+
+        fun <T> fake(
+            type: Class<T>,
+            call: (self: Any, name: String, args: Array<Any?>) -> Any?,
+        ): T = type.cast(Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { self, method, args -> call(self, method.name, args ?: emptyArray()) })
+        val editor =
+            fake(SharedPreferences.Editor::class.java) { self, name, args ->
+                when {
+                    name.startsWith("put") -> self.also { data[args[0] as String] = args[1]!! }
+                    name == "remove" -> self.also { data.remove(args[0]) }
+                    else -> null
+                }
+            }
+        return fake(SharedPreferences::class.java) { _, name, args -> if (name == "edit") editor else data[args[0]] ?: args[1] }
+    }
+
+    @Test
+    fun theSameAnswerTwiceSignsInOnce() {
+        val prefs = waitingPrefs()
+        val sent = AtomicInteger()
+
+        // Every open page of the app has its own.
+        fun page() =
+            PrintablesAuth(prefs, now = { 1_000L }) { _, _ ->
+                val first = sent.incrementAndGet() == 1
+                Thread.sleep(50)
+                if (first) 200 to """{"access_token":"a"}""" else 400 to """{"error":"invalid_grant"}"""
+            }
+        val pool = Executors.newFixedThreadPool(2)
+        val results = List(2) { pool.submit(Callable { page().completeSignIn(answer) }) }.map { it.get() }
+        pool.shutdown()
+        assertEquals(1, sent.get())
+        assertEquals(1, results.count { it is PrintablesLogin.Success })
+        assertEquals(1, results.count { it == null })
+        assertEquals("a", page().stored?.accessToken)
+    }
+
+    @Test
+    fun aRefusedCodeIsAMessageAndIsNotSentAgain() {
+        val sent = AtomicInteger()
+        val auth =
+            PrintablesAuth(waitingPrefs()) { _, _ ->
+                sent.incrementAndGet()
+                400 to """{"error":"invalid_grant"}"""
+            }
+        assertEquals(PrintablesLogin.Failure("Prusa Account did not finish the sign-in."), auth.completeSignIn(answer))
+        assertNull(auth.completeSignIn(answer))
+        assertEquals(1, sent.get())
+        assertNull(auth.stored)
+    }
+
+    @Test
+    fun withoutAConnectionTheNextCopyOfTheAnswerStillWorks() {
+        var online = false
+        val auth =
+            PrintablesAuth(waitingPrefs()) { _, form ->
+                if (!online) throw IOException("Connection reset")
+                assertEquals(mapOf("code" to "c", "code_verifier" to "v"), form.filterKeys { it.startsWith("code") })
+                200 to """{"access_token":"a"}"""
+            }
+        assertEquals(PrintablesLogin.Failure("account.prusa3d.com could not be reached"), auth.completeSignIn(answer))
+        online = true
+        assertTrue(auth.completeSignIn(answer) is PrintablesLogin.Success)
+    }
+
+    @Test
+    fun anAnswerThatDoesNotFitLeavesTheSignInWaiting() {
+        val auth = PrintablesAuth(waitingPrefs()) { _, _ -> 200 to """{"access_token":"a"}""" }
+        for (wrong in listOf("code=c&state=old", "error=access_denied&state=st", "state=st")) {
+            assertTrue(wrong, auth.completeSignIn("world.yemyat.slicepilot://oauth/callback?$wrong") is PrintablesLogin.Failure)
+        }
+        assertNull(auth.stored)
+        assertTrue(auth.completeSignIn(answer) is PrintablesLogin.Success)
     }
 
     // ---- the token endpoint's payload -----------------------------------------------------------
