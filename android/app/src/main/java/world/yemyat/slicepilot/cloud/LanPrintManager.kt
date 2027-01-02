@@ -301,9 +301,10 @@ class LanPrintManager {
                         portIndex++
                         continue
                     }
-                    return CloudResult.Err(AppStrings.get(R.string.lan_err_upload_failed_detail, "CC1", e.message))
-                } catch (e: Exception) {
-                    return CloudResult.Err(AppStrings.get(R.string.lan_err_upload_failed_detail, "CC1", e.message))
+                    return CloudResult.Err(AppStrings.get(R.string.lan_err_unreachable_wifi, ip))
+                } catch (e: IOException) {
+                    Log.w(TAG, "CC1 upload broke off at $offset of $total: $e")
+                    return CloudResult.Err(brokenUploadMessage(ip, e))
                 }
                 offset += len
                 onStatus(AppStrings.get(R.string.lan_status_uploading_percent, (offset * 100 / total).toInt()))
