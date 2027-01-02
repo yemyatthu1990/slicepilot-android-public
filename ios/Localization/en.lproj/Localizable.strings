@@ -1068,6 +1068,7 @@
 "The native library failed to load. Reinstall SlicePilot from the App Store." = "The native library failed to load. Reinstall SlicePilot from the App Store.";
 "The price is up to you: downloading here is free, and you can support %@ on Cults3D." = "The price is up to you: downloading here is free, and you can support %@ on Cults3D.";
 "The print will be stopped and the printer will cool down. A stopped print cannot be resumed — the file has to be started again." = "The print will be stopped and the printer will cool down. A stopped print cannot be resumed — the file has to be started again.";
+"The printer asks on its screen whether to continue an interrupted print. Answer there, then send this print again." = "The printer asks on its screen whether to continue an interrupted print. Answer there, then send this print again.";
 "The printer did not announce a camera stream." = "The printer did not announce a camera stream.";
 "The printer didn't answer. Open the app and try again." = "The printer didn't answer. Open the app and try again.";
 "The printer didn't report its loaded AMS spools — mapping to Slots 1–4 directly." = "The printer didn't report its loaded AMS spools — mapping to Slots 1–4 directly.";
@@ -1076,6 +1077,8 @@
 "The printer doesn't have the spools this file was sliced for. Choose which ones to print from." = "The printer doesn't have the spools this file was sliced for. Choose which ones to print from.";
 "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry." = "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry.";
 "The printer hasn't confirmed skipping \"%@\" yet. Check the print, and try again if the part isn't marked as skipped." = "The printer hasn't confirmed skipping \"%@\" yet. Check the print, and try again if the part isn't marked as skipped.";
+"The printer is still making a time-lapse video. Try again in a few minutes." = "The printer is still making a time-lapse video. Try again in a few minutes.";
+"The printer is stuck on an earlier download. Turn it off and on again, then send the print once more." = "The printer is stuck on an earlier download. Turn it off and on again, then send the print once more.";
 "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)" = "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)";
 "The printer refused to skip \"%@\". Parts can only be skipped while it is printing." = "The printer refused to skip \"%@\". Parts can only be skipped while it is printing.";
 "The printer rejected the access code. Enter the code shown on its screen." = "The printer rejected the access code. Enter the code shown on its screen.";

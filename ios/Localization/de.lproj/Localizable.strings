@@ -1068,6 +1068,7 @@
 "The native library failed to load. Reinstall SlicePilot from the App Store." = "Die native Bibliothek konnte nicht geladen werden. Installiere SlicePilot erneut aus dem App Store.";
 "The price is up to you: downloading here is free, and you can support %@ on Cults3D." = "Den Preis bestimmst du: Der Download hier ist kostenlos, und auf Cults3D kannst du %@ unterstützen.";
 "The print will be stopped and the printer will cool down. A stopped print cannot be resumed — the file has to be started again." = "Der Druck wird gestoppt und der Drucker kühlt ab. Ein gestoppter Druck kann nicht fortgesetzt werden.";
+"The printer asks on its screen whether to continue an interrupted print. Answer there, then send this print again." = "Der Drucker fragt auf seinem Bildschirm, ob er einen unterbrochenen Druck fortsetzen soll. Antworte dort und sende diesen Druck dann noch einmal.";
 "The printer did not announce a camera stream." = "Der Drucker hat keinen Kamerastream gemeldet.";
 "The printer didn't answer. Open the app and try again." = "Der Drucker hat nicht geantwortet. Öffne die App und versuche es erneut.";
 "The printer didn't report its loaded AMS spools — mapping to Slots 1–4 directly." = "Der Drucker hat keine geladenen AMS-Spulen gemeldet — direkte Zuordnung zu Slot 1–4.";
@@ -1076,6 +1077,8 @@
 "The printer doesn't have the spools this file was sliced for. Choose which ones to print from." = "Im Drucker sind nicht die Spulen, für die diese Datei geslict wurde. Wähle, von welchen gedruckt wird.";
 "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry." = "Am Drucker sind zu viele LAN-Clients verbunden. Schalte den LAN-Modus am Druckerbildschirm aus und wieder ein und versuche es erneut.";
 "The printer hasn't confirmed skipping \"%@\" yet. Check the print, and try again if the part isn't marked as skipped." = "Der Drucker hat noch nicht bestätigt, dass „%@“ übersprungen wird. Prüfe den Druck und versuche es erneut, wenn das Teil nicht als übersprungen markiert ist.";
+"The printer is still making a time-lapse video. Try again in a few minutes." = "Der Drucker erstellt noch ein Zeitraffervideo. Versuche es in ein paar Minuten noch einmal.";
+"The printer is stuck on an earlier download. Turn it off and on again, then send the print once more." = "Der Drucker hängt noch an einem früheren Download. Schalte ihn aus und wieder ein und sende den Druck dann noch einmal.";
 "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)" = "Der Drucker hat die LAN-Verbindung auf Port %lld abgelehnt. Schließe Anycubic Slicer Next oder andere LAN-Apps, schalte den LAN-Modus am Drucker aus und wieder ein und versuche es erneut. (%@)";
 "The printer refused to skip \"%@\". Parts can only be skipped while it is printing." = "Der Drucker hat es abgelehnt, „%@“ zu überspringen. Teile lassen sich nur überspringen, während er druckt.";
 "The printer rejected the access code. Enter the code shown on its screen." = "Der Drucker hat den Zugangscode abgelehnt. Gib den Code von seinem Bildschirm ein.";

@@ -46,13 +46,32 @@ public enum AgoraLifecycle {
     }
 }
 
-public enum CloudRtmError: LocalizedError, Sendable {
+public enum CloudRtmError: LocalizedError, Equatable, Sendable {
     case message(String)
+    /// The printer's answer to a command it didn't accept.
+    case refused(code: Int, String)
+    /// Logging in again can help. The command may have reached the printer when only the answer is missing.
+    case connection(String, mayHaveArrived: Bool = false)
 
     public var errorDescription: String? {
         switch self {
-        case .message(let text): return text
+        case .message(let text), .refused(_, let text), .connection(let text, _): return text
         }
+    }
+
+    var isConnection: Bool {
+        if case .connection = self { return true }
+        return false
+    }
+
+    var isBusy: Bool {
+        if case .refused(1009, _) = self { return true }
+        return false
+    }
+
+    var mayHaveArrived: Bool {
+        if case .connection(_, true) = self { return true }
+        return false
     }
 }
 
@@ -71,6 +90,36 @@ private final class ResumeOnce<Value: Sendable>: @unchecked Sendable {
             return current
         }
         cont?.resume(returning: value)
+    }
+}
+
+/// Lets one in at a time, in the order they came.
+private final class Turnstile: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func enter() async {
+        await withCheckedContinuation { cont in
+            let free = lock.withLock { () -> Bool in
+                if taken {
+                    waiting.append(cont)
+                    return false
+                }
+                taken = true
+                return true
+            }
+            if free { cont.resume() }
+        }
+    }
+
+    func leave() {
+        let next = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            guard waiting.isEmpty else { return waiting.removeFirst() }
+            taken = false
+            return nil
+        }
+        next?.resume()
     }
 }
 
@@ -94,6 +143,7 @@ public final class CloudRtmManager: @unchecked Sendable {
     // Serializes login/reconnect transitions so concurrent calls don't tear down RTM mid-login.
     private var loginInFlight: Task<Void, Error>?
     private var downloads: [String: PrinterDownload] = [:]
+    private let printTurn = Turnstile()
 
     private var client: AgoraRtmClientKit?
     private var currentRtmUser: String?
@@ -185,44 +235,42 @@ public final class CloudRtmManager: @unchecked Sendable {
         paramsJSON: String = "{}",
         timeoutSec: Double = 15
     ) async -> Result<Void, CloudRtmError> {
-        let paramsObj = (try? JSONSerialization.jsonObject(with: Data(paramsJSON.utf8))) ?? [:]
-        for attempt in 0...1 {
-            let forceRefresh = attempt > 0
-            do {
-                let cred = try await getCredential(forceRefresh: forceRefresh)
-                try await ensureLoggedIn(cred: cred, forceReconnect: forceRefresh)
-                guard let kit = currentClient() else {
-                    throw CloudRtmError.message("RTM not connected")
-                }
-                let channel = cred.userId + serial
-                await subscribeChannel(kit: kit, channel: channel)
+        let first = await sendOnce(serial: serial, method: method, paramsJSON: paramsJSON, timeoutSec: timeoutSec)
+        guard case .failure(let err) = first, err.isConnection else { return first.map { _ in } }
+        print("CloudRtm: control(\(method)) transport error (\(err.localizedDescription)), reconnecting")
+        return await sendOnce(serial: serial, method: method, paramsJSON: paramsJSON, timeoutSec: timeoutSec, reconnect: true)
+            .map { _ in }
+    }
 
-                let res = await sendAndAwaitReply(
-                    kit: kit,
-                    channel: channel,
-                    method: method,
-                    params: paramsObj,
-                    timeoutSec: timeoutSec
-                )
-                switch res {
-                case .success:
-                    return .success(())
-                case .failure(let err):
-                    let msg = err.localizedDescription
-                    if attempt == 0 && Self.isTransportError(msg) {
-                        print("CloudRtm: control(\(method)) transport error (\(msg)), reconnecting")
-                        clearCachedCredential()
-                        continue
-                    }
-                    return .failure(err)
-                }
-            } catch {
-                clearCachedCredential()
-                if attempt == 0 { continue }
-                return .failure(.message(error.localizedDescription))
-            }
+    /// Sends a command and waits for the printer's answer. `reconnect` logs in again first.
+    private func sendOnce(
+        serial: String,
+        method: Int,
+        paramsJSON: String,
+        timeoutSec: Double,
+        reconnect: Bool = false
+    ) async -> Result<Data, CloudRtmError> {
+        let params = (try? JSONSerialization.jsonObject(with: Data(paramsJSON.utf8))) ?? [:]
+        do {
+            let (kit, cred) = try await connect(again: reconnect)
+            let channel = cred.userId + serial
+            await subscribeChannel(kit: kit, channel: channel)
+            return await sendAndAwaitReply(kit: kit, channel: channel, method: method, params: params, timeoutSec: timeoutSec)
+        } catch {
+            return .failure(.connection(error.localizedDescription))
         }
-        return .failure(.message("control failed"))
+    }
+
+    private func connect(again: Bool) async throws -> (AgoraRtmClientKit, AgoraCredential) {
+        do {
+            let cred = try await getCredential(forceRefresh: again)
+            try await ensureLoggedIn(cred: cred, forceReconnect: again)
+            guard let kit = currentClient() else { throw CloudRtmError.message("RTM not connected") }
+            return (kit, cred)
+        } catch {
+            clearCachedCredential()
+            throw error
+        }
     }
 
     /// Skips a part of the running print through its file, see `StockPartSkip`. `shown` is its last known status.
@@ -231,8 +279,8 @@ public final class CloudRtmManager: @unchecked Sendable {
         let known = SkipStatus(shown)
         let skipper = PartSkipper(
             status: { known.now },
-            refresh: { [self] in known.update(await askOnce(serial: serial, method: 1002, params: [:])) },
-            setNozzle: { [self] in _ = await askOnce(serial: serial, method: 1028, params: ["extruder": $0]) }
+            refresh: { [self] in known.update(await askOnce(serial: serial, method: 1002)) },
+            setNozzle: { [self] in _ = await askOnce(serial: serial, method: 1028, paramsJSON: "{\"extruder\":\($0)}") }
         )
         return await skipper.skip(name, plan: StockPartSkip.sentPlan(for: shown)?.plan, start: shown)
     }
@@ -257,31 +305,21 @@ public final class CloudRtmManager: @unchecked Sendable {
     }
 
     /// Sends a command once, without the second try of `control`. Nil when the printer refused it or didn't answer.
-    private func askOnce(serial: String, method: Int, params: [String: Int]) async -> Data? {
+    private func askOnce(serial: String, method: Int, paramsJSON: String = "{}") async -> Data? {
         let lost = stateLock.withLock { connectionLost }
-        do {
-            let cred = try await getCredential(forceRefresh: lost)
-            try await ensureLoggedIn(cred: cred, forceReconnect: lost)
-            guard let kit = currentClient() else { throw CloudRtmError.message("RTM not connected") }
-            let channel = cred.userId + serial
-            await subscribeChannel(kit: kit, channel: channel)
-            let sentAt = Date()
-            let answer = await sendAndAwaitReply(kit: kit, channel: channel, method: method, params: params, timeoutSec: 6)
-            let ms = Int(Date().timeIntervalSince(sentAt) * 1000)
-            switch answer {
-            case .success(let result):
-                print("CloudRtm: part skip \(method) \(params) answered after \(ms) ms")
-                stateLock.withLock { connectionLost = false }
-                return result
-            case .failure(let error):
-                print("CloudRtm: part skip \(method) \(params) failed after \(ms) ms: \(error.localizedDescription)")
-                stateLock.withLock { connectionLost = Self.isTransportError(error.localizedDescription) }
-            }
-        } catch {
-            print("CloudRtm: part skip \(method) failed: \(error.localizedDescription)")
-            stateLock.withLock { connectionLost = true }
+        let sentAt = Date()
+        let answer = await sendOnce(serial: serial, method: method, paramsJSON: paramsJSON, timeoutSec: 6, reconnect: lost)
+        let ms = Int(Date().timeIntervalSince(sentAt) * 1000)
+        switch answer {
+        case .success(let result):
+            print("CloudRtm: ask \(method) \(paramsJSON) answered after \(ms) ms")
+            stateLock.withLock { connectionLost = false }
+            return result
+        case .failure(let error):
+            print("CloudRtm: ask \(method) \(paramsJSON) failed after \(ms) ms: \(error.localizedDescription)")
+            stateLock.withLock { connectionLost = error.isConnection }
+            return nil
         }
-        return nil
     }
 
     public func release() {
@@ -323,16 +361,24 @@ public final class CloudRtmManager: @unchecked Sendable {
         let oldCopy = await cloud.printerFileCreateTime(serial: serial, filename: filename)
         let download = PrinterDownload(
             taskId: serial,
-            send: { [self] method, params in
-                guard let data = try? JSONEncoder().encode(params) else {
-                    return .failure(.message("Failed to encode cloud download request."))
+            send: { [self] method, paramsJSON, timeoutSec in
+                switch await sendOnce(serial: serial, method: method, paramsJSON: paramsJSON, timeoutSec: timeoutSec) {
+                case .success: return nil
+                case .failure(let error): return error
                 }
-                return await control(
-                    serial: serial,
-                    method: method,
-                    paramsJSON: String(decoding: data, as: UTF8.self),
-                    timeoutSec: method == 1057 ? 20 : 5
-                )
+            },
+            reconnect: { [self] in
+                do {
+                    _ = try await connect(again: true)
+                    return nil
+                } catch {
+                    return .connection(error.localizedDescription)
+                }
+            },
+            machineStatus: { [self] in
+                let answer = await askOnce(serial: serial, method: 1002)
+                    .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+                return ModelBrowserHTTP.intValue((answer?["machine_status"] as? [String: Any])?["status"])
             },
             fileArrived: { [cloud] in
                 guard let oldCopy,
@@ -348,6 +394,9 @@ public final class CloudRtmManager: @unchecked Sendable {
                 }
             }
         )
+        // A cancelled print still calls its download off, which must not hit this one.
+        await printTurn.enter()
+        defer { printTurn.leave() }
         stateLock.withLock { downloads[serial] = download }
         defer {
             stateLock.withLock {
@@ -358,6 +407,11 @@ public final class CloudRtmManager: @unchecked Sendable {
         switch try await download.run(filename: filename, url: accessUrl, md5: md5Hex) {
         case .done:
             break
+        case .refused(let error):
+            throw error
+        case .busy(let machineStatus):
+            FirebaseTelemetry.logEvent("cloud_printer_busy", parameters: ["state": String(machineStatus ?? -1), "platform": "ios"])
+            throw CloudRtmError.message(Self.busyMessage(machineStatus))
         case .failed(let status, let message):
             throw CloudRtmError.message(
                 message ?? String(localized: "Printer failed to download G-code (status \(status)).")
@@ -393,9 +447,20 @@ public final class CloudRtmManager: @unchecked Sendable {
         else {
             throw CloudRtmError.message("Failed to encode cloud start print request.")
         }
-        let startRes = await control(serial: serial, method: 1020, paramsJSON: stJSON, timeoutSec: 20)
-        if case .failure(let err) = startRes {
-            throw err
+        if let error = try await download.startPrint(paramsJSON: stJSON) { throw error }
+    }
+
+    /// What to do about a printer that isn't idle, from its `machine_status.status`.
+    private static func busyMessage(_ machineStatus: Int?) -> String {
+        switch machineStatus {
+        case PrinterDownload.downloading:
+            return String(localized: "The printer is stuck on an earlier download. Turn it off and on again, then send the print once more.")
+        case PrinterDownload.makingVideo:
+            return String(localized: "The printer is still making a time-lapse video. Try again in a few minutes.")
+        case PrinterDownload.askingToResume:
+            return String(localized: "The printer asks on its screen whether to continue an interrupted print. Answer there, then send this print again.")
+        default:
+            return String(localized: "Printer is busy — wait for the current operation to finish.")
         }
     }
 
@@ -412,7 +477,7 @@ public final class CloudRtmManager: @unchecked Sendable {
         {
             let taskId = ModelBrowserHTTP.stringValue(params["taskID"])
                 ?? ModelBrowserHTTP.stringValue(json["serial"])
-            let download = stateLock.withLock { taskId.flatMap { downloads[$0] } ?? downloads.values.first }
+            let download = stateLock.withLock { taskId.map { downloads[$0] } ?? downloads.values.first }
             download?.onMessage(
                 status: ModelBrowserHTTP.intValue(params["status"]),
                 percent: ModelBrowserHTTP.intValue(params["progress"]) ?? ModelBrowserHTTP.intValue(params["percent"]),
@@ -454,7 +519,7 @@ public final class CloudRtmManager: @unchecked Sendable {
                 ?? ModelBrowserHTTP.stringValue(result?["error_msg"])
                 ?? ModelBrowserHTTP.stringValue(json["message"])
                 ?? String(localized: "printer error code \(code)")
-            waiter.resume(.failure(.message(errMsg)))
+            waiter.resume(.failure(.refused(code: code, errMsg)))
         }
     }
 
@@ -628,7 +693,7 @@ public final class CloudRtmManager: @unchecked Sendable {
 
             DispatchQueue.global().asyncAfter(deadline: .now() + timeoutSec) { [weak self] in
                 _ = self?.stateLock.withLock { self?.pendingReplies.removeValue(forKey: reqId) }
-                box.resume(.failure(.message("printer response timed out")))
+                box.resume(.failure(.connection("printer response timed out", mayHaveArrived: true)))
             }
 
             let opts = AgoraRtmPublishOptions()
@@ -637,7 +702,7 @@ public final class CloudRtmManager: @unchecked Sendable {
             kit.publish(channelName: channel, message: text, option: opts) { [weak self] _, errorInfo in
                 if let err = Self.formatError(errorInfo) {
                     _ = self?.stateLock.withLock { self?.pendingReplies.removeValue(forKey: reqId) }
-                    box.resume(.failure(.message(err)))
+                    box.resume(.failure(Self.publishError(err)))
                 }
             }
         }
@@ -702,13 +767,15 @@ public final class CloudRtmManager: @unchecked Sendable {
         }
     }
 
-    private static func isTransportError(_ msg: String) -> Bool {
+    private static func publishError(_ msg: String) -> CloudRtmError {
         let m = msg.lowercased()
-        return m.contains("timed out")
+        let timedOut = m.contains("timed out") || m.contains("timeout")
+        let connection = timedOut
             || m.contains("not connected")
             || m.contains("not logged in")
             || m.contains("token")
             || m.contains("publish")
             || m.contains("connection")
+        return connection ? .connection(msg, mayHaveArrived: timedOut) : .message(msg)
     }
 }

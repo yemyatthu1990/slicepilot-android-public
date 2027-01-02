@@ -1068,6 +1068,7 @@
 "The native library failed to load. Reinstall SlicePilot from the App Store." = "Не удалось загрузить нативную библиотеку. Переустановите SlicePilot из App Store.";
 "The price is up to you: downloading here is free, and you can support %@ on Cults3D." = "Цену выбираете вы: здесь скачивание бесплатное, а поддержать %@ можно на Cults3D.";
 "The print will be stopped and the printer will cool down. A stopped print cannot be resumed — the file has to be started again." = "Печать остановится и принтер остынет. Продолжить её нельзя — придётся запустить заново.";
+"The printer asks on its screen whether to continue an interrupted print. Answer there, then send this print again." = "Принтер спрашивает на своём экране, продолжить ли прерванную печать. Ответьте там, затем отправьте эту печать ещё раз.";
 "The printer did not announce a camera stream." = "Принтер не сообщил о видеопотоке камеры.";
 "The printer didn't answer. Open the app and try again." = "Принтер не ответил. Откройте приложение и попробуйте ещё раз.";
 "The printer didn't report its loaded AMS spools — mapping to Slots 1–4 directly." = "Принтер не передал катушки AMS — прямое назначение слотов 1–4.";
@@ -1076,6 +1077,8 @@
 "The printer doesn't have the spools this file was sliced for. Choose which ones to print from." = "В принтере нет катушек, для которых нарезан этот файл. Выберите, с каких печатать.";
 "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry." = "К принтеру подключено слишком много LAN-клиентов. Выключите и снова включите режим LAN на экране принтера и повторите попытку.";
 "The printer hasn't confirmed skipping \"%@\" yet. Check the print, and try again if the part isn't marked as skipped." = "Принтер ещё не подтвердил пропуск «%@». Проверьте печать и повторите, если деталь не отмечена как пропущенная.";
+"The printer is still making a time-lapse video. Try again in a few minutes." = "Принтер ещё создаёт таймлапс. Попробуйте снова через несколько минут.";
+"The printer is stuck on an earlier download. Turn it off and on again, then send the print once more." = "Принтер завис на предыдущей загрузке. Выключите и снова включите его, затем отправьте печать ещё раз.";
 "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)" = "Принтер отклонил LAN-подключение на порту %lld. Закройте Anycubic Slicer Next и другие LAN-приложения, выключите и снова включите режим LAN на принтере и повторите попытку. (%@)";
 "The printer refused to skip \"%@\". Parts can only be skipped while it is printing." = "Принтер отказался пропустить «%@». Детали можно пропускать только во время печати.";
 "The printer rejected the access code. Enter the code shown on its screen." = "Принтер отклонил код доступа. Введите код с его экрана.";

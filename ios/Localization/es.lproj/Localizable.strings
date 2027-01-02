@@ -1068,6 +1068,7 @@
 "The native library failed to load. Reinstall SlicePilot from the App Store." = "No se pudo cargar la biblioteca nativa. Vuelve a instalar SlicePilot desde la App Store.";
 "The price is up to you: downloading here is free, and you can support %@ on Cults3D." = "Tú decides el precio: la descarga aquí es gratis y puedes apoyar a %@ en Cults3D.";
 "The print will be stopped and the printer will cool down. A stopped print cannot be resumed — the file has to be started again." = "La impresión se detendrá y la impresora se enfriará. No se podrá reanudar.";
+"The printer asks on its screen whether to continue an interrupted print. Answer there, then send this print again." = "La impresora pregunta en su pantalla si debe continuar una impresión interrumpida. Responde allí y vuelve a enviar esta impresión.";
 "The printer did not announce a camera stream." = "La impresora no anunció ninguna transmisión de cámara.";
 "The printer didn't answer. Open the app and try again." = "La impresora no respondió. Abre la app e inténtalo de nuevo.";
 "The printer didn't report its loaded AMS spools — mapping to Slots 1–4 directly." = "La impresora no reportó bobinas AMS — asignando a ranuras 1–4.";
@@ -1076,6 +1077,8 @@
 "The printer doesn't have the spools this file was sliced for. Choose which ones to print from." = "La impresora no tiene las bobinas para las que se laminó este archivo. Elige con cuáles imprimir.";
 "The printer has too many LAN clients connected. Turn LAN Mode off and on again on the printer screen, then retry." = "La impresora tiene demasiados clientes LAN conectados. Desactiva y vuelve a activar el modo LAN en la pantalla de la impresora y reinténtalo.";
 "The printer hasn't confirmed skipping \"%@\" yet. Check the print, and try again if the part isn't marked as skipped." = "La impresora aún no ha confirmado que omite «%@». Revisa la impresión e inténtalo de nuevo si la pieza no aparece como omitida.";
+"The printer is still making a time-lapse video. Try again in a few minutes." = "La impresora todavía está creando un vídeo time-lapse. Inténtalo de nuevo en unos minutos.";
+"The printer is stuck on an earlier download. Turn it off and on again, then send the print once more." = "La impresora se ha quedado atascada en una descarga anterior. Apágala, vuelve a encenderla y envía la impresión otra vez.";
 "The printer refused the LAN connection on port %lld. Close Anycubic Slicer Next or other LAN apps, turn LAN Mode off and on again on the printer, then retry. (%@)" = "La impresora rechazó la conexión LAN en el puerto %lld. Cierra Anycubic Slicer Next u otras apps LAN, desactiva y vuelve a activar el modo LAN en la impresora y reinténtalo. (%@)";
 "The printer refused to skip \"%@\". Parts can only be skipped while it is printing." = "La impresora rechazó omitir «%@». Las piezas solo se pueden omitir mientras imprime.";
 "The printer rejected the access code. Enter the code shown on its screen." = "La impresora rechazó el código de acceso. Introduce el código que aparece en su pantalla.";
