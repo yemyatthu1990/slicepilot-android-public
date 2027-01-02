@@ -2077,6 +2077,8 @@ public enum LanPrinterClient {
                 // CC1 also serves it on 80. Only switch before the first chunk landed.
                 portIndex += 1
                 continue
+            } catch let err as URLError where err.code != .cancelled {
+                throw LanPrinterError.message(err.code == .networkConnectionLost ? slowWifiMessage : unreachableMessage(ip: ip))
             }
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             let text = String(data: respData, encoding: .utf8) ?? ""
@@ -2122,9 +2124,10 @@ public enum LanPrinterClient {
             do {
                 ack = try await CC1LanMonitor.startPrint(ip: ip, mainboard: serial, data: params, port: wsPort)
                 unreachable = 0
-            } catch where unreachable < 7 && !Task.isCancelled {
+            } catch where !Task.isCancelled {
                 // It did not get to the printer, so it can be sent again. Half a minute is enough to get back on the Wi-Fi.
                 unreachable += 1
+                guard unreachable < 8 else { throw LanPrinterError.message(unreachableMessage(ip: ip)) }
             }
         }
         guard ack == 0 else {
