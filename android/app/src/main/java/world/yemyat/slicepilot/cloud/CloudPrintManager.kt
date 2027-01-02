@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import world.yemyat.slicepilot.BuildConfig
 import world.yemyat.slicepilot.AppStrings
 import world.yemyat.slicepilot.R
+import world.yemyat.slicepilot.tracking.EventNotifier
 
 /**
  * Cloud printing via Elegoo's matrix cloud:
@@ -160,6 +161,12 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                             if (res.ok) null else res.message
                         },
                         reconnect = { error -> reconnect(printer, error) },
+                        machineStatus = {
+                            askOnce(printer, LanPrintMonitor.METHOD_GET_STATUS, JSONObject())
+                                ?.optJSONObject("machine_status")
+                                ?.optInt("status", -1)
+                                ?.takeIf { it >= 0 }
+                        },
                         fileArrived = {
                             val copy = oldCopy?.let { cloud.printerFileCreateTime(serial, originalName) }
                             Log.i(TAG, "printer went quiet, file created: before=$oldCopy now=$copy")
@@ -188,6 +195,10 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                         return@withContext CloudResult.Err(AppStrings.get(R.string.cl_printer_download_timed_out))
                     is PrinterDownload.Outcome.Refused ->
                         return@withContext CloudResult.Err(AppStrings.get(R.string.cl_download_request_failed, outcome.message))
+                    is PrinterDownload.Outcome.Busy -> {
+                        EventNotifier.trackEvent("cloud_printer_busy", mapOf("state" to (outcome.machineStatus ?: -1)))
+                        return@withContext CloudResult.Err(busyMessage(outcome.machineStatus))
+                    }
                     is PrinterDownload.Outcome.Failed ->
                         return@withContext CloudResult.Err(AppStrings.get(R.string.cl_printer_download_failed_status, outcome.status))
                 }
@@ -291,7 +302,7 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                     val sentAt = System.nanoTime()
                     val res = send(channel, method, params, ASK_TIMEOUT_MS)
                     val target = res.result?.optJSONObject("extruder")?.opt("target")
-                    Log.i(TAG, "part skip: $method $params ok=${res.ok} ${res.message} target=$target after ${(System.nanoTime() - sentAt) / 1_000_000} ms")
+                    Log.i(TAG, "ask: $method $params ok=${res.ok} ${res.message} target=$target after ${(System.nanoTime() - sentAt) / 1_000_000} ms")
                     connectionLost = !res.ok && isRtmTransportError(res.message)
                     res.result?.takeIf { res.ok }
                 }
@@ -299,7 +310,7 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "part skip: $method failed: ${e.message}")
+            Log.w(TAG, "ask: $method failed: ${e.message}")
             connectionLost = true
             null
         }
@@ -672,6 +683,15 @@ class CloudPrintManager(private val cloud: ElegooCloudClient) {
                 1009 -> AppStrings.get(R.string.cl_printer_busy_code, code)
                 1010 -> AppStrings.get(R.string.cl_command_unavailable_state_code, code)
                 else -> AppStrings.get(R.string.cl_printer_error_code, code)
+            }
+
+        /** What to do about a printer that isn't idle, from its `machine_status.status`. */
+        internal fun busyMessage(machineStatus: Int?): String =
+            when (machineStatus) {
+                PrinterDownload.DOWNLOADING -> AppStrings.get(R.string.cl_printer_stuck_download)
+                PrinterDownload.MAKING_VIDEO -> AppStrings.get(R.string.cl_printer_making_video)
+                PrinterDownload.ASKING_TO_RESUME -> AppStrings.get(R.string.cl_printer_asks_to_resume)
+                else -> friendlyErrorCode(1009)
             }
 
         internal fun friendlyRtmError(raw: String): String =

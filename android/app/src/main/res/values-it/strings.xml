@@ -494,6 +494,9 @@
     <string name="cl_status_starting_print">Avvio stampa…</string>
     <string name="cl_start_print_failed">Avvio stampa non riuscito: %1$s</string>
     <string name="cl_printer_busy_code">La stampante è occupata: completa o interrompi prima il lavoro in corso (codice %1$d)</string>
+    <string name="cl_printer_stuck_download">La stampante è bloccata su un download precedente. Spegnila e riaccendila, poi invia di nuovo la stampa.</string>
+    <string name="cl_printer_making_video">La stampante sta ancora creando un video time-lapse. Riprova tra qualche minuto.</string>
+    <string name="cl_printer_asks_to_resume">La stampante chiede sul suo schermo se continuare una stampa interrotta. Rispondi lì, poi invia di nuovo questa stampa.</string>
     <string name="cl_command_unavailable_state_code">Comando non disponibile nello stato attuale della stampante (codice %1$d)</string>
     <string name="cl_printer_error_code">codice di errore stampante %1$d</string>
     <string name="cl_printer_offline">La stampante è offline: verifica che sia accesa e connessa al Wi-Fi</string>

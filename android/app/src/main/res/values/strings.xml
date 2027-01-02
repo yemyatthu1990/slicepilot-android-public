@@ -494,6 +494,9 @@
     <string name="cl_status_starting_print">Starting print…</string>
     <string name="cl_start_print_failed">Start print failed: %1$s</string>
     <string name="cl_printer_busy_code">Printer is busy — finish or stop the current job first (code %1$d)</string>
+    <string name="cl_printer_stuck_download">The printer is stuck on an earlier download. Turn it off and on again, then send the print once more.</string>
+    <string name="cl_printer_making_video">The printer is still making a time-lapse video. Try again in a few minutes.</string>
+    <string name="cl_printer_asks_to_resume">The printer asks on its screen whether to continue an interrupted print. Answer there, then send this print again.</string>
     <string name="cl_command_unavailable_state_code">Command isn\'t available in the printer\'s current state (code %1$d)</string>
     <string name="cl_printer_error_code">printer error code %1$d</string>
     <string name="cl_printer_offline">Printer is offline — check that it\'s powered on and connected to Wi-Fi</string>

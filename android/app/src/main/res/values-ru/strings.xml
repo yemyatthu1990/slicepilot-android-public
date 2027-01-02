@@ -494,6 +494,9 @@
     <string name="cl_status_starting_print">Запуск печати…</string>
     <string name="cl_start_print_failed">Не удалось начать печать: %1$s</string>
     <string name="cl_printer_busy_code">Принтер занят — сначала завершите или остановите текущее задание (код %1$d)</string>
+    <string name="cl_printer_stuck_download">Принтер завис на предыдущей загрузке. Выключите и снова включите его, затем отправьте печать ещё раз.</string>
+    <string name="cl_printer_making_video">Принтер ещё создаёт таймлапс. Попробуйте снова через несколько минут.</string>
+    <string name="cl_printer_asks_to_resume">Принтер спрашивает на своём экране, продолжить ли прерванную печать. Ответьте там, затем отправьте эту печать ещё раз.</string>
     <string name="cl_command_unavailable_state_code">Команда недоступна в текущем состоянии принтера (код %1$d)</string>
     <string name="cl_printer_error_code">код ошибки принтера %1$d</string>
     <string name="cl_printer_offline">Принтер не в сети — проверьте, что он включён и подключён к Wi-Fi</string>

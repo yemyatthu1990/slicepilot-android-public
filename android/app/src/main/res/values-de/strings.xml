@@ -494,6 +494,9 @@
     <string name="cl_status_starting_print">Druck wird gestartet…</string>
     <string name="cl_start_print_failed">Druckstart fehlgeschlagen: %1$s</string>
     <string name="cl_printer_busy_code">Drucker ist beschäftigt — aktuellen Auftrag erst beenden oder stoppen (Code %1$d)</string>
+    <string name="cl_printer_stuck_download">Der Drucker hängt noch an einem früheren Download. Schalte ihn aus und wieder ein und sende den Druck dann noch einmal.</string>
+    <string name="cl_printer_making_video">Der Drucker erstellt noch ein Zeitraffervideo. Versuche es in ein paar Minuten noch einmal.</string>
+    <string name="cl_printer_asks_to_resume">Der Drucker fragt auf seinem Bildschirm, ob er einen unterbrochenen Druck fortsetzen soll. Antworte dort und sende diesen Druck dann noch einmal.</string>
     <string name="cl_command_unavailable_state_code">Befehl ist im aktuellen Druckerzustand nicht verfügbar (Code %1$d)</string>
     <string name="cl_printer_error_code">Druckerfehlercode %1$d</string>
     <string name="cl_printer_offline">Drucker ist offline — prüfe, ob er eingeschaltet und mit dem WLAN verbunden ist</string>

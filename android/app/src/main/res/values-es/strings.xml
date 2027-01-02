@@ -494,6 +494,9 @@
     <string name="cl_status_starting_print">Iniciando impresión…</string>
     <string name="cl_start_print_failed">No se pudo iniciar la impresión: %1$s</string>
     <string name="cl_printer_busy_code">La impresora está ocupada: termina o detén primero el trabajo actual (código %1$d)</string>
+    <string name="cl_printer_stuck_download">La impresora se ha quedado atascada en una descarga anterior. Apágala, vuelve a encenderla y envía la impresión otra vez.</string>
+    <string name="cl_printer_making_video">La impresora todavía está creando un vídeo time-lapse. Inténtalo de nuevo en unos minutos.</string>
+    <string name="cl_printer_asks_to_resume">La impresora pregunta en su pantalla si debe continuar una impresión interrumpida. Responde allí y vuelve a enviar esta impresión.</string>
     <string name="cl_command_unavailable_state_code">El comando no está disponible en el estado actual de la impresora (código %1$d)</string>
     <string name="cl_printer_error_code">código de error de la impresora %1$d</string>
     <string name="cl_printer_offline">La impresora está desconectada: comprueba que esté encendida y conectada al Wi-Fi</string>

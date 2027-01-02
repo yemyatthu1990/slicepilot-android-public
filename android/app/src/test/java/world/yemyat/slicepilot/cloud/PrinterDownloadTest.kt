@@ -20,6 +20,8 @@ class PrinterDownloadTest {
         /** The error of the first try, and what logging in again returns. */
         val firstAnswer: String? = answer,
         val reconnects: suspend Printer.() -> String? = { answer },
+        /** What it says it is doing, asked after its first refusal. */
+        val doing: suspend Printer.() -> Int? = { 1 },
         val onSend: Printer.() -> Unit = {},
         val fileArrivesAt: Long = Long.MAX_VALUE,
         val onTick: suspend Printer.() -> Unit = {},
@@ -38,9 +40,10 @@ class PrinterDownloadTest {
                     if (method == 1058) null else if (commands.count { it == method } == 1) firstAnswer else answer
                 },
                 reconnect = { error ->
-                    assertEquals(firstAnswer, error)
-                    reconnects()
+                    // An answer shows that the connection works.
+                    if (error == busy) error else reconnects().also { assertEquals(firstAnswer, error) }
                 },
+                machineStatus = { doing() },
                 fileArrived = {
                     lookups += now
                     now >= fileArrivesAt
@@ -212,6 +215,60 @@ class PrinterDownloadTest {
     fun `cancelling a refused request leaves the printer's other download alone`() {
         val printer = cancelled({ Printer(answer = busy, onSend = { cancel() }) })
         assertEquals(listOf(1057), printer.commands)
+    }
+
+    @Test
+    fun `an old download that keeps the printer busy is called off`() {
+        val printer = Printer(answer = null, firstAnswer = busy, onTick = { if (now == 1_000L) says(status = 3) else if (now == minute) says(status = 1) })
+        assertEquals(Outcome.Done, printer.run())
+        assertEquals(listOf(1057, 1058, 1057), printer.commands)
+        assertEquals("what it says about the old one does not count", minute, printer.now)
+    }
+
+    @Test
+    fun `an old download can take a moment to end`() {
+        val printer = Printer(answer = null, firstAnswer = busy, doing = { if (now < 3_000) 11 else 1 }, onTick = { if (now == 3_000L) says(status = 3) else if (now == 10_000L) says(status = 1) })
+        assertEquals(Outcome.Done, printer.run())
+        assertEquals(listOf(1057, 1058, 1057), printer.commands)
+        assertEquals(10_000L, printer.now)
+    }
+
+    @Test
+    fun `an old download that has stalled stays`() {
+        val printer = Printer(answer = busy, doing = { 11 })
+        assertEquals(Outcome.Busy(11), printer.run())
+        assertEquals(listOf(1057, 1058), printer.commands)
+        assertEquals(5_000L, printer.now)
+    }
+
+    @Test
+    fun `a printer that does something else is busy`() {
+        for (status in listOf(2, 5, 12, 15)) {
+            val printer = Printer(answer = busy, doing = { status })
+            assertEquals(Outcome.Busy(status), printer.run())
+            assertEquals(listOf(1057, 1058), printer.commands)
+        }
+    }
+
+    @Test
+    fun `a printer that does not say what it is doing is asked once more`() {
+        assertEquals(Outcome.Done, Printer(answer = null, firstAnswer = busy, doing = { null }, onTick = { says(status = 1) }).run())
+        val printer = Printer(answer = busy, doing = { null })
+        assertEquals(Outcome.Busy(null), printer.run())
+        assertEquals(listOf(1057, 1058, 1057), printer.commands)
+    }
+
+    @Test
+    fun `cancelling while an old download ends sends nothing more`() {
+        val printer = cancelled({ Printer(answer = null, firstAnswer = busy, doing = { 11 }, onTick = { if (now == 2_000L) cancel() }) })
+        assertEquals(listOf(1057, 1058, 1058), printer.commands)
+    }
+
+    @Test
+    fun `a busy printer gets no second request after a long time in the background`() {
+        val printer = Printer(answer = null, firstAnswer = busy, doing = { now += 60 * minute; 1 })
+        assertEquals(Outcome.Busy(1), printer.run())
+        assertEquals(listOf(1057, 1058), printer.commands)
     }
 
     @Test
