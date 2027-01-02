@@ -720,6 +720,9 @@ enum PrintablesAPI {
 
 // MARK: - MakerWorld / Bambu Lab API (`ModelBrowser.kt:1991`)
 
+/// MakerWorld wants to see that a person is asking. Only its own page can show that check (`MakerworldAPI.pageURL`).
+struct MakerworldCheckNeeded: Error {}
+
 enum MakerworldAPI {
     private static let gateway = "https://api.bambulab.com/v1/design-service"
     private static let searchService = "https://api.bambulab.com/v1/search-service"
@@ -1091,6 +1094,29 @@ enum MakerworldAPI {
         )
     }
 
+    /// The page of `designId` on MakerWorld, with the print profile of `fileUrl` picked. The site itself moves on to the
+    /// user's language.
+    static func pageURL(designId: String, fileUrl: String) -> URL? {
+        let profile = fileUrl.components(separatedBy: "makerworld://instance/").dropFirst().first.map { "#profileId-\($0)" }
+        return URL(string: "https://makerworld.com/en/models/\(designId)\(profile ?? "")")
+    }
+
+    /// The model file behind a link of a MakerWorld page, or nil when the link leads somewhere else. "Download 3MF"
+    /// goes straight to MakerWorld's file server, "Open in Bambu Studio" wraps the same address for that program.
+    static func modelFile(behind link: URL) -> URL? {
+        var address = link.absoluteString
+        for studio in ["bambustudio://open?file=", "bambustudioopen://"] where address.lowercased().hasPrefix(studio) {
+            guard let plain = String(address.dropFirst(studio.count)).removingPercentEncoding else { return nil }
+            address = plain.components(separatedBy: "&name=")[0]
+            break
+        }
+        guard let file = URL(string: address), file.scheme?.lowercased() == "https",
+              let host = file.host?.lowercased(), host == "bblmw.com" || host.hasSuffix(".bblmw.com"),
+              ModelBrowserHTTP.isModelFile(file.path)
+        else { return nil }
+        return file
+    }
+
     static func downloadUrl(ref: String, token: String?) async throws -> String {
         guard let token, !token.isEmpty else {
             throw ModelBrowserError.message(ModelBrowserHTTP.makerWorldSignInRequired)
@@ -1118,6 +1144,7 @@ enum MakerworldAPI {
         if code == 401 || code == 403 {
             throw ModelBrowserError.message(ModelBrowserHTTP.makerWorldSignInRequired)
         }
+        if code == 418 { throw MakerworldCheckNeeded() }
         guard (200...299).contains(code) else {
             throw ModelBrowserError.message(String(localized: "MakerWorld download returned HTTP \(code)"))
         }

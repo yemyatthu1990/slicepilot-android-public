@@ -561,6 +561,7 @@
 "MakerWorld returned no download link for this file." = "MakerWorld hat für diese Datei keinen Download-Link geliefert.";
 "MakerWorld returned no model link." = "MakerWorld hat keinen Modell-Link geliefert.";
 "MakerWorld timed out while generating this Fusion model." = "Zeitüberschreitung bei MakerWorld beim Erzeugen dieses Fusion-Modells.";
+"MakerWorld wants to check that you're human. Tap the green download button on the page and complete the check, then the model opens in SlicePilot." = "MakerWorld möchte prüfen, ob du ein Mensch bist. Tippe auf der Seite auf den grünen Download-Button und löse die Aufgabe. Danach öffnet sich das Modell in SlicePilot.";
 "MakerWorld's mesh could not be converted to STL." = "Das MakerWorld-Mesh konnte nicht in STL umgewandelt werden.";
 "Malformed G-code coordinates" = "Fehlerhafte G-Code-Koordinaten";
 "Manage" = "Verwalten";

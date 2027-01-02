@@ -176,6 +176,26 @@ struct ModelDetailView: View {
                     )
                 }
             }
+            .fullScreenCover(item: Binding(
+                get: { browser.state.makerworldCheck },
+                set: { if $0 == nil { browser.makerworldCheckCancelled() } }
+            )) { page in
+                MakerWorldWebViewScreen(
+                    url: page.url,
+                    title: ModelSource.makerWorld.label,
+                    bannerHint: String(localized: "MakerWorld wants to check that you're human. Tap the green download button on the page and complete the check, then the model opens in SlicePilot."),
+                    accessToken: browser.customizer.accessToken,
+                    tokenPayload: browser.customizer.signedIn
+                        ? { await browser.customizer.appBridgePayload() }
+                        : nil,
+                    onCookies: { browser.customizer.setWebCookies($0) },
+                    onWebSession: { access, refresh, uid in
+                        browser.setBambuWebSession(accessToken: access, refreshToken: refresh, uid: uid)
+                    },
+                    takesFile: { browser.makerworldCheckTakes($0) },
+                    onDismiss: { browser.makerworldCheckCancelled() }
+                )
+            }
             .fullScreenCover(isPresented: $showMakerWorldWebSignIn) {
                 if let loginURL = URL(string: BambuSocialLogin.signInURL) {
                     MakerWorldWebViewScreen(

@@ -391,6 +391,13 @@ public struct SavedSourceState: Hashable, Sendable {
     }
 }
 
+/// The page of a model whose download MakerWorld wants a human check for.
+public struct MakerworldCheckPage: Hashable, Identifiable, Sendable {
+    public let url: URL
+
+    public var id: URL { url }
+}
+
 /// `repo/ModelBrowser.kt:103 BrowseState` — everything the browse UI renders, in one value.
 /// Ported whole (not just the fields Home reads) so the Browse screen does not have to reshape
 /// it later.
@@ -445,6 +452,8 @@ public struct BrowseState: Hashable, Sendable {
     public var cultsEmail: String = ""
     /// True while Cults wants its human check done; the UI shows that page, then calls `cultsCheckPassed`.
     public var cultsNeedsCheck: Bool = false
+    /// The page to show when MakerWorld wants its human check done; its links then go to `makerworldCheckTakes`.
+    public var makerworldCheck: MakerworldCheckPage?
 
     /// Recent search queries, newest first (persisted in `UserDefaults`).
     public var searchHistory: [String] = []
@@ -556,6 +565,8 @@ public final class ModelBrowser: ObservableObject {
     private var bambuToken: String = ""
     private let printablesAuth: PrintablesAuth
 
+    /// The file MakerWorld wants its check for, and what to do once its page has handed it over.
+    private var makerworldWaiting: (file: ModelFile, resume: (ModelFile) -> Void)?
     /// What to run again once the user has passed Cults' check.
     private var cultsRetry: (() -> Void)?
     /// Checks shown since something last worked, so one that keeps coming back can't loop.
@@ -891,6 +902,7 @@ public final class ModelBrowser: ObservableObject {
     /// `ModelBrowser.closeDetail()` (`repo/ModelBrowser.kt:938`).
     public func closeDetail() {
         detailGeneration += 1
+        makerworldCheckCancelled()
         state.detail = nil
         state.loadingDetail = false
     }
@@ -1043,6 +1055,12 @@ public final class ModelBrowser: ObservableObject {
                     self.state.favoritingFile = nil
                     self.askCultsCheck { [weak self] in self?.favoriteFile(detail, file: file, onDone: onDone) }
                 }
+            } catch is MakerworldCheckNeeded {
+                await MainActor.run {
+                    guard let self else { return }
+                    self.state.favoritingFile = nil
+                    self.askMakerworldCheck(file) { [weak self] in self?.favoriteFile(detail, file: $0, onDone: onDone) }
+                }
             } catch let found as SeveralModels {
                 await MainActor.run {
                     self?.state.favoritingFile = nil
@@ -1094,6 +1112,13 @@ public final class ModelBrowser: ObservableObject {
                     self.state.downloadingFile = nil
                     self.state.downloadProgress = 0
                     self.askCultsCheck { [weak self] in self?.download(file, onDone: onDone) }
+                }
+            } catch is MakerworldCheckNeeded {
+                await MainActor.run {
+                    guard let self else { return }
+                    self.state.downloadingFile = nil
+                    self.state.downloadProgress = 0
+                    self.askMakerworldCheck(file) { [weak self] in self?.download($0, onDone: onDone) }
                 }
             } catch let found as SeveralModels {
                 await MainActor.run {
@@ -1384,6 +1409,35 @@ public final class ModelBrowser: ObservableObject {
         state.cultsNeedsCheck = false
         // A model that was waiting for the check has nothing to show without it.
         state.loadingDetail = false
+    }
+
+    // --- MakerWorld's human check before a download (Android `ModelBrowser.makerworldCheck*`) ---
+
+    private func askMakerworldCheck(_ file: ModelFile, resume: @escaping (ModelFile) -> Void) {
+        // Nobody is waiting for the file any more once its model has been closed.
+        guard let detail = state.detail, detail.files.contains(file),
+              let page = MakerworldAPI.pageURL(designId: detail.listing.id, fileUrl: file.url)
+        else { return }
+        makerworldWaiting = (file, resume)
+        FirebaseTelemetry.logEvent("makerworld_check_shown")
+        state.makerworldCheck = MakerworldCheckPage(url: page)
+    }
+
+    /// MakerWorld's page is about to open `link`. A model file means that the user is past the check: the download goes
+    /// on with it, and the page is done. Anything else is the page's own business.
+    public func makerworldCheckTakes(_ link: URL) -> Bool {
+        guard let (file, resume) = makerworldWaiting, let found = MakerworldAPI.modelFile(behind: link) else { return false }
+        makerworldCheckCancelled()
+        FirebaseTelemetry.logEvent("makerworld_check_passed")
+        // The page has the designer's other files as well. Those keep their own name.
+        let asked = found.pathExtension.lowercased() == (file.name as NSString).pathExtension.lowercased()
+        resume(ModelFile(name: asked ? file.name : found.lastPathComponent, url: found.absoluteString, sizeBytes: file.sizeBytes))
+        return true
+    }
+
+    public func makerworldCheckCancelled() {
+        makerworldWaiting = nil
+        state.makerworldCheck = nil
     }
 
     // --- MakerWorld (Bambu Lab) sign-in --------------------------------------

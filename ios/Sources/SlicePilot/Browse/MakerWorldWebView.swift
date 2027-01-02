@@ -4,8 +4,9 @@
 //  Port of `android/app/src/main/java/world/yemyat/slicepilot/ui/MakerWorldWebView.kt`.
 //  In-app `WKWebView` for MakerWorld / Bambu Lab sign-in (`https://bambulab.com/en/sign-in` with
 //  the Bambu Studio `wx` bridge, loopback `ASWebAuthenticationSession` third-party OAuth handoff,
-//  ticket exchange, and `localStorage`/cookie session polling) and MakerLab Parametric Model Maker
-//  fallback (extracting `__NEXT_DATA__` OpenSCAD source and hooking `scad/modelv2` generation results).
+//  ticket exchange, and `localStorage`/cookie session polling), MakerLab Parametric Model Maker
+//  fallback (extracting `__NEXT_DATA__` OpenSCAD source and hooking `scad/modelv2` generation results),
+//  and a model's own page when MakerWorld wants its human check before a download.
 //
 
 import SliceKit
@@ -27,6 +28,9 @@ struct MakerWorldWebViewScreen: View {
     var onHarvestedScad: (String) -> Void = { _ in }
     var onHarvestedPayload: (String) -> Void = { _ in }
     var onLoadGeneratedModel: (String) -> Void = { _ in }
+    /// Set for a model's own page, which is only here to hand over its file: sees every address the page wants to
+    /// open and returns true for one it takes.
+    var takesFile: ((URL) -> Bool)? = nil
     var onDismiss: () -> Void
 
     @Environment(\.appColorScheme) private var colors
@@ -55,10 +59,13 @@ struct MakerWorldWebViewScreen: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                Button("Done", action: onDismiss)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(colors.primary)
-                    .buttonStyle(.plain)
+                // Taking a file ends the page by itself; "Done" would only look like the way to get it.
+                if takesFile == nil {
+                    Button("Done", action: onDismiss)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(colors.primary)
+                        .buttonStyle(.plain)
+                }
             }
             .padding(.horizontal, Space.md)
             .padding(.vertical, 8)
@@ -111,7 +118,8 @@ struct MakerWorldWebViewScreen: View {
                     if let job = MakerworldCustomizer.parseJobFromJSONString(json) {
                         capturedJob = job
                     }
-                }
+                },
+                takesFile: takesFile
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -214,6 +222,9 @@ private struct MakerWorldWKRepresentable: UIViewRepresentable {
     let onHarvestedScad: (String) -> Void
     let onHarvestedPayload: (String) -> Void
     let onPmmResult: (String) -> Void
+    let takesFile: ((URL) -> Bool)?
+
+    private var customizing: Bool { !signInMode && takesFile == nil }
 
     private static let spHandlerName = "slicepilotBridge"
     private static let wxHandlerName = "wx"
@@ -331,6 +342,24 @@ private struct MakerWorldWKRepresentable: UIViewRepresentable {
     })();
     """
 
+    /// Lets the download button of a model's page say "Download 3MF" instead of "Open in Bambu Studio", as its menu would.
+    private static let pick3mfJS =
+        "try { localStorage.setItem('model_operate_last_key', 'download_3mf') } catch (e) {}"
+
+    /// Brings that button into view, it is below the photos and the print profiles.
+    private static let showDownloadJS = """
+    (function () {
+      if (window.__slicepilotShown) return;
+      window.__slicepilotShown = true;
+      var tries = 0;
+      var timer = setInterval(function () {
+        var button = document.querySelector('.primaryButton');
+        if (button) button.scrollIntoView({ block: 'center' });
+        if (button || ++tries > 40) clearInterval(timer);
+      }, 250);
+    })();
+    """
+
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
     }
@@ -354,8 +383,10 @@ private struct MakerWorldWKRepresentable: UIViewRepresentable {
         ucc.add(context.coordinator, name: Self.wxHandlerName)
         if signInMode {
             ucc.addUserScript(WKUserScript(source: Self.slicerBridgeShimJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        } else {
+        } else if customizing {
             ucc.addUserScript(WKUserScript(source: Self.hookJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        } else {
+            ucc.addUserScript(WKUserScript(source: Self.pick3mfJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         cfg.userContentController = ucc
 
@@ -440,7 +471,7 @@ private struct MakerWorldWKRepresentable: UIViewRepresentable {
                     guard !Task.isCancelled, let self, let wv = self.webView else { break }
                     if MakerWorldOriginPolicy.isTrusted(wv.url) {
                         self.harvestCookiesAndSession(wv)
-                        if !self.parent.signInMode {
+                        if self.parent.customizing {
                             self.harvestScadSource(wv)
                         }
                     }
@@ -470,6 +501,10 @@ private struct MakerWorldWKRepresentable: UIViewRepresentable {
                 decisionHandler(.cancel)
                 return
             }
+            if parent.takesFile?(target) == true {
+                decisionHandler(.cancel)
+                return
+            }
             if MakerWorldOriginPolicy.isTrusted(target) {
                 decisionHandler(.allow)
                 return
@@ -495,8 +530,10 @@ private struct MakerWorldWKRepresentable: UIViewRepresentable {
                 webView.evaluateJavaScript(MakerWorldWKRepresentable.slicerBridgeShimJS, completionHandler: nil)
             }
             harvestCookiesAndSession(webView)
-            if !parent.signInMode {
+            if parent.customizing {
                 harvestScadSource(webView)
+            } else if parent.takesFile != nil {
+                webView.evaluateJavaScript(MakerWorldWKRepresentable.showDownloadJS, completionHandler: nil)
             }
         }
 
