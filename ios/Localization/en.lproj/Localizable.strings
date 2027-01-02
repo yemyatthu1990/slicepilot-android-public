@@ -167,6 +167,7 @@
 "By continuing with Google, you agree to the ELEGOO Terms of Service and Privacy Policy." = "By continuing with Google, you agree to the ELEGOO Terms of Service and Privacy Policy.";
 "CC1 upload failed (HTTP %lld): %@" = "CC1 upload failed (HTTP %lld): %@";
 "CC2 upload failed (HTTP %lld): %@" = "CC2 upload failed (HTTP %lld): %@";
+"The Wi-Fi connection to the printer is too slow or keeps dropping. Move your device or the printer closer to the router and try again." = "The Wi-Fi connection to the printer is too slow or keeps dropping. Move your device or the printer closer to the router and try again.";
 "Calibration" = "Calibration";
 "Camera" = "Camera";
 "Camera HTTP %lld: %@" = "Camera HTTP %lld: %@";

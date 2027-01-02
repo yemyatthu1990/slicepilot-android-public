@@ -167,6 +167,7 @@
 "By continuing with Google, you agree to the ELEGOO Terms of Service and Privacy Policy." = "Al continuar con Google, aceptas los Términos y la Política de privacidad de ELEGOO.";
 "CC1 upload failed (HTTP %lld): %@" = "Falló la subida a CC1 (HTTP %lld): %@";
 "CC2 upload failed (HTTP %lld): %@" = "Falló la subida a CC2 (HTTP %lld): %@";
+"The Wi-Fi connection to the printer is too slow or keeps dropping. Move your device or the printer closer to the router and try again." = "La conexión Wi-Fi con la impresora es demasiado lenta o se corta. Acerca tu dispositivo o la impresora al router e inténtalo de nuevo.";
 "Calibration" = "Calibración";
 "Camera" = "Cámara";
 "Camera HTTP %lld: %@" = "Cámara HTTP %lld: %@";

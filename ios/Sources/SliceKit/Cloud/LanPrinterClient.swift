@@ -1821,7 +1821,13 @@ public enum LanPrinterClient {
         return coded.hasPrefix(" ") ? "%20" + coded.dropFirst() : coded
     }
 
-    /// Sends the file in 1 MiB pieces, all over one connection: the printer ties the upload to it.
+    /// The size of the next piece, for about a second of sending. The printer drops an upload after 5 to 10 seconds
+    /// without a whole piece: over a slow connection pieces of 1 MiB never got there in time (HTTP 408).
+    static func cc2PieceSize(after bytes: Int, seconds: Double) -> Int {
+        min(max(Int(Double(bytes) / max(seconds, 0.01)), 64 << 10), 1 << 20)
+    }
+
+    /// Sends the file in pieces, all over one connection: the printer ties the upload to it.
     /// Returns what went wrong when starting over may help, nil when the printer has the file.
     private static func sendCC2File(
         _ data: Data,
@@ -1833,9 +1839,11 @@ public enum LanPrinterClient {
         config.httpMaximumConnectionsPerHost = 1
         let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
-        let pieceSize = 1024 * 1024
-        for offset in stride(from: 0, to: data.count, by: pieceSize) {
+        var offset = 0
+        var pieceSize = 256 << 10
+        while offset < data.count {
             let end = min(offset + pieceSize, data.count)
+            let began = ContinuousClock.now
             var piece = request
             piece.setValue("bytes \(offset)-\(end - 1)/\(data.count)", forHTTPHeaderField: "Content-Range")
             piece.httpBody = data.subdata(in: offset..<end)
@@ -1851,18 +1859,28 @@ public enum LanPrinterClient {
             if code == 401 {
                 throw LanPrinterError.message(accessCodeRejectedMessage)
             }
+            // The printer only takes files while it does nothing else.
+            if code == 400 {
+                throw LanPrinterError.message(String(localized: "Printer is busy — wait for the current operation to finish."))
+            }
+            // More than 5 seconds went by without a whole piece.
+            if code == 408 {
+                return String(localized: "The Wi-Fi connection to the printer is too slow or keeps dropping. Move your device or the printer closer to the router and try again.")
+            }
             // The printer reports a damaged upload with HTTP 200, too.
             let json = try? JSONSerialization.jsonObject(with: reply) as? [String: Any]
             let accepted = (ModelBrowserHTTP.intValue(json?["error_code"]) ?? 0) == 0
             if !(200...299).contains(code) || !accepted {
                 let body = String(decoding: reply, as: UTF8.self).prefix(180)
                 let message = String(localized: "CC2 upload failed (HTTP \(code)): \(String(body))")
-                // 408: more than 5 seconds went by between two pieces. 429: too many unfinished uploads.
-                if (400...499).contains(code), code != 408, code != 429 {
+                // 429: too many unfinished uploads.
+                if (400...499).contains(code), code != 429 {
                     throw LanPrinterError.message(message)
                 }
                 return message
             }
+            pieceSize = cc2PieceSize(after: end - offset, seconds: began.duration(to: .now) / .seconds(1))
+            offset = end
             let pct = Int(Double(end) * 100.0 / Double(data.count))
             onStatus?(String(localized: "Uploading G-code… \(pct)%"))
         }
