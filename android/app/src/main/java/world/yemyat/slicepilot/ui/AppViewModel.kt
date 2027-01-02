@@ -5090,19 +5090,38 @@ class AppViewModel(
                 LanReachability.watch(
                     recheck = lanRecheck,
                     // An upload fills the connection, and says itself when it fails.
-                    probe = {
-                        if (printSimJob?.isActive == true) {
-                            null
-                        } else {
-                            LanReachability.canConnect(address.first, address.second).also { _lanPrinterChecking.value = false }
-                        }
-                    },
+                    probe = { if (printSimJob?.isActive == true) null else LanReachability.canConnect(address.first, address.second) },
+                    isPrinter = { monitoredLanId != id || _printStatus.value?.live == true },
+                    search = ::followMovedLanPrinter,
                 ) { reachable ->
+                    _lanPrinterChecking.value = false
                     onLanPrinterReachable(reachable, lost = answered)
                     answered = reachable
                 }
             }
         }
+    }
+
+    /** Goes on with the printer at the address the router has given it. False when it answers nowhere else. */
+    private suspend fun followMovedLanPrinter(): Boolean {
+        val printer = selectedPrinter?.lanPrinter ?: return false
+        val ip = lanPrint.newAddress(printer) ?: return false
+        if (printSimJob?.isActive == true || selectedPrinter?.lanPrinter != printer) return false
+        EventNotifier.trackEvent("lan_printer_moved", mapOf("protocol" to printer.protocol.name))
+        answeredLanPrinterIds += printer.id
+        val wasMonitored = monitoredLanId == printer.id
+        val wasPrinting = printMonitorActive
+        // A printer added by its address is called after it.
+        selectLanPrinter(printer.copy(ip = ip, name = printer.name.replace("(${printer.ip})", "($ip)")))
+        val moved = selectedPrinter ?: return true
+        // Selecting a printer ends the watch of the one before, here it is the same one.
+        if (wasPrinting) {
+            printMonitorActive = true
+            printNotificationTracker.begin(justStarted = false, nowMs = android.os.SystemClock.elapsedRealtime())
+            persistPrintSession(moved)
+        }
+        if (wasMonitored && printMonitorJob?.isActive != true) startPrintMonitoring(moved, storedAccessCode(printer))
+        return true
     }
 
     /** [lost]: it did answer before, so this is news and worth a message. */
@@ -5139,8 +5158,8 @@ class AppViewModel(
     private fun saveLanPrinter(printer: world.yemyat.slicepilot.cloud.LanPrintManager.DiscoveredPrinter) {
         savedLanStore.save(printer)
         _savedLanPrinterIds.value = savedLanStore.printers.map { it.id }.toSet()
-        if (_lanPrinters.value.none { it.id == printer.id }) {
-            _lanPrinters.value = listOf(printer) + _lanPrinters.value
+        _lanPrinters.update { list ->
+            if (list.none { it.id == printer.id }) listOf(printer) + list else list.map { if (it.id == printer.id) printer else it }
         }
     }
 

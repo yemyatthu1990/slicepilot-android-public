@@ -1,8 +1,12 @@
 package world.yemyat.slicepilot.cloud
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,6 +54,56 @@ class LanReachabilityTest {
 
     @Test
     fun noCheckChangesNothing() = assertEquals(listOf(null, null, false, null), play(false, null, false, null))
+
+    /** The seconds at which the printer was looked for elsewhere, on a clock that does not wait for real. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun searches(
+        seconds: Int,
+        answer: Boolean?,
+        isPrinter: Boolean = true,
+        recheckAt: Int? = null,
+        found: Boolean = false,
+    ): List<Int> {
+        val searched = mutableListOf<Int>()
+        runTest {
+            val recheck = Channel<Unit>(Channel.CONFLATED)
+            val job =
+                launch {
+                    LanReachability.watch(
+                        recheck = recheck,
+                        probe = { answer },
+                        isPrinter = { isPrinter },
+                        search = { searched += (currentTime / 1000).toInt(); found },
+                        now = { currentTime },
+                    ) {}
+                }
+            recheckAt?.let {
+                delay(it * 1000L)
+                recheck.send(Unit)
+            }
+            delay((seconds - (recheckAt ?: 0)) * 1000L)
+            job.cancel()
+        }
+        return searched
+    }
+
+    @Test
+    fun aPrinterThatIsGoneIsLookedForAtOnceAndThenOnceAMinute() = assertEquals(listOf(2, 62, 122), searches(125, answer = false))
+
+    @Test
+    fun askingForACheckLooksForItAgain() = assertEquals(listOf(2, 20, 80), searches(85, answer = false, recheckAt = 20))
+
+    @Test
+    fun somethingElseAtItsAddressIsNoAnswer() = assertEquals(listOf(15, 75), searches(85, answer = true, isPrinter = false))
+
+    @Test
+    fun aPrinterThatAnswersIsNotLookedFor() = assertEquals(emptyList<Int>(), searches(125, answer = true, recheckAt = 20))
+
+    @Test
+    fun nothingIsLookedForDuringAnUpload() = assertEquals(emptyList<Int>(), searches(125, answer = null, recheckAt = 20))
+
+    @Test
+    fun theWatchIsOverOnceItWasFoundElsewhere() = assertEquals(listOf(2), searches(125, answer = false, found = true))
 
     @Test
     fun aListeningPortAnswersAndAClosedOneDoesNot() =

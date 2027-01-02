@@ -3,6 +3,7 @@ package world.yemyat.slicepilot.cloud
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -126,5 +127,16 @@ class LanPrintManagerTest {
     @Test
     fun aPrintWithoutSlotsAsksNothing() {
         assertEquals(emptyList<PrintSlot>(), LanPrintManager.slotsForStart(emptyList()) { error("asked") })
+    }
+
+    @Test
+    fun anAddressBelongsToAnotherNetworkOutsideItsPrefix() {
+        fun same(a: String, b: String, prefix: Int) = LanPrintManager.isSameNetwork(a, b, prefix)
+        assertTrue(same("192.168.1.20", "192.168.1.77", 24))
+        assertFalse(same("192.168.1.20", "192.168.2.20", 24))
+        assertTrue("one network of 512 addresses", same("192.168.0.20", "192.168.1.77", 23))
+        assertFalse(same("10.0.0.5", "192.168.1.5", 8))
+        assertFalse(same("printer.local", "192.168.1.5", 24))
+        assertFalse(same("192.168.1.5", "fe80::1%wlan0", 64))
     }
 }

@@ -20,6 +20,12 @@ internal object LanReachability {
     const val CHECK_WHILE_AWAY_MS = 5_000L
     const val CONNECT_TIMEOUT_MS = 4_000
 
+    /** How often to look for the printer at another address. */
+    const val SEARCH_MS = 60_000L
+
+    /** So long the connection to the printer may take before it counts that nothing came from it. */
+    const val SETTLE_MS = 10_000L
+
     /** One missed answer is a hiccup, two in a row are not. */
     const val MISSES = 2
 
@@ -51,23 +57,34 @@ internal object LanReachability {
     /**
      * Checks until it is cancelled and reports every certain answer, also when it is the same as before.
      * [recheck] asks for a check right away. [probe] answers null when this is no time to check.
+     *
+     * When nothing answers, or something that is not the printer ([isPrinter]) has its old address by now, [search]
+     * looks for it elsewhere: at once when asked for a check, otherwise once a minute. It returns true when the
+     * printer has moved, and this watch is over.
      */
     suspend fun watch(
         recheck: ReceiveChannel<Unit>,
         probe: suspend () -> Boolean?,
+        isPrinter: () -> Boolean = { true },
+        search: suspend () -> Boolean = { false },
+        now: () -> Long = { System.nanoTime() / 1_000_000 },
         onResult: (Boolean) -> Unit,
     ) {
+        val started = now()
+        var nextSearch = started
         var misses = 0
+        var asked = false
         while (true) {
-            when (probe()) {
-                true -> {
-                    misses = 0
-                    onResult(true)
+            val answered = probe()
+            if (answered != null) {
+                misses = if (answered) 0 else misses + 1
+                val time = now()
+                val gone = if (answered) time - started > SETTLE_MS && !isPrinter() else misses >= MISSES
+                if (gone && (asked || time >= nextSearch)) {
+                    nextSearch = time + SEARCH_MS
+                    if (search()) return
                 }
-
-                false -> if (++misses >= MISSES) onResult(false)
-
-                null -> Unit
+                if (answered || misses >= MISSES) onResult(answered)
             }
             val wait =
                 when {
@@ -75,7 +92,7 @@ internal object LanReachability {
                     misses < MISSES -> RECHECK_MS
                     else -> CHECK_WHILE_AWAY_MS
                 }
-            withTimeoutOrNull(wait) { recheck.receive() }
+            asked = withTimeoutOrNull(wait) { recheck.receive() } != null
         }
     }
 }

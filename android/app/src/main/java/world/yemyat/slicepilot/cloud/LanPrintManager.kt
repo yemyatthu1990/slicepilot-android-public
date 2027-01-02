@@ -15,7 +15,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -623,68 +625,8 @@ class LanPrintManager {
                     val moonrakerJob = async { discoverMoonrakerNsd(context, timeoutMs) }
                     // Anycubic LAN Mode answers neither CC2 UDP nor mDNS: SSDP `ac:3dprinter` + /24 sweep of :18910.
                     val anycubicJob = async { LanPrintMonitorAnycubic.discover(minOf(timeoutMs, 2500L)) }
-                    val socket = DatagramSocket()
-                    try {
-                        socket.broadcast = true
-                        socket.soTimeout = 400
-                        val payload = """{"id":0,"method":7000}""".toByteArray(Charsets.UTF_8)
-                        // CC1 answers a plain "M99999" on UDP 3000 (SDCP), not the CC2 JSON probe.
-                        val cc1Payload = "M99999".toByteArray(Charsets.UTF_8)
-                        val targets = broadcastAddresses()
-                        val buffer = ByteArray(8192)
-                        val deadline = System.currentTimeMillis() + timeoutMs
-                        var lastSend = 0L
-
-                        while (System.currentTimeMillis() < deadline) {
-                            if (System.currentTimeMillis() - lastSend > 700) {
-                                for (addr in targets) {
-                                    try {
-                                        socket.send(DatagramPacket(payload, payload.size, InetAddress.getByName(addr), CC2_DISCOVERY_PORT))
-                                        socket.send(DatagramPacket(cc1Payload, cc1Payload.size, InetAddress.getByName(addr), CC1_DISCOVERY_PORT))
-                                    } catch (_: Exception) {
-                                    }
-                                }
-                                lastSend = System.currentTimeMillis()
-                            }
-                            try {
-                                val packet = DatagramPacket(buffer, buffer.size)
-                                socket.receive(packet)
-                                val ip = packet.address?.hostAddress ?: continue
-                                val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
-                                val json = try { JSONObject(text) } catch (_: Exception) { continue }
-                                // CC1 SDCP reply: {"Id", "Data":{Name, MachineName, MainboardID, …}}
-                                json.optJSONObject("Data")?.let { data ->
-                                    val mainboard = data.optString("MainboardID", "")
-                                    if (mainboard.isBlank()) return@let
-                                    found["cc1-$mainboard"] = DiscoveredPrinter(
-                                        ip = ip,
-                                        serial = mainboard,
-                                        model = data.optString("MachineName", ""),
-                                        name = data.optString("Name", ""),
-                                        lanMode = true,
-                                        needsAccessCode = false,
-                                        protocol = PrinterProtocol.CC1_SDCP,
-                                    )
-                                    return@let
-                                }
-                                val result = json.optJSONObject("result") ?: continue
-                                val serial = result.optString("sn", "")
-                                if (serial.isBlank()) continue
-                                found[serial] = DiscoveredPrinter(
-                                    ip = ip,
-                                    serial = serial,
-                                    model = result.optString("machine_model", ""),
-                                    name = result.optString("host_name", ""),
-                                    lanMode = result.optInt("lan_status", 0) == 1,
-                                    needsAccessCode = result.optInt("token_status", 0) != 0,
-                                    protocol = PrinterProtocol.CC2_MQTT,
-                                )
-                            } catch (_: SocketTimeoutException) {
-                            } catch (_: Exception) {
-                            }
-                        }
-                    } finally {
-                        try { socket.close() } catch (_: Exception) {}
+                    for (ep in discoverElegoo(timeoutMs)) {
+                        found[if (ep.protocol == PrinterProtocol.CC1_SDCP) "cc1-${ep.serial}" else ep.serial] = ep
                     }
 
                     for (mp in moonrakerJob.await()) {
@@ -718,6 +660,105 @@ class LanPrintManager {
                 )
             }
             found.values.toList()
+        }
+
+    /** Asks for CC2 (UDP 52700) and CC1 (UDP 3000) printers. Ends early once the one with the serial number [until] has answered. */
+    private suspend fun discoverElegoo(
+        timeoutMs: Long,
+        until: String? = null,
+    ): List<DiscoveredPrinter> {
+        val found = LinkedHashMap<String, DiscoveredPrinter>()
+        val socket = DatagramSocket()
+        try {
+            socket.broadcast = true
+            socket.soTimeout = 400
+            val payload = """{"id":0,"method":7000}""".toByteArray(Charsets.UTF_8)
+            // CC1 answers a plain "M99999" on UDP 3000 (SDCP), not the CC2 JSON probe.
+            val cc1Payload = "M99999".toByteArray(Charsets.UTF_8)
+            val targets = broadcastAddresses()
+            val buffer = ByteArray(8192)
+            val deadline = System.currentTimeMillis() + timeoutMs
+            var lastSend = 0L
+
+            while (System.currentTimeMillis() < deadline && (until == null || until !in found)) {
+                currentCoroutineContext().ensureActive()
+                if (System.currentTimeMillis() - lastSend > 700) {
+                    for (addr in targets) {
+                        try {
+                            socket.send(DatagramPacket(payload, payload.size, InetAddress.getByName(addr), CC2_DISCOVERY_PORT))
+                            socket.send(DatagramPacket(cc1Payload, cc1Payload.size, InetAddress.getByName(addr), CC1_DISCOVERY_PORT))
+                        } catch (_: Exception) {
+                        }
+                    }
+                    lastSend = System.currentTimeMillis()
+                }
+                try {
+                    val packet = DatagramPacket(buffer, buffer.size)
+                    socket.receive(packet)
+                    val ip = packet.address?.hostAddress ?: continue
+                    val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
+                    val json = try { JSONObject(text) } catch (_: Exception) { continue }
+                    // CC1 SDCP reply: {"Id", "Data":{Name, MachineName, MainboardID, …}}
+                    json.optJSONObject("Data")?.let { data ->
+                        val mainboard = data.optString("MainboardID", "")
+                        if (mainboard.isBlank()) return@let
+                        found[mainboard] = DiscoveredPrinter(
+                            ip = ip,
+                            serial = mainboard,
+                            model = data.optString("MachineName", ""),
+                            name = data.optString("Name", ""),
+                            lanMode = true,
+                            needsAccessCode = false,
+                            protocol = PrinterProtocol.CC1_SDCP,
+                        )
+                        return@let
+                    }
+                    val result = json.optJSONObject("result") ?: continue
+                    val serial = result.optString("sn", "")
+                    if (serial.isBlank()) continue
+                    found[serial] = DiscoveredPrinter(
+                        ip = ip,
+                        serial = serial,
+                        model = result.optString("machine_model", ""),
+                        name = result.optString("host_name", ""),
+                        lanMode = result.optInt("lan_status", 0) == 1,
+                        needsAccessCode = result.optInt("token_status", 0) != 0,
+                        protocol = PrinterProtocol.CC2_MQTT,
+                    )
+                } catch (_: SocketTimeoutException) {
+                } catch (_: Exception) {
+                }
+            }
+        } finally {
+            try { socket.close() } catch (_: Exception) {}
+        }
+        return found.values.toList()
+    }
+
+    /**
+     * Where a saved printer answers now, null when that is its saved address or it does not answer. Routers give out
+     * new addresses. Only for printers that name their serial number, and only in the network of the saved address:
+     * nobody wants their network searched because a visitor opened the app.
+     */
+    suspend fun newAddress(printer: DiscoveredPrinter): String? =
+        withContext(Dispatchers.IO) {
+            if (printer.serial.isBlank() || !isInOwnNetwork(printer.ip)) return@withContext null
+            val found =
+                when (printer.protocol) {
+                    PrinterProtocol.CC2_MQTT, PrinterProtocol.CC1_SDCP -> discoverElegoo(5000, until = printer.serial)
+                    PrinterProtocol.ANYCUBIC_LAN -> LanPrintMonitorAnycubic.discover()
+                    else -> emptyList()
+                }
+            found.firstOrNull { it.serial == printer.serial && it.lanMode && it.ip != printer.ip }?.ip
+        }
+
+    private fun isInOwnNetwork(ip: String): Boolean =
+        try {
+            NetworkInterface.getNetworkInterfaces().asSequence().filter { it.isUp && !it.isLoopback }.any { iface ->
+                iface.interfaceAddresses.any { isSameNetwork(ip, it.address?.hostAddress.orEmpty(), it.networkPrefixLength.toInt()) }
+            }
+        } catch (_: Exception) {
+            false
         }
 
     /**
@@ -1229,6 +1270,20 @@ class LanPrintManager {
             val sb = StringBuilder()
             for (b in md.digest()) sb.append(String.format("%02x", b))
             return sb.toString()
+        }
+
+        /** For IPv4 addresses as text, anything else is in no common network. */
+        internal fun isSameNetwork(
+            a: String,
+            b: String,
+            prefixLength: Int,
+        ): Boolean {
+            fun bits(ip: String): Long? {
+                val parts = ip.split('.').map { it.toIntOrNull()?.takeIf { n -> n in 0..255 } ?: return null }
+                return if (parts.size == 4) parts.fold(0L) { sum, part -> sum * 256 + part } else null
+            }
+            val different = (bits(a) ?: return false) xor (bits(b) ?: return false)
+            return different shr (32 - prefixLength) == 0L
         }
 
         internal fun friendlyLanError(
