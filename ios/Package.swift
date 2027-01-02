@@ -73,6 +73,13 @@ let sliceCoreLinkerSettings: [LinkerSetting] = [
     .linkedLibrary("c++"),
 ]
 
+/// Swift 6 makes a closure of the main thread check where it runs, and ends the app if that is another thread.
+/// SwiftUI on iOS 26 does measure our rows on its rendering thread, e.g. when a model's file list opens.
+let appSwiftSettings: [SwiftSetting] = [
+    .interoperabilityMode(.Cxx),
+    .unsafeFlags(["-Xfrontend", "-disable-dynamic-actor-isolation"]),
+]
+
 let package = Package(
     name: "SlicePilot",
     defaultLocalization: "en",
@@ -160,7 +167,7 @@ let package = Package(
                 .copy("Resources/config"),
                 .copy("Resources/fonts"),
             ],
-            swiftSettings: [.interoperabilityMode(.Cxx)]
+            swiftSettings: appSwiftSettings
         ),
         .target(
             name: "SlicePilot",
@@ -170,7 +177,7 @@ let package = Package(
                 "AgoraRtmKit",
             ],
             path: "Sources/SlicePilot",
-            swiftSettings: [.interoperabilityMode(.Cxx)],
+            swiftSettings: appSwiftSettings,
             linkerSettings: [
                 .unsafeFlags(["-Xlinker", "-ObjC"]),
             ]

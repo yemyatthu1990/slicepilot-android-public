@@ -22,6 +22,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_OBJC_INTEROP_MODE: objcxx
+    # See `appSwiftSettings` in Package.swift.
+    OTHER_SWIFT_FLAGS: "$(inherited) -Xfrontend -disable-dynamic-actor-isolation"
     DEVELOPMENT_TEAM: 8BC4Z7G48G
     CODE_SIGN_STYLE: Automatic
     TARGETED_DEVICE_FAMILY: "1,2"
