@@ -9723,7 +9723,6 @@ private val PRINT_STATUS_STEPS: List<Pair<Int, Int>> =
         R.string.cl_bambu_status_preparing_3mf to 0,
         R.string.lan_status_uploading_to to 1,
         R.string.lan_status_uploading_percent to 1,
-        R.string.lan_status_uploading_ftps to 1,
         R.string.lan_status_upload_complete to 1,
         R.string.cl_status_uploading_gcode to 1,
         R.string.cl_bambu_status_uploading_metadata to 1,

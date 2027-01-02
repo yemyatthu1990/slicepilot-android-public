@@ -738,7 +738,6 @@
     <string name="lan_status_uploading_to">Enviando G-code a %1$s…</string>
     <string name="lan_status_uploading_percent">Enviando G-code… %1$d%%</string>
     <string name="lan_status_upload_complete">Envío completado: esperando a que la impresora procese el archivo…</string>
-    <string name="lan_status_uploading_ftps">Enviando %1$s por FTPS…</string>
     <string name="lan_status_configuring_u1">Configurando la Snapmaker U1 e iniciando la impresión…</string>
     <string name="lan_status_waiting_slot">Esperando una conexión libre en la impresora…</string>
     <string name="lan_err_upload_http">Error en el envío a %1$s (HTTP %2$d): %3$s</string>
@@ -791,7 +790,6 @@
     <string name="lan_bambu_access_code_rejected">Bambu Lab rechazó el código de acceso. Comprueba el modo solo LAN y el código de 8 caracteres de la impresora.</string>
     <string name="lan_bambu_connect_failed">No se pudo conectar con Bambu Lab en %1$s:%2$d (%3$s)</string>
     <string name="lan_bambu_ftps_step_failed">Error de FTPS %1$s (%2$d)</string>
-    <string name="lan_bambu_ftps_invalid_pasv">Respuesta FTPS PASV no válida</string>
     <string name="lan_bambu_ftps_access_code">FTPS rechazó el código de acceso (%1$d)</string>
     <string name="lan_bambu_sd_card">Falta la tarjeta SD de la Bambu o está llena (FTP %1$d).</string>
     <string name="lan_bambu_ftps_transfer_failed">Error en la transferencia FTPS (%1$d): %2$s</string>

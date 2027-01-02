@@ -738,7 +738,6 @@
     <string name="lan_status_uploading_to">Загрузка G-кода на %1$s…</string>
     <string name="lan_status_uploading_percent">Загрузка G-кода… %1$d%%</string>
     <string name="lan_status_upload_complete">Загрузка завершена — ждём, пока принтер обработает файл…</string>
-    <string name="lan_status_uploading_ftps">Загрузка %1$s по FTPS…</string>
     <string name="lan_status_configuring_u1">Настройка Snapmaker U1 и запуск печати…</string>
     <string name="lan_status_waiting_slot">Ожидание свободного подключения к принтеру…</string>
     <string name="lan_err_upload_http">Ошибка загрузки %1$s (HTTP %2$d): %3$s</string>
@@ -791,7 +790,6 @@
     <string name="lan_bambu_access_code_rejected">Bambu Lab отклонил код доступа. Проверьте режим «только LAN» и 8-символьный код на принтере.</string>
     <string name="lan_bambu_connect_failed">Не удалось подключиться к Bambu Lab на %1$s:%2$d (%3$s)</string>
     <string name="lan_bambu_ftps_step_failed">Ошибка FTPS %1$s (%2$d)</string>
-    <string name="lan_bambu_ftps_invalid_pasv">Неверный ответ FTPS PASV</string>
     <string name="lan_bambu_ftps_access_code">FTPS отклонил код доступа (%1$d)</string>
     <string name="lan_bambu_sd_card">SD-карта Bambu отсутствует или заполнена (FTP %1$d).</string>
     <string name="lan_bambu_ftps_transfer_failed">Ошибка передачи FTPS (%1$d): %2$s</string>

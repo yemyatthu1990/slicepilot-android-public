@@ -299,14 +299,9 @@ object LanTimelapse {
                 PrinterProtocol.BAMBU_LAN -> {
                     when (
                         val r =
-                            LanPrintMonitorBambu.downloadTimelapseFtps(
-                                host = printer.ip,
-                                accessCode = accessCode,
-                                remotePath = video.remotePath,
-                                destFile = destFile,
-                                expectedBytes = video.sizeBytes,
-                                onProgress = onProgress,
-                            )
+                            BambuFtps.download(video.remotePath, destFile, printer.ip, accessCode) {
+                                onProgress(it, video.sizeBytes)
+                            }
                     ) {
                         is CloudResult.Ok -> CloudResult.Ok(destFile)
                         is CloudResult.Err -> r
@@ -367,7 +362,7 @@ object LanTimelapse {
         withContext(Dispatchers.IO) {
             when (printer.protocol) {
                 PrinterProtocol.BAMBU_LAN ->
-                    LanPrintMonitorBambu.deleteTimelapseFtps(printer.ip, accessCode, video.remotePath)
+                    BambuFtps.delete(video.remotePath, printer.ip, accessCode)
                 PrinterProtocol.MOONRAKER -> {
                     val port = if (printer.port in 1..65535) printer.port else PrinterProtocol.MOONRAKER.defaultPort
                     val base = if (port == 80) "http://${printer.ip}" else "http://${printer.ip}:$port"
@@ -554,11 +549,11 @@ object LanTimelapse {
         return CloudResult.Ok(collected.sortedByDescending { it.timestampSec ?: 0L })
     }
 
-    private fun listBambu(
+    private suspend fun listBambu(
         printer: LanPrintManager.DiscoveredPrinter,
         accessCode: String,
     ): CloudResult<List<TimelapseVideo>> =
-        when (val raw = LanPrintMonitorBambu.listTimelapseFtps(printer.ip, accessCode)) {
+        when (val raw = BambuFtps.list("/timelapse", printer.ip, accessCode)) {
             is CloudResult.Err -> raw
             is CloudResult.Ok -> CloudResult.Ok(parseBambuFtpsList(raw.value))
         }

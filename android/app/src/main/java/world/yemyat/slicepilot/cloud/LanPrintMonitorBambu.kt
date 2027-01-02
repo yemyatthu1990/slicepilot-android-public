@@ -7,11 +7,14 @@ import com.hivemq.client.mqtt.MqttClient
 import com.hivemq.client.mqtt.MqttClientSslConfig
 import com.hivemq.client.mqtt.mqtt3.Mqtt3AsyncClient
 import com.hivemq.client.mqtt.mqtt3.message.auth.Mqtt3SimpleAuth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,12 +23,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedInputStream
-import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -44,7 +43,7 @@ import javax.net.ssl.X509TrustManager
  * Bambu Lab LAN Developer Mode printers (P1P / P1S / A1 / A1 mini / X1C / X1E / H2D / P2S).
  *
  * - Status & control: MQTT 3.1.1 over TLSv1.2 `:8883` (`bblp` / Access Code, self-signed cert)
- * - Upload: implicit FTPS `:990` (`PROT P` with `PROT C` fallback for A1), auto-packing `.gcode`
+ * - Upload: implicit FTPS `:990` ([BambuFtps]), auto-packing `.gcode`
  *   into `.gcode.3mf` (`Metadata/plate_1.gcode`) when needed
  * - Camera: `bambu6000://<host>:6000` TLS JPEG stream (P1 / A1 family)
  */
@@ -308,7 +307,6 @@ class LanPrintMonitorBambu : PrintMonitor {
     companion object {
         private const val TAG = "BambuLanMonitor"
         const val DEFAULT_MQTT_PORT = 8883
-        const val DEFAULT_FTPS_PORT = 990
         const val MQTT_USER = "bblp"
 
         internal fun trustAllTrustManager(): X509TrustManager =
@@ -599,300 +597,6 @@ class LanPrintMonitorBambu : PrintMonitor {
             return tmp to true
         }
 
-        /** Upload [file] over implicit FTPS `:990` (TLSv1.2, `PROT P` with `PROT C` fallback for A1). */
-        internal fun uploadFtps(
-            host: String,
-            accessCode: String,
-            file: File,
-            remoteName: String,
-            port: Int = DEFAULT_FTPS_PORT,
-        ): CloudResult<Unit> {
-            val sslCtx = trustAllSslContext()
-            var ctrl: SSLSocket? = null
-            var dataSock: java.net.Socket? = null
-            return try {
-                val s = sslCtx.socketFactory.createSocket() as SSLSocket
-                ctrl = s
-                s.enabledProtocols = arrayOf("TLSv1.2")
-                s.connect(InetSocketAddress(host, port), 10_000)
-                s.soTimeout = 30_000
-                s.startHandshake()
-
-                val reader = BufferedReader(InputStreamReader(BufferedInputStream(s.inputStream), Charsets.US_ASCII))
-                val writer = OutputStreamWriter(s.outputStream, Charsets.US_ASCII)
-
-                fun readResp(): Pair<Int, String> {
-                    val first = reader.readLine() ?: throw java.io.EOFException("FTPS closed")
-                    val code = first.take(3).toIntOrNull() ?: 0
-                    val sb = StringBuilder(first)
-                    if (first.length >= 4 && first[3] == '-') {
-                        val endPrefix = "$code "
-                        while (true) {
-                            val line = reader.readLine() ?: break
-                            sb.append('\n').append(line)
-                            if (line.startsWith(endPrefix)) break
-                        }
-                    }
-                    return code to sb.toString()
-                }
-
-                fun cmd(line: String): Pair<Int, String> {
-                    writer.write(line + "\r\n")
-                    writer.flush()
-                    return readResp()
-                }
-
-                val (gCode, _) = readResp()
-                if (gCode !in 200..299) return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_step_failed, "greeting", gCode))
-                val (uCode, _) = cmd("USER $MQTT_USER")
-                if (uCode !in 200..399) return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_step_failed, "USER", uCode))
-                val (pCode, _) = cmd("PASS $accessCode")
-                if (pCode !in 200..299) return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_access_code, pCode))
-
-                cmd("PBSZ 0")
-                var useTlsData = true
-                val (protP, _) = cmd("PROT P")
-                if (protP !in 200..299) {
-                    cmd("PROT C")
-                    useTlsData = false
-                }
-                cmd("TYPE I")
-
-                val (pasvCode, pasvMsg) = cmd("PASV")
-                if (pasvCode != 227) return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_step_failed, "PASV", pasvCode))
-                val m = Regex("""\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)""").find(pasvMsg)
-                    ?: return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_invalid_pasv))
-                val dataPort = m.groupValues[5].toInt() * 256 + m.groupValues[6].toInt()
-
-                val ds: java.net.Socket = if (useTlsData) {
-                    (sslCtx.socketFactory.createSocket() as SSLSocket).apply {
-                        enabledProtocols = arrayOf("TLSv1.2")
-                        connect(InetSocketAddress(host, dataPort), 10_000)
-                        soTimeout = 60_000
-                        startHandshake()
-                    }
-                } else {
-                    java.net.Socket().apply {
-                        connect(InetSocketAddress(host, dataPort), 10_000)
-                        soTimeout = 60_000
-                    }
-                }
-                dataSock = ds
-
-                val (storCode, storMsg) = cmd("STOR /$remoteName")
-                if (storCode !in 100..199) {
-                    if (storCode == 553 || storCode == 452 || storCode == 552) {
-                        return CloudResult.Err(AppStrings.get(R.string.lan_bambu_sd_card, storCode))
-                    }
-                    return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_transfer_failed, storCode, storMsg.take(80)))
-                }
-
-                file.inputStream().use { ins ->
-                    ds.getOutputStream().use { out ->
-                        ins.copyTo(out, 64 * 1024)
-                        out.flush()
-                    }
-                }
-                try { ds.close() } catch (_: Exception) {}
-                dataSock = null
-
-                val (doneCode, doneMsg) = readResp()
-                try { cmd("QUIT") } catch (_: Exception) {}
-                if (doneCode in 200..299) CloudResult.Ok(Unit)
-                else CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_transfer_failed, doneCode, doneMsg.take(80)))
-            } catch (e: Exception) {
-                CloudResult.Err(AppStrings.get(R.string.lan_err_upload_failed_detail, "Bambu FTPS", e.message ?: e.javaClass.simpleName))
-            } finally {
-                try { dataSock?.close() } catch (_: Exception) {}
-                try { ctrl?.close() } catch (_: Exception) {}
-            }
-        }
-
-        /** Open an authenticated implicit FTPS `:990` control session (`PROT P` with `PROT C` fallback). */
-        private fun <T> withBambuFtps(
-            host: String,
-            accessCode: String,
-            port: Int = DEFAULT_FTPS_PORT,
-            block: (
-                cmd: (String) -> Pair<Int, String>,
-                readResp: () -> Pair<Int, String>,
-                openPasv: () -> CloudResult<java.net.Socket>,
-            ) -> CloudResult<T>,
-        ): CloudResult<T> {
-            val sslCtx = trustAllSslContext()
-            var ctrl: SSLSocket? = null
-            return try {
-                val s = sslCtx.socketFactory.createSocket() as SSLSocket
-                ctrl = s
-                s.enabledProtocols = arrayOf("TLSv1.2")
-                s.connect(InetSocketAddress(host, port), 10_000)
-                s.soTimeout = 20_000
-                s.startHandshake()
-
-                val reader = BufferedReader(InputStreamReader(BufferedInputStream(s.inputStream), Charsets.US_ASCII))
-                val writer = OutputStreamWriter(s.outputStream, Charsets.US_ASCII)
-
-                fun readResp(): Pair<Int, String> {
-                    val first = reader.readLine() ?: throw java.io.EOFException("FTPS closed")
-                    val code = first.take(3).toIntOrNull() ?: 0
-                    val sb = StringBuilder(first)
-                    if (first.length >= 4 && first[3] == '-') {
-                        val endPrefix = "$code "
-                        while (true) {
-                            val line = reader.readLine() ?: break
-                            sb.append('\n').append(line)
-                            if (line.startsWith(endPrefix)) break
-                        }
-                    }
-                    return code to sb.toString()
-                }
-
-                fun cmd(line: String): Pair<Int, String> {
-                    writer.write(line + "\r\n")
-                    writer.flush()
-                    return readResp()
-                }
-
-                val (gCode, _) = readResp()
-                if (gCode !in 200..299) return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_step_failed, "greeting", gCode))
-                val (uCode, _) = cmd("USER $MQTT_USER")
-                if (uCode !in 200..399) return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_step_failed, "USER", uCode))
-                val (pCode, _) = cmd("PASS $accessCode")
-                if (pCode !in 200..299) return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_access_code, pCode))
-
-                cmd("PBSZ 0")
-                var useTlsData = true
-                val (protP, _) = cmd("PROT P")
-                if (protP !in 200..299) {
-                    cmd("PROT C")
-                    useTlsData = false
-                }
-                cmd("TYPE I")
-
-                fun openPasv(): CloudResult<java.net.Socket> {
-                    val (pasvCode, pasvMsg) = cmd("PASV")
-                    if (pasvCode != 227) return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_step_failed, "PASV", pasvCode))
-                    val m = Regex("""\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)""").find(pasvMsg)
-                        ?: return CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_invalid_pasv))
-                    val dataPort = m.groupValues[5].toInt() * 256 + m.groupValues[6].toInt()
-                    val ds: java.net.Socket = if (useTlsData) {
-                        (sslCtx.socketFactory.createSocket() as SSLSocket).apply {
-                            enabledProtocols = arrayOf("TLSv1.2")
-                            connect(InetSocketAddress(host, dataPort), 10_000)
-                            soTimeout = 30_000
-                            startHandshake()
-                        }
-                    } else {
-                        java.net.Socket().apply {
-                            connect(InetSocketAddress(host, dataPort), 10_000)
-                            soTimeout = 30_000
-                        }
-                    }
-                    return CloudResult.Ok(ds)
-                }
-
-                val res = block(::cmd, ::readResp, ::openPasv)
-                try { cmd("QUIT") } catch (_: Exception) {}
-                res
-            } catch (e: Exception) {
-                CloudResult.Err(LanPrintManager.friendlyLanError(host, e.message ?: e.javaClass.simpleName))
-            } finally {
-                try { ctrl?.close() } catch (_: Exception) {}
-            }
-        }
-
-        /** List `/timelapse` directory over implicit FTPS `:990`. Returns raw Unix `LIST` lines. */
-        internal fun listTimelapseFtps(
-            host: String,
-            accessCode: String,
-            port: Int = DEFAULT_FTPS_PORT,
-        ): CloudResult<String> = withBambuFtps(host, accessCode, port) { cmd, readResp, openPasv ->
-            val dsRes = openPasv()
-            if (dsRes is CloudResult.Err) return@withBambuFtps dsRes
-            val ds = (dsRes as CloudResult.Ok).value
-            try {
-                val (listCode, _) = cmd("LIST /timelapse")
-                if (listCode == 550) {
-                    // Folder doesn't exist yet (no timelapses recorded).
-                    return@withBambuFtps CloudResult.Ok("")
-                }
-                if (listCode !in 100..199) {
-                    return@withBambuFtps CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_step_failed, "LIST", listCode))
-                }
-                val listing = ds.getInputStream().bufferedReader(Charsets.UTF_8).use { it.readText() }
-                try { ds.close() } catch (_: Exception) {}
-                try { readResp() } catch (_: Exception) {}
-                CloudResult.Ok(listing)
-            } finally {
-                try { ds.close() } catch (_: Exception) {}
-            }
-        }
-
-        /** Download `/timelapse/<name>` over implicit FTPS `:990` into [destFile]. */
-        internal fun downloadTimelapseFtps(
-            host: String,
-            accessCode: String,
-            remotePath: String,
-            destFile: File,
-            expectedBytes: Long?,
-            onProgress: (Long, Long?) -> Unit,
-            port: Int = DEFAULT_FTPS_PORT,
-        ): CloudResult<Unit> = withBambuFtps(host, accessCode, port) { cmd, readResp, openPasv ->
-            val cleanPath = if (remotePath.startsWith("/")) remotePath else "/timelapse/$remotePath"
-            val dsRes = openPasv()
-            if (dsRes is CloudResult.Err) return@withBambuFtps dsRes
-            val ds = (dsRes as CloudResult.Ok).value
-            try {
-                val (retrCode, retrMsg) = cmd("RETR $cleanPath")
-                if (retrCode !in 100..199) {
-                    return@withBambuFtps CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_transfer_failed, retrCode, retrMsg.take(80)))
-                }
-                destFile.parentFile?.mkdirs()
-                val tmp = File(destFile.parentFile, "${destFile.name}.part")
-                var total = 0L
-                ds.getInputStream().use { ins ->
-                    tmp.outputStream().use { out ->
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            val n = ins.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            total += n
-                            onProgress(total, expectedBytes)
-                        }
-                        out.flush()
-                    }
-                }
-                try { ds.close() } catch (_: Exception) {}
-                val (doneCode, doneMsg) = readResp()
-                if (doneCode !in 200..299) {
-                    tmp.delete()
-                    return@withBambuFtps CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_transfer_failed, doneCode, doneMsg.take(80)))
-                }
-                if (destFile.exists()) destFile.delete()
-                if (!tmp.renameTo(destFile)) {
-                    tmp.copyTo(destFile, overwrite = true)
-                    tmp.delete()
-                }
-                CloudResult.Ok(Unit)
-            } finally {
-                try { ds.close() } catch (_: Exception) {}
-            }
-        }
-
-        /** Delete a timelapse file over implicit FTPS `:990`. */
-        internal fun deleteTimelapseFtps(
-            host: String,
-            accessCode: String,
-            remotePath: String,
-            port: Int = DEFAULT_FTPS_PORT,
-        ): CloudResult<Unit> = withBambuFtps(host, accessCode, port) { cmd, _, _ ->
-            val cleanPath = if (remotePath.startsWith("/")) remotePath else "/timelapse/$remotePath"
-            val (code, msg) = cmd("DELE $cleanPath")
-            if (code in 200..299) CloudResult.Ok(Unit)
-            else CloudResult.Err(AppStrings.get(R.string.lan_bambu_ftps_transfer_failed, code, msg.take(80)))
-        }
-
         suspend fun uploadAndPrint(
             printer: LanPrintManager.DiscoveredPrinter,
             gcode: File,
@@ -912,8 +616,17 @@ class LanPrintMonitorBambu : PrintMonitor {
                 val remote = "$baseName.gcode.3mf"
                 val (packFile, isTemp) = ensureBambu3mf(gcode)
                 try {
-                    onStatus(AppStrings.get(R.string.lan_status_uploading_ftps, remote))
-                    val up = uploadFtps(printer.ip, accessCode, packFile, remote)
+                    onStatus(AppStrings.get(R.string.lan_status_uploading_to, printer.name.ifBlank { printer.ip }))
+                    val up =
+                        BambuFtps.upload(packFile, remote, printer.ip, accessCode) { percent ->
+                            onStatus(
+                                if (percent < 100) {
+                                    AppStrings.get(R.string.lan_status_uploading_percent, percent)
+                                } else {
+                                    AppStrings.get(R.string.lan_status_upload_complete)
+                                },
+                            )
+                        }
                     if (up is CloudResult.Err) return@withContext up
 
                     val md5 = MessageDigest.getInstance("MD5").let { md ->
@@ -980,36 +693,71 @@ class LanPrintMonitorBambu : PrintMonitor {
                             .put("ams_mapping2", amsMapping2),
                     )
 
-                    var mqtt: Mqtt3AsyncClient? = null
-                    try {
-                        val auth = Mqtt3SimpleAuth.builder()
-                            .username(MQTT_USER)
-                            .password(accessCode.toByteArray(Charsets.UTF_8))
-                            .build()
-                        val c = MqttClient.builder()
-                            .useMqttVersion3()
-                            .identifier("slicepilot-bb-start-${(1000..9999).random()}")
-                            .serverHost(printer.ip)
-                            .serverPort(port)
-                            .sslConfig(trustAllSslConfig())
-                            .buildAsync()
-                        mqtt = c
-                        c.connectWith().cleanSession(true).simpleAuth(auth).send().get(10, TimeUnit.SECONDS)
-                        c.publishWith()
-                            .topic("device/$serial/request")
-                            .payload(cmd.toString().toByteArray(Charsets.UTF_8))
-                            .send()
-                            .get(10, TimeUnit.SECONDS)
-                        delay(500)
-                        CloudResult.Ok(Unit)
-                    } catch (e: Exception) {
-                        CloudResult.Err(AppStrings.get(R.string.lan_bambu_mqtt_start_failed, e.message ?: e.javaClass.simpleName))
-                    } finally {
-                        try { mqtt?.disconnect() } catch (_: Exception) {}
-                    }
+                    startPrint(printer.ip, port, serial, accessCode, cmd)
                 } finally {
                     if (isTemp) try { packFile.delete() } catch (_: Exception) {}
                 }
             }
+
+        /** Connects up to three times, because the Wi-Fi may drop after an upload. The start itself is sent only once. */
+        private suspend fun startPrint(
+            host: String,
+            port: Int,
+            serial: String,
+            accessCode: String,
+            command: JSONObject,
+        ): CloudResult<Unit> {
+            val auth =
+                Mqtt3SimpleAuth
+                    .builder()
+                    .username(MQTT_USER)
+                    .password(accessCode.toByteArray(Charsets.UTF_8))
+                    .build()
+            var tries = 0
+            while (true) {
+                val client =
+                    MqttClient
+                        .builder()
+                        .useMqttVersion3()
+                        .identifier("slicepilot-bb-start-${(1000..9999).random()}")
+                        .serverHost(host)
+                        .serverPort(port)
+                        .sslConfig(trustAllSslConfig())
+                        .buildAsync()
+                var connected = false
+                try {
+                    client
+                        .connectWith()
+                        .cleanSession(true)
+                        .simpleAuth(auth)
+                        .send()
+                        .get(10, TimeUnit.SECONDS)
+                    connected = true
+                    currentCoroutineContext().ensureActive()
+                    client
+                        .publishWith()
+                        .topic("device/$serial/request")
+                        .payload(command.toString().toByteArray(Charsets.UTF_8))
+                        .send()
+                        .get(10, TimeUnit.SECONDS)
+                    delay(500)
+                    return CloudResult.Ok(Unit)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val cause = e.cause ?: e
+                    Log.w(TAG, "start: try ${tries + 1}, connected $connected: $cause")
+                    if (LanPrintManager.isMqttAuthFailure(e)) {
+                        return CloudResult.Err(AppStrings.get(R.string.lan_bambu_access_code_rejected))
+                    }
+                    if (connected || ++tries == 3) {
+                        return CloudResult.Err(AppStrings.get(R.string.lan_bambu_mqtt_start_failed, cause.message ?: cause.javaClass.simpleName))
+                    }
+                } finally {
+                    client.disconnect()
+                }
+                delay(2_000)
+            }
+        }
     }
 }
