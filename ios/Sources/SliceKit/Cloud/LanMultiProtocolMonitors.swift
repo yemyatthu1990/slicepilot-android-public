@@ -1882,17 +1882,8 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
         onStatus?(String(localized: "Starting print…"))
 
         // MQTT project_file start
-        let mqttPort = UInt16(clamping: printer.port == 80 ? 8883 : printer.port)
-        let mqtt = MqttWireClient(
-            endpoint: .tls(host: ip, port: mqttPort),
-            version: .v311,
-            clientId: "slicepilot-bb-start-\(Int.random(in: 1000...9999))",
-            username: "bblp",
-            password: printer.apiKey,
-            keepAlive: 20
-        )
+        let mqtt = try await connectToStart(ip: ip, port: UInt16(clamping: printer.port == 80 ? 8883 : printer.port), accessCode: printer.apiKey)
         defer { mqtt.disconnect() }
-        try await mqtt.connect(timeoutSeconds: 10)
         let sn = (printer.serial?.isEmpty == false ? printer.serial! : (mqtt.peerCommonName ?? ""))
         guard !sn.isEmpty else { throw LanPrinterError.message(String(localized: "Missing Bambu serial number.")) }
 
@@ -1920,6 +1911,36 @@ public final class BambuLanMonitor: LanLiveMonitor, @unchecked Sendable {
         let jsonData = try JSONSerialization.data(withJSONObject: payload)
         try await mqtt.publish(topic: "device/\(sn)/request", payload: jsonData)
         try? await Task.sleep(for: .milliseconds(400))
+    }
+
+    /// The file is on the printer by now, so a bad moment in the Wi-Fi gets two more tries.
+    private static func connectToStart(ip: String, port: UInt16, accessCode: String) async throws -> MqttWireClient {
+        var tries = 0
+        while true {
+            let mqtt = MqttWireClient(
+                endpoint: .tls(host: ip, port: port),
+                version: .v311,
+                clientId: "slicepilot-bb-start-\(Int.random(in: 1000...9999))",
+                username: "bblp",
+                password: accessCode,
+                keepAlive: 20
+            )
+            do {
+                try await mqtt.connect(timeoutSeconds: 10)
+                return mqtt
+            } catch {
+                mqtt.disconnect()
+                try Task.checkCancellation()
+                if (error as? MqttClientError)?.isAuthFailure == true {
+                    throw LanPrinterError.message(String(localized: "Bambu Lab rejected the Access Code. Check LAN-Only mode and the 8-character code."))
+                }
+                tries += 1
+                guard tries < 3 else {
+                    throw LanPrinterError.message(String(localized: "Couldn't connect to Bambu Lab on \(ip):\(Int(port)) (\(error.localizedDescription))."))
+                }
+            }
+            try await Task.sleep(for: .seconds(2))
+        }
     }
 
     // MARK: - Implicit FTPS `:990` time-lapse listing / download / delete

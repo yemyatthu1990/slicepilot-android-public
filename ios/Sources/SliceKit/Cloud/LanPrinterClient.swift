@@ -1710,6 +1710,10 @@ public enum LanPrinterClient {
         String(localized: "Couldn't reach printer on Wi-Fi (\(ip)). Check that your device and printer are on the same network.")
     }
 
+    static var slowWifiMessage: String {
+        String(localized: "The Wi-Fi connection to the printer is too slow or keeps dropping. Move your device or the printer closer to the router and try again.")
+    }
+
     public static func friendlyLanError(ip: String, raw: String) -> String {
         let lower = raw.lowercased()
         if lower.contains("too many clients") {
@@ -1865,7 +1869,7 @@ public enum LanPrinterClient {
             }
             // More than 5 seconds went by without a whole piece.
             if code == 408 {
-                return String(localized: "The Wi-Fi connection to the printer is too slow or keeps dropping. Move your device or the printer closer to the router and try again.")
+                return slowWifiMessage
             }
             // The printer reports a damaged upload with HTTP 200, too.
             let json = try? JSONSerialization.jsonObject(with: reply) as? [String: Any]

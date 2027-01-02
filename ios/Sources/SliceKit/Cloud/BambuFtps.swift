@@ -93,21 +93,30 @@ enum BambuFtps {
     ) async throws -> T {
         var plainData = plainDataHosts.get().contains(host)
         var failures = 0
+        var backBy: ContinuousClock.Instant?
         while true {
+            var away = false
             do {
                 let result = try await work(plainData)
                 if plainData { plainDataHosts.update { $0.insert(host) } }
                 return result
             } catch let lost as FtpsSession.Lost {
-                if lost.stage == .dataTLS, !plainData {
-                    plainData = true
-                } else {
-                    // A printer that can't be reached at all is asked only twice, each time takes 10 s.
-                    failures += lost.stage == .connect ? 2 : 1
-                    guard failures < limit else { throw LanPrinterError.message(lost.message(host: host)) }
+                if lost.stage == .dataTLS { plainData.toggle() }
+                // Once the printer has answered, the phone may just need a while to be back on the Wi-Fi.
+                if lost.stage == .connect, let backBy { away = ContinuousClock.now < backBy }
+                if lost.stage != .connect { backBy = .now + .seconds(45) }
+                if !away, lost.stage != .dataTLS || !plainData {
+                    // A printer that does not answer at all is asked only twice, each time takes 10 s.
+                    failures += lost.stage == .connect && (lost.reason as? POSIXError)?.code == .ETIMEDOUT ? 2 : 1
+                    guard failures < limit else {
+                        FirebaseTelemetry.logEvent("lan_bambu_ftps_lost", parameters: [
+                            "stage": "\(lost.stage)", "code": "\(lost.code ?? 0)", "reason": "\(lost.reason)", "platform": "ios",
+                        ])
+                        throw LanPrinterError.message(lost.message(host: host))
+                    }
                 }
             }
-            try await Task.sleep(for: .seconds(failures < 2 ? 1 : 5))
+            try await Task.sleep(for: .seconds(away ? 2 : failures < 2 ? 1 : 10))
         }
     }
 
@@ -122,7 +131,12 @@ enum BambuFtps {
         let end = ContinuousClock.now + .seconds(120)
         while true {
             // The first connection is still waiting for its answer.
-            let second = try FtpsSession(host: session.host, accessCode: accessCode, plainData: false, watch: watch)
+            let second: FtpsSession
+            do {
+                second = try FtpsSession(host: session.host, accessCode: accessCode, plainData: false, watch: watch)
+            } catch let lost as FtpsSession.Lost {
+                throw FtpsSession.Lost(stage: .transfer, reason: lost.reason, code: lost.code)
+            }
             defer { second.close() }
             switch try second.size(of: name) {
             case .bytes(size), .unknown: return
@@ -201,8 +215,7 @@ private final class FtpsSession {
                 return String(localized: "Printer is busy — wait for the current operation to finish.")
             }
             if let code { return String(localized: "Bambu FTPS transfer failed (\(code)).") }
-            if stage == .connect { return LanPrinterClient.unreachableMessage(ip: host) }
-            return String(localized: "Couldn't reach printer on Wi-Fi (\(host)): \(reason.localizedDescription)")
+            return stage == .connect ? LanPrinterClient.unreachableMessage(ip: host) : LanPrinterClient.slowWifiMessage
         }
     }
 
@@ -228,7 +241,7 @@ private final class FtpsSession {
             try control.startTLS(session: tlsSession, seconds: 15)
         } catch let reason as POSIXError {
             // "421 There are too many connections" comes without TLS.
-            throw Lost(stage: .transfer, reason: reason, code: Int(String(decoding: control.firstBytes.prefix(3), as: UTF8.self)))
+            throw Lost(stage: .connect, reason: reason, code: Int(String(decoding: control.firstBytes.prefix(3), as: UTF8.self)))
         }
         let (greeting, _) = try reply()
         guard (200...299).contains(greeting) else {
@@ -333,6 +346,10 @@ private final class FtpsSession {
         }
         guard (100...199).contains(answer) else {
             data.close()
+            if answer == 522, !protectsData {
+                // This printer does want TLS here, so the try before only had a bad connection.
+                throw Lost(stage: .dataTLS, reason: POSIXError(.ECONNABORTED), code: answer)
+            }
             return (nil, answer)
         }
         try secure()
@@ -347,6 +364,9 @@ private final class FtpsSession {
 
     /// Sends the file; false when the printer has not said within 25 s that it has all of it.
     func store(_ file: URL, size: Int64, as name: String, onPercent: (Int) -> Void) throws -> Bool {
+        // After a lost connection the printer may still hold the try before open, for minutes. Both would write into
+        // one file, or this one would have to wait (vsFTPd).
+        _ = try command("DELE /\(name)")
         let (data, answer) = try open("STOR /\(name)")
         guard let data else {
             throw LanPrinterError.message(String(localized: "Bambu FTPS STOR failed (\(answer)). Check SD card."))
@@ -394,7 +414,9 @@ private final class FtpsSession {
         if (200...299).contains(code) { return true }
         if let problem = Self.storageProblem(code) { throw problem }
         // Some printers answer 426 although the file is complete.
-        if case .bytes(size) = try self.size(of: name) { return true }
+        do {
+            if case .bytes(size) = try self.size(of: name) { return true }
+        } catch is Lost {}
         throw Lost(stage: .transfer, reason: POSIXError(.ECONNABORTED), code: code)
     }
 
