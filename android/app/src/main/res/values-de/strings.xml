@@ -757,6 +757,8 @@
     <string name="lan_err_no_response">Drucker hat nicht geantwortet</string>
     <string name="lan_err_max_connections">Der Drucker hat die maximale Anzahl an LAN-Verbindungen erreicht. Schließe ElegooSlicer oder Matrix auf anderen Geräten oder starte den Drucker neu.</string>
     <string name="lan_err_unreachable_wifi">Drucker im WLAN nicht erreichbar (%1$s). Prüfe, ob Smartphone und Drucker im selben Netzwerk sind.</string>
+    <string name="lan_err_wifi_too_slow">Die WLAN-Verbindung zum Drucker ist zu langsam oder bricht immer wieder ab. Bringe dein Smartphone oder den Drucker näher an den Router und versuche es erneut.</string>
+    <string name="lan_err_printer_busy">Drucker ist beschäftigt — warte, bis der aktuelle Vorgang abgeschlossen ist.</string>
     <string name="lan_err_access_code_rejected">Der Drucker hat den Zugangscode abgelehnt. Gib den Code von seinem Display ein.</string>
     <string name="lan_err_mqtt_not_connected">Keine Verbindung zum Drucker (MQTT)</string>
     <string name="lan_err_mqtt_not_registered">Drucker-Sitzung nicht angemeldet (MQTT)</string>

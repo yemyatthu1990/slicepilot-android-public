@@ -757,6 +757,8 @@
     <string name="lan_err_no_response">Printer did not respond</string>
     <string name="lan_err_max_connections">Printer reached its max LAN connections (too many clients). Close ElegooSlicer or Matrix on other devices, or restart the printer.</string>
     <string name="lan_err_unreachable_wifi">Couldn\'t reach printer on Wi-Fi (%1$s). Check that your phone and printer are on the same network.</string>
+    <string name="lan_err_wifi_too_slow">The Wi-Fi connection to the printer is too slow or keeps dropping. Move your phone or the printer closer to the router and try again.</string>
+    <string name="lan_err_printer_busy">Printer is busy — wait for the current operation to finish.</string>
     <string name="lan_err_access_code_rejected">The printer rejected the access code. Enter the code shown on its screen.</string>
     <string name="lan_err_mqtt_not_connected">Not connected to the printer (MQTT)</string>
     <string name="lan_err_mqtt_not_registered">Printer session not registered (MQTT)</string>

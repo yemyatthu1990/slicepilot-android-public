@@ -25,14 +25,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
-import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -125,18 +124,18 @@ class LanPrintManager {
                     "size_bytes" to gcode.length(),
                 ),
             )
-            val up = uploadCc2(printer.ip, gcode, token)
-            if (up is CloudResult.Err) {
+            Cc2Upload.send(printer.ip, gcode, token, onStatus = onStatus)?.let { problem ->
                 EventNotifier.trackError(
                     "http_upload_failed",
                     null,
                     mapOf(
                         "transport" to "lan",
                         "duration_ms" to (System.currentTimeMillis() - uploadStartedAt),
-                        "message" to up.message,
+                        "message" to problem.message,
+                        "reason" to problem.reason,
                     ),
                 )
-                return@withContext up
+                return@withContext CloudResult.Err(problem.message)
             }
             EventNotifier.trackEvent(
                 "print_upload_completed",
@@ -914,75 +913,6 @@ class LanPrintManager {
         return out.toList()
     }
 
-    // ---------------- CC2 upload ----------------
-
-    private fun uploadCc2(ip: String, file: File, token: String): CloudResult<Unit> {
-        if (!file.exists()) return CloudResult.Err(AppStrings.get(R.string.cl_sliced_file_not_found))
-        val total = file.length()
-        if (total <= 0) return CloudResult.Err(AppStrings.get(R.string.cl_sliced_gcode_empty))
-        val md5 = md5Hex(file)
-
-        try {
-            RandomAccessFile(file, "r").use { raf ->
-                var offset = 0L
-                while (offset < total) {
-                    val len = minOf(CHUNK_SIZE.toLong(), total - offset).toInt()
-                    val data = ByteArray(len)
-                    raf.seek(offset)
-                    raf.readFully(data)
-
-                    var chunkError: String? = null
-                    for (attempt in 0 until UPLOAD_CHUNK_ATTEMPTS) {
-                        try {
-                            val conn = URL("http://$ip/upload").openConnection() as HttpURLConnection
-                            conn.requestMethod = "PUT"
-                            conn.doOutput = true
-                            conn.connectTimeout = 15000
-                            conn.readTimeout = 180000
-                            conn.setRequestProperty("Content-Type", "application/octet-stream")
-                            conn.setRequestProperty("Content-Range", "bytes $offset-${offset + len - 1}/$total")
-                            conn.setRequestProperty("X-File-Name", file.name)
-                            conn.setRequestProperty("X-File-MD5", md5)
-                            conn.setRequestProperty("X-Token", token)
-                            conn.setFixedLengthStreamingMode(len)
-                            conn.outputStream.use { it.write(data) }
-                            val code = conn.responseCode
-                            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                                ?.bufferedReader()?.use { it.readText() }.orEmpty()
-                            conn.disconnect()
-                            if (code == 401) {
-                                return CloudResult.Err(ACCESS_CODE_REJECTED_MESSAGE)
-                            }
-                            if (code in 200..299) {
-                                chunkError = null
-                                break
-                            }
-                            chunkError = AppStrings.get(R.string.lan_err_upload_http_code, code, body.take(200))
-                            if (code in 400..499) {
-                                // Client/validation error: retrying won't help.
-                                return CloudResult.Err(chunkError)
-                            }
-                        } catch (e: java.io.IOException) {
-                            chunkError = friendlyLanError(ip, e.message ?: AppStrings.get(R.string.lan_err_upload_failed))
-                            Log.w(TAG, "CC2 chunk offset=$offset attempt=${attempt + 1} failed: ${e.message}")
-                        }
-                        if (attempt + 1 < UPLOAD_CHUNK_ATTEMPTS) {
-                            Thread.sleep(500L * (attempt + 1))
-                        }
-                    }
-                    if (chunkError != null) {
-                        return CloudResult.Err(chunkError)
-                    }
-                    offset += len
-                }
-            }
-            return CloudResult.Ok(Unit)
-        } catch (e: Exception) {
-            Log.e(TAG, "CC2 upload failed", e)
-            return CloudResult.Err(friendlyLanError(ip, e.message ?: AppStrings.get(R.string.lan_err_upload_failed)))
-        }
-    }
-
     // ---------------- CC2 start print (LAN MQTT) ----------------
 
     private fun slotMapJson(slots: List<PrintSlot>): org.json.JSONArray = org.json.JSONArray().apply {
@@ -1117,21 +1047,6 @@ class LanPrintManager {
         }
     }
 
-    private fun md5Hex(file: File): String {
-        val md = MessageDigest.getInstance("MD5")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(1 shl 16)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                md.update(buffer, 0, n)
-            }
-        }
-        val sb = StringBuilder()
-        for (b in md.digest()) sb.append(String.format("%02x", b))
-        return sb.toString()
-    }
-
     companion object {
         const val TAG = "LanPrint"
         const val CC2_DISCOVERY_PORT = 52700
@@ -1140,7 +1055,6 @@ class LanPrintManager {
             model.contains("Centauri", ignoreCase = true) && !model.contains("2")
         const val CC1_DISCOVERY_PORT = 3000
         const val CC2_DEFAULT_TOKEN = "123456"
-        private const val UPLOAD_CHUNK_ATTEMPTS = 3
         internal const val MOONRAKER_UPLOAD_RESPONSE_TIMEOUT_S = 300L
         private const val CC1_SDCP_HTTP_PORT = 3030
 
@@ -1302,6 +1216,21 @@ class LanPrintManager {
             }
         }
 
+        internal fun md5Hex(file: File): String {
+            val md = MessageDigest.getInstance("MD5")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(1 shl 16)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    md.update(buffer, 0, n)
+                }
+            }
+            val sb = StringBuilder()
+            for (b in md.digest()) sb.append(String.format("%02x", b))
+            return sb.toString()
+        }
+
         internal fun friendlyLanError(
             ip: String,
             raw: String,
@@ -1315,8 +1244,18 @@ class LanPrintManager {
                 else -> raw
             }
         }
+
+        /** What to show when the connection failed or broke off during an upload. */
+        internal fun brokenUploadMessage(
+            ip: String,
+            e: IOException,
+        ): String {
+            val raw = e.message.orEmpty()
+            val friendly = friendlyLanError(ip, raw)
+            return if (friendly != raw) friendly else AppStrings.get(R.string.lan_err_wifi_too_slow)
+        }
+
         const val DEFAULT_MQTT_USER = "elegoo"
-        const val CHUNK_SIZE = 1024 * 1024
 
         /** User-facing (localized) error when the printer rejects the access code (HTTP 401 / MQTT auth). */
         val ACCESS_CODE_REJECTED_MESSAGE: String
