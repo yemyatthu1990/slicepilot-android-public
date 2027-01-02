@@ -471,6 +471,7 @@
     <string name="br_sliced_from_confirm">Tranché depuis « %1$s » le %2$s — il ne pourra plus être imprimé ensuite.</string>
     <string name="br_slice_to_file_here">Tranchez un modèle et son G-code est classé ici jusqu\'à son impression.</string>
     <string name="br_mw_banner_hint">Personnalisez ci-dessous et touchez Generate, puis chargez votre modèle dans SlicePilot.</string>
+    <string name="br_mw_check_hint">MakerWorld veut vérifier que vous êtes humain. Touchez le bouton vert de téléchargement sur la page et terminez la vérification. Le modèle s\'ouvre ensuite dans SlicePilot.</string>
     <string name="br_mw_completing_sign_in">Finalisation de la connexion MakerWorld…</string>
     <string name="br_mw_sign_in_failed">Échec de la connexion à MakerWorld. Veuillez réessayer.</string>
     <string name="br_no_browser">Aucun navigateur sur cet appareil pour finaliser la connexion tierce.</string>

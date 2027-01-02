@@ -9,6 +9,9 @@ import java.net.URLEncoder
 import world.yemyat.slicepilot.AppStrings
 import world.yemyat.slicepilot.R
 
+/** MakerWorld wants to see that a person is asking. Only its own page can show that check (see [MakerworldApi.pageUrl]). */
+internal class MakerworldCheckNeeded : IOException("MakerWorld wants a human check")
+
 /** MakerWorld (makerworld.com, by Bambu Lab) access. Primary route is the Bambu
  *  gateway Bambu Handy itself uses (`api.bambulab.com/v1/search-service/...`,
  *  offset-paginated, anonymous; Bambu bearer token attached when signed in).
@@ -844,6 +847,18 @@ internal object MakerworldApi {
         )
     }
 
+    /**
+     * The page of [designId] on MakerWorld, with the print profile of [fileUrl] picked. The site itself moves on to the
+     * user's language.
+     */
+    fun pageUrl(
+        designId: String,
+        fileUrl: String,
+    ): String {
+        val instanceId = fileUrl.substringAfter("makerworld://instance/", "")
+        return "$SITE/en/models/$designId" + if (instanceId.isBlank()) "" else "#profileId-$instanceId"
+    }
+
     /** Resolves a plate (profile id) to a short-lived presigned 3MF URL. */
     fun downloadUrl(
         ref: String,
@@ -890,6 +905,7 @@ internal object MakerworldApi {
                 val code = conn.responseCode
                 when (code) {
                     401, 403 -> throw IOException(AppStrings.get(R.string.cl_mw_sign_in_to_download))
+                    418 -> throw MakerworldCheckNeeded()
                     in 200..299 -> conn.inputStream.bufferedReader().use { it.readText() }
                     else -> throw IOException("MakerWorld download returned HTTP $code")
                 }

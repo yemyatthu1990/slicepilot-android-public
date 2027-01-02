@@ -471,6 +471,7 @@
     <string name="br_sliced_from_confirm">Sliced from \"%1$s\" %2$s — it cannot be printed after this.</string>
     <string name="br_slice_to_file_here">Slice a model and its g-code is filed here until it prints.</string>
     <string name="br_mw_banner_hint">Customize below and tap Generate, then load your model into SlicePilot.</string>
+    <string name="br_mw_check_hint">MakerWorld wants to check that you\'re human. Tap the green download button on the page and complete the check, then the model opens in SlicePilot.</string>
     <string name="br_mw_completing_sign_in">Completing MakerWorld sign-in…</string>
     <string name="br_mw_sign_in_failed">MakerWorld sign-in failed. Please try again.</string>
     <string name="br_no_browser">No browser on this device to finish third-party sign-in.</string>

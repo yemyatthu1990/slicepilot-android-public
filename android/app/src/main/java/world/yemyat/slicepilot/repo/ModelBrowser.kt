@@ -256,6 +256,8 @@ data class BrowseState(
     val cultsEmail: String = "",
     /** True while Cults wants its human check done; the UI shows that page, then calls [ModelBrowser.cultsCheckPassed]. */
     val cultsNeedsCheck: Boolean = false,
+    /** The page to show when MakerWorld wants its human check done; it then goes on to [ModelBrowser.makerworldCheckPassed]. */
+    val makerworldCheckUrl: String? = null,
 )
 
 /** Declaration order is the fixed section display order. */
@@ -833,6 +835,38 @@ class ModelBrowser(
         if (cultsRetry != null) cultsChecks = 0
         cultsRetry = null
         _state.update { it.copy(cultsNeedsCheck = false) }
+    }
+
+    /** The file MakerWorld wants its check for, and what to do once its page has handed it over. */
+    private var makerworldCheck: Pair<ModelFile, (ModelFile) -> Unit>? = null
+
+    private fun askMakerworldCheck(
+        file: ModelFile,
+        resume: (ModelFile) -> Unit,
+    ) {
+        // Nobody is waiting for the file any more once its model has been closed.
+        val detail = _state.value.detail?.takeIf { file in it.files } ?: return
+        makerworldCheck = file to resume
+        EventNotifier.trackEvent("makerworld_check_shown")
+        _state.update { it.copy(makerworldCheckUrl = MakerworldApi.pageUrl(detail.listing.id, file.url)) }
+    }
+
+    /** The user got past MakerWorld's check, and its page leads to [url], a file called [name]. */
+    fun makerworldCheckPassed(
+        url: String,
+        name: String,
+    ) {
+        val (file, resume) = makerworldCheck ?: return
+        makerworldCheckCancelled()
+        EventNotifier.trackEvent("makerworld_check_passed")
+        // The page has the designer's other files as well. Those keep their own name.
+        val asked = name.substringAfterLast('.').equals(file.name.substringAfterLast('.'), ignoreCase = true)
+        resume(file.copy(name = if (asked) file.name else name, url = url))
+    }
+
+    fun makerworldCheckCancelled() {
+        makerworldCheck = null
+        _state.update { it.copy(makerworldCheckUrl = null) }
     }
 
     private fun cultsSignedOut() {
@@ -1548,6 +1582,9 @@ class ModelBrowser(
             } catch (e: CultsCheckNeeded) {
                 _state.update { it.copy(favoritingFile = null) }
                 askCultsCheck { favoriteFile(detail, file, onDone) }
+            } catch (e: MakerworldCheckNeeded) {
+                _state.update { it.copy(favoritingFile = null) }
+                askMakerworldCheck(file) { favoriteFile(detail, it, onDone) }
             } catch (e: SeveralModels) {
                 _state.update { it.copy(favoritingFile = null) }
                 showZipModels(e)
@@ -1568,6 +1605,7 @@ class ModelBrowser(
 
     fun closeDetail() {
         detailGeneration++
+        makerworldCheckCancelled()
         _state.update { it.copy(detail = null, loadingDetail = false) }
     }
 
@@ -1594,6 +1632,9 @@ class ModelBrowser(
             } catch (e: CultsCheckNeeded) {
                 _state.update { it.copy(downloadingFile = null, downloadProgress = 0) }
                 askCultsCheck { download(file, onDone) }
+            } catch (e: MakerworldCheckNeeded) {
+                _state.update { it.copy(downloadingFile = null, downloadProgress = 0) }
+                askMakerworldCheck(file) { download(it, onDone) }
             } catch (e: SeveralModels) {
                 _state.update { it.copy(downloadingFile = null, downloadProgress = 0) }
                 showZipModels(e)

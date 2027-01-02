@@ -471,6 +471,7 @@
     <string name="br_sliced_from_confirm">Laminado de «%1$s» el %2$s: después no se podrá imprimir.</string>
     <string name="br_slice_to_file_here">Lamina un modelo y su G-code se guardará aquí hasta que se imprima.</string>
     <string name="br_mw_banner_hint">Personaliza abajo y toca Generate; después carga tu modelo en SlicePilot.</string>
+    <string name="br_mw_check_hint">MakerWorld quiere comprobar que eres una persona. Toca el botón verde de descarga en la página y completa la comprobación; después, el modelo se abre en SlicePilot.</string>
     <string name="br_mw_completing_sign_in">Completando el inicio de sesión en MakerWorld…</string>
     <string name="br_mw_sign_in_failed">Error al iniciar sesión en MakerWorld. Inténtalo de nuevo.</string>
     <string name="br_no_browser">No hay ningún navegador en este dispositivo para completar el inicio de sesión de terceros.</string>

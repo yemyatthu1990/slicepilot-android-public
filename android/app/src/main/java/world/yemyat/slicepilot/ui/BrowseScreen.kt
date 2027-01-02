@@ -573,6 +573,21 @@ fun ModelDetailHost(
             }
         }
 
+        st.makerworldCheckUrl?.let { page ->
+            MakerWorldWebViewScreen(
+                url = page,
+                downloadMode = true,
+                onBack = { browser.makerworldCheckCancelled() },
+                onCookies = { browser.customizer.setWebCookies(it) },
+                onSession = { access, refresh, uid -> browser.bambuAdoptSession(access, refresh, uid) },
+                onDownloadUrl = { url, name -> browser.makerworldCheckPassed(url, name) },
+                accessToken = browser.customizer.accessToken,
+                tokenPayload = { if (browser.customizer.signedIn) browser.customizer.appBridgePayload() else null },
+                bannerHint = stringResource(R.string.br_mw_check_hint),
+            )
+            return true
+        }
+
         var onWebPage by rememberSaveable(detail.listing.source, detail.listing.id) { mutableStateOf(false) }
         if (onWebPage && detail.webDownloadUrl != null) {
             Cults3dWebScreen(

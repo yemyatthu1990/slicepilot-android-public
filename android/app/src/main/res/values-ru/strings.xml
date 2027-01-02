@@ -471,6 +471,7 @@
     <string name="br_sliced_from_confirm">Нарезано из «%1$s» %2$s — после этого его нельзя будет напечатать.</string>
     <string name="br_slice_to_file_here">Нарежьте модель — её G-код будет храниться здесь до печати.</string>
     <string name="br_mw_banner_hint">Настройте модель ниже и нажмите Generate, затем загрузите её в SlicePilot.</string>
+    <string name="br_mw_check_hint">MakerWorld хочет убедиться, что вы человек. Нажмите зелёную кнопку загрузки на странице и пройдите проверку. После этого модель откроется в SlicePilot.</string>
     <string name="br_mw_completing_sign_in">Завершение входа в MakerWorld…</string>
     <string name="br_mw_sign_in_failed">Не удалось войти в MakerWorld. Попробуйте ещё раз.</string>
     <string name="br_no_browser">На устройстве нет браузера для завершения входа через сторонний сервис.</string>

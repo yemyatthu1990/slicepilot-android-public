@@ -471,6 +471,7 @@
     <string name="br_sliced_from_confirm">Gesliced aus „%1$s“ am %2$s – danach kann er nicht mehr gedruckt werden.</string>
     <string name="br_slice_to_file_here">Slice ein Modell – sein G-Code wird hier abgelegt, bis er gedruckt ist.</string>
     <string name="br_mw_banner_hint">Unten anpassen und auf Generate tippen, dann das Modell in SlicePilot laden.</string>
+    <string name="br_mw_check_hint">MakerWorld möchte prüfen, ob du ein Mensch bist. Tippe auf der Seite auf den grünen Download-Button und löse die Aufgabe. Danach öffnet sich das Modell in SlicePilot.</string>
     <string name="br_mw_completing_sign_in">MakerWorld-Anmeldung wird abgeschlossen…</string>
     <string name="br_mw_sign_in_failed">MakerWorld-Anmeldung fehlgeschlagen. Bitte versuche es erneut.</string>
     <string name="br_no_browser">Kein Browser auf diesem Gerät, um die Anmeldung über Drittanbieter abzuschließen.</string>

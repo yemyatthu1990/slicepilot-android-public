@@ -52,6 +52,27 @@ class SecurityHardeningTest {
     }
 
     @Test
+    fun makerWorldFileLinksComeFromItsOwnFileServerOnly() {
+        val file = "https://makerworld.bblmw.com/makerworld/model/US1/design/2026-12-01_a.3mf?at=1&exp=2&key=a%2Bb"
+        assertEquals(file, MakerWorldOriginPolicy.modelFileUrl(file))
+        // The same file behind the "Open in Bambu Studio" button, as the page writes it on Windows and on a Mac.
+        val wrapped = java.net.URLEncoder.encode("$file&name=Kit_Card.3mf", "UTF-8")
+        assertEquals(file, MakerWorldOriginPolicy.modelFileUrl("bambustudio://open?file=$wrapped"))
+        assertEquals(file, MakerWorldOriginPolicy.modelFileUrl("bambustudioopen://$wrapped"))
+
+        assertNull(MakerWorldOriginPolicy.modelFileUrl("https://makerworld.com/en/models/1097021"))
+        assertNull(MakerWorldOriginPolicy.modelFileUrl("https://makerworld.bblmw.com/makerworld/model/US1/cover.png"))
+        assertNull(MakerWorldOriginPolicy.modelFileUrl("http://makerworld.bblmw.com/a.3mf"))
+        assertNull(MakerWorldOriginPolicy.modelFileUrl("https://evilbblmw.com/a.3mf"))
+        assertNull(MakerWorldOriginPolicy.modelFileUrl("https://bblmw.com.evil.example/a.3mf"))
+        assertNull(MakerWorldOriginPolicy.modelFileUrl("https://bblmw.com@evil.example/a.3mf"))
+        assertNull(MakerWorldOriginPolicy.modelFileUrl("bambustudio://open?file=https%3A%2F%2Fevil.example%2Fa.3mf"))
+        assertNull(MakerWorldOriginPolicy.modelFileUrl("bambustudio://open?file=%"))
+        assertNull(MakerWorldOriginPolicy.modelFileUrl(""))
+        assertNull(MakerWorldOriginPolicy.modelFileUrl(null))
+    }
+
+    @Test
     fun makerWorldOriginPolicyRedactsQueryStringsForLogs() {
         assertEquals(
             "https://bambulab.com/callback",

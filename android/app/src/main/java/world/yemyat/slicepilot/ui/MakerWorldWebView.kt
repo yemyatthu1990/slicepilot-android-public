@@ -38,10 +38,12 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import java.net.URLDecoder
 import world.yemyat.slicepilot.repo.BambuLoopbackServer
 import world.yemyat.slicepilot.repo.BambuSocialLogin
 import world.yemyat.slicepilot.repo.MakerworldCustomizer
 import world.yemyat.slicepilot.repo.ScadCustomizer
+import world.yemyat.slicepilot.repo.isModelFile
 import world.yemyat.slicepilot.ui.theme.BrandButton
 import world.yemyat.slicepilot.ui.theme.BrandCyan
 import world.yemyat.slicepilot.ui.theme.ButtonRole
@@ -203,6 +205,25 @@ private const val SLICER_BRIDGE_SHIM_JS =
 })();
 """
 
+/** Lets the download button of a model's page say "Download 3MF" instead of "Open in Bambu Studio", as its menu would. */
+private const val PICK_3MF_JS =
+    "try { localStorage.setItem('model_operate_last_key', 'download_3mf') } catch (e) {}"
+
+/** Brings that button into view, it is below the photos and the print profiles. */
+private const val SHOW_DOWNLOAD_JS =
+    """
+(function () {
+  if (window.__slicepilotShown) return;
+  window.__slicepilotShown = true;
+  var tries = 0;
+  var timer = setInterval(function () {
+    var button = document.querySelector('.primaryButton');
+    if (button) button.scrollIntoView({ block: 'center' });
+    if (button || ++tries > 40) clearInterval(timer);
+  }, 250);
+})();
+"""
+
 /**
  * Origin and navigation policy for the MakerWorld / Bambu Lab WebView.
  * Only first-party HTTPS MakerWorld and Bambu Lab origins may load in the WebView
@@ -216,6 +237,9 @@ internal object MakerWorldOriginPolicy {
             "makerworld.com.cn",
             "bambulab.cn",
         )
+
+    private const val FILE_SERVER = "bblmw.com"
+    private val STUDIO_LINKS = listOf("bambustudio://open?file=", "bambustudioopen://")
 
     /**
      * Returns the canonical `https://<host>` origin if [rawUrl] is an HTTPS URL on an
@@ -234,6 +258,25 @@ internal object MakerWorldOriginPolicy {
     }
 
     fun isTrustedUrl(rawUrl: String?): Boolean = trustedOriginOf(rawUrl) != null
+
+    /**
+     * The model file behind a link of a MakerWorld page, or null when the link leads somewhere else. "Download 3MF"
+     * goes straight to MakerWorld's file server, "Open in Bambu Studio" wraps the same address for that program.
+     */
+    fun modelFileUrl(rawUrl: String?): String? {
+        val link = rawUrl?.trim().orEmpty()
+        val wrapped = STUDIO_LINKS.firstOrNull { link.startsWith(it, ignoreCase = true) }?.let { link.substring(it.length) }
+        val file =
+            if (wrapped == null) {
+                link
+            } else {
+                runCatching { URLDecoder.decode(wrapped, "UTF-8") }.getOrNull()?.substringBefore("&name=") ?: return null
+            }
+        val uri = runCatching { URI(file) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        val onFileServer = uri.scheme.equals("https", ignoreCase = true) && (host == FILE_SERVER || host.endsWith(".$FILE_SERVER"))
+        return file.takeIf { onFileServer && isModelFile(uri.path.orEmpty()) }
+    }
 
     /** Returns true if [rawUrl] is a safe `http://` or `https://` URL to open in a Custom Tab. */
     fun isSafeExternalHttpUrl(rawUrl: String?): Boolean {
@@ -419,7 +462,7 @@ internal class MakerWorldJsBridge(
 }
 
 /**
- * MakerWorld's own mobile customizer or sign-in page, hosted inside SlicePilot.
+ * MakerWorld's own mobile customizer, sign-in page or model page, hosted inside SlicePilot.
  *
  * Passes the user's Bambu token via the `BBL-App/<n>` UA + `window.wx` bridge,
  * captures web sign-in tokens back into the app, harvests OpenSCAD parameters,
@@ -448,6 +491,8 @@ fun MakerWorldWebViewScreen(
      * embedded WebView.
      */
     signInMode: Boolean = false,
+    /** A model's own page, which is only here to hand its file to [onDownloadUrl]. */
+    downloadMode: Boolean = false,
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -747,6 +792,9 @@ fun MakerWorldWebViewScreen(
                                     if (signInMode && MakerWorldOriginPolicy.isTrustedUrl(url)) {
                                         view.evaluateJavascript(SLICER_BRIDGE_SHIM_JS, null)
                                     }
+                                    if (downloadMode && MakerWorldOriginPolicy.isTrustedUrl(url)) {
+                                        view.evaluateJavascript(PICK_3MF_JS, null)
+                                    }
                                 }
 
                                 override fun shouldOverrideUrlLoading(
@@ -756,6 +804,12 @@ fun MakerWorldWebViewScreen(
                                     val target = request.url?.toString().orEmpty()
                                     if (!request.isForMainFrame) {
                                         return false
+                                    }
+                                    val file = if (downloadMode) MakerWorldOriginPolicy.modelFileUrl(target) else null
+                                    if (file != null) {
+                                        Log.i(TAG, "model file from the page: ${MakerWorldOriginPolicy.redactedForLog(file)}")
+                                        downloadUrlRef.value?.invoke(file, android.webkit.URLUtil.guessFileName(file, null, null))
+                                        return true
                                     }
                                     if (MakerWorldOriginPolicy.isTrustedUrl(target)) {
                                         if (signInMode) {
@@ -782,7 +836,7 @@ fun MakerWorldWebViewScreen(
                                     if (signInMode) {
                                         view.evaluateJavascript(SLICER_BRIDGE_SHIM_JS, null)
                                     } else {
-                                        view.evaluateJavascript(HOOK_JS, null)
+                                        view.evaluateJavascript(if (downloadMode) SHOW_DOWNLOAD_JS else HOOK_JS, null)
                                     }
                                 }
                             }
@@ -806,7 +860,7 @@ fun MakerWorldWebViewScreen(
             delay(2000)
             val w = viewRef.value ?: return@LaunchedEffect
             if (!MakerWorldOriginPolicy.isTrustedUrl(w.url)) return@repeat
-            if (!foundSource) {
+            if (!foundSource && !downloadMode) {
                 w.evaluateJavascript(EXTRACT_SOURCE_JS) { raw ->
                     val text = raw?.takeIf { it.length > 4 }?.let { unquoteJsString(it) }
                     if (!text.isNullOrBlank() && text.contains("=")) {

@@ -471,6 +471,7 @@
     <string name="br_sliced_from_confirm">Slicing di «%1$s» del %2$s: dopo non potrà più essere stampato.</string>
     <string name="br_slice_to_file_here">Esegui lo slicing di un modello e il suo G-code resta qui finché non viene stampato.</string>
     <string name="br_mw_banner_hint">Personalizza qui sotto e tocca Generate, poi carica il modello in SlicePilot.</string>
+    <string name="br_mw_check_hint">MakerWorld vuole verificare che tu sia una persona. Tocca il pulsante verde di download nella pagina e completa la verifica, poi il modello si apre in SlicePilot.</string>
     <string name="br_mw_completing_sign_in">Completamento dell\'accesso a MakerWorld…</string>
     <string name="br_mw_sign_in_failed">Accesso a MakerWorld non riuscito. Riprova.</string>
     <string name="br_no_browser">Nessun browser su questo dispositivo per completare l\'accesso di terze parti.</string>

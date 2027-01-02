@@ -24,4 +24,14 @@ class ModelBrowserHttpTest {
         assertNull(pickImageSize(JSONArray()))
         assertNull(pickImageSize(null))
     }
+
+    @Test
+    fun makerWorldPageOpensWithTheFilesPrintProfile() {
+        assertEquals(
+            "https://makerworld.com/en/models/1097021#profileId-1161413",
+            MakerworldApi.pageUrl("1097021", "makerworld://instance/1161413"),
+        )
+        // The older kind of reference has no such number: the page then starts with its first profile.
+        assertEquals("https://makerworld.com/en/models/1097021", MakerworldApi.pageUrl("1097021", "makerworld://profile/2/US1"))
+    }
 }
