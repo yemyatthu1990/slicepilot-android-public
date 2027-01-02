@@ -81,11 +81,14 @@ import world.yemyat.slicepilot.model.ThreeMFPlate
 import world.yemyat.slicepilot.model.ThreeMFPlateReader
 import world.yemyat.slicepilot.model.fromSeveralFiles
 import world.yemyat.slicepilot.preview.SurfaceHit
+import world.yemyat.slicepilot.repo.BambuLoopbackServer
+import world.yemyat.slicepilot.repo.BambuSocialLogin
 import world.yemyat.slicepilot.repo.CustomSlicePreset
 import world.yemyat.slicepilot.repo.CustomSlicePresetStore
 import world.yemyat.slicepilot.repo.FileSpool
 import world.yemyat.slicepilot.repo.GcodeHistoryEntry
 import world.yemyat.slicepilot.repo.GcodeHistoryStore
+import world.yemyat.slicepilot.repo.OrcaCloud
 import world.yemyat.slicepilot.tracking.EventNotifier
 import java.io.File
 import java.io.IOException
@@ -5947,51 +5950,221 @@ class AppViewModel(
         if (uris.isEmpty() || !NativeLib.isReady || _importingProfiles.value) return
         _importingProfiles.value = true
         viewModelScope.launch {
-            val result =
-                withContext(Dispatchers.IO) {
-                    val folder = File(context.cacheDir, "profile_import")
-                    folder.deleteRecursively()
-                    val unread = mutableListOf<ImportedProfiles.Skipped>()
-                    val files =
-                        uris.mapIndexedNotNull { index, uri ->
-                            // A folder each: two picks can have the same name.
-                            val name = displayName(uri).replace(Regex("[/\\\\\u0000]"), "_")
-                            val file = File(File(folder, index.toString()).apply { mkdirs() }, name)
-                            try {
-                                context.contentResolver.openInputStream(uri)?.use { input ->
-                                    file.outputStream().use { input.copyTo(it) }
-                                } ?: throw java.io.FileNotFoundException()
-                                file.absolutePath
-                            } catch (e: Exception) {
-                                android.util.Log.w("AppViewModel", "Can't read a picked profile", e)
-                                unread += ImportedProfiles.Skipped(name, ImportedProfiles.Reason.UNREADABLE)
-                                null
-                            }
+            importProfileFiles("file") { folder ->
+                val unread = mutableListOf<ImportedProfiles.Skipped>()
+                val files =
+                    uris.mapIndexedNotNull { index, uri ->
+                        val name = displayName(uri)
+                        try {
+                            context.contentResolver.openInputStream(uri)?.use { input ->
+                                profileFile(folder, index, name).apply { outputStream().use { input.copyTo(it) } }
+                            } ?: throw java.io.FileNotFoundException()
+                        } catch (e: Exception) {
+                            android.util.Log.w("AppViewModel", "Can't read a picked profile", e)
+                            unread += ImportedProfiles.Skipped(name, ImportedProfiles.Reason.UNREADABLE)
+                            null
                         }
-                    val answer = ImportedProfiles.parseResult(NativeLib.nativeImportPresets(files.toTypedArray()))
-                    folder.deleteRecursively()
-                    refreshImportedProfiles()
-                    answer.copy(skipped = unread + answer.skipped)
-                }
-            _importingProfiles.value = false
-            _profileImportResult.value = result
-            EventNotifier.trackEvent(
-                "profiles_imported",
-                ImportedProfiles.Kind.entries.associate { kind -> kind.key to result.imported.count { it.kind == kind } } +
-                    ImportedProfiles.Reason.entries.associate { reason ->
-                        "skipped_${reason.name.lowercase()}" to result.skipped.count { it.reason == reason }
-                    },
-            )
-            // One printer: that is what they want to slice for. A bundle with every nozzle size is their pick.
-            val printers = result.imported.filter { it.kind == ImportedProfiles.Kind.PRINTER }
-            val current = _config.value.printer
-            if (printers.size == 1) {
-                setSetupPrinter(printers.single().name)
-            } else if (current != null && result.imported.isNotEmpty()) {
-                // The same name again brings new settings, and the lists of the current printer can have grown.
-                setSetupPrinter(current)
+                    }
+                files to unread
             }
+            _importingProfiles.value = false
         }
+    }
+
+    /** A folder each: two profiles can have the same name. */
+    private fun profileFile(
+        folder: File,
+        index: Int,
+        name: String,
+    ): File =
+        File(File(folder, index.toString()).apply { mkdirs() }, name.replace(Regex("[/\\\\\u0000]"), "_"))
+
+    /** Imports the files that [collect] puts into a temporary folder, next to the ones it could not read. */
+    private suspend fun importProfileFiles(
+        source: String,
+        collect: (File) -> Pair<List<File>, List<ImportedProfiles.Skipped>>,
+    ) {
+        val before = _importedProfiles.value.items.toSet()
+        val result =
+            withContext(Dispatchers.IO) {
+                val folder = File(context.cacheDir, "profile_import")
+                folder.deleteRecursively()
+                val (files, unread) = collect(folder)
+                val paths = files.map { it.absolutePath }.toTypedArray()
+                val answer = ImportedProfiles.parseResult(NativeLib.nativeImportPresets(paths))
+                folder.deleteRecursively()
+                refreshImportedProfiles()
+                answer.copy(skipped = unread + answer.skipped)
+            }
+        _profileImportResult.value = result
+        EventNotifier.trackEvent(
+            "profiles_imported",
+            mapOf("source" to source) +
+                ImportedProfiles.Kind.entries.associate { kind -> kind.key to result.imported.count { it.kind == kind } } +
+                ImportedProfiles.Reason.entries.associate { reason ->
+                    "skipped_${reason.name.lowercase()}" to result.skipped.count { it.reason == reason }
+                },
+        )
+        // One printer: that is what they want to slice for. A bundle with every nozzle size is their pick,
+        // and an update from Orca Cloud brings the printers they already had.
+        val printer = result.imported.filter { it.kind == ImportedProfiles.Kind.PRINTER }.singleOrNull()
+        val current = _config.value.printer
+        if (printer != null && (source == "file" || printer !in before)) {
+            setSetupPrinter(printer.name)
+        } else if (current != null && result.imported.isNotEmpty()) {
+            // The same name again brings new settings, and the lists of the current printer can have grown.
+            setSetupPrinter(current)
+        }
+    }
+
+    // ---- Profiles from Orca Cloud ----
+
+    private val orcaCloud = OrcaCloud(prefs, "SlicePilot/${BuildConfig.VERSION_NAME}")
+    private var orcaCloudServer: BambuLoopbackServer? = null
+
+    /** The signed-in account's name ("" when it has none), or null when signed out. */
+    private val _orcaCloudAccount = MutableStateFlow<String?>(null)
+    val orcaCloudAccount: StateFlow<String?> = _orcaCloudAccount.asStateFlow()
+
+    private val _orcaCloudBusy = MutableStateFlow(false)
+    val orcaCloudBusy: StateFlow<Boolean> = _orcaCloudBusy.asStateFlow()
+
+    private val _orcaCloudError = MutableStateFlow<String?>(null)
+    val orcaCloudError: StateFlow<String?> = _orcaCloudError.asStateFlow()
+
+    /** Set while Orca's login page is open. */
+    private val _orcaCloudAttempt = MutableStateFlow<OrcaCloud.Attempt?>(null)
+    val orcaCloudAttempt: StateFlow<OrcaCloud.Attempt?> = _orcaCloudAttempt.asStateFlow()
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) { _orcaCloudAccount.value = orcaCloud.session?.name }
+    }
+
+    fun orcaCloudOpenSignIn() {
+        _orcaCloudError.value = null
+        _orcaCloudAttempt.value = OrcaCloud.Attempt()
+    }
+
+    fun orcaCloudCloseSignIn() {
+        _orcaCloudAttempt.value = null
+        orcaCloudServer?.close()
+        orcaCloudServer = null
+    }
+
+    /** The login page's configuration, with the `localhost` page a browser sign-in will end on. */
+    fun orcaCloudLoginConfig(): String? {
+        val attempt = _orcaCloudAttempt.value ?: return null
+        orcaCloudServer?.close()
+        val server =
+            try {
+                BambuLoopbackServer(preferredPort = ORCA_LOGIN_PORT, parse = attempt::parseCallback) { answer ->
+                    viewModelScope.launch {
+                        when (answer) {
+                            is BambuSocialLogin.CallbackResult.Ticket ->
+                                orcaCloudSignIn("browser") {
+                                    BambuSocialLogin.awaitAppReturn()
+                                    orcaCloud.signIn(answer.ticket, attempt)
+                                }
+                            else -> orcaCloudSignIn("browser") { throw java.io.IOException("refused") }
+                        }
+                    }
+                }
+            } catch (e: java.io.IOException) {
+                android.util.Log.w("AppViewModel", "No localhost page for the Orca Cloud sign-in", e)
+                return attempt.loginConfig(ORCA_LOGIN_PORT)
+            }
+        orcaCloudServer = server
+        return attempt.loginConfig(server.port)
+    }
+
+    fun orcaCloudOpenBrowser(
+        context: Context,
+        url: String,
+    ) {
+        val server = orcaCloudServer ?: return
+        try {
+            BambuSocialLogin.armAppReturnSignal()
+            CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url))
+            world.yemyat.slicepilot.SignInForegroundService.start(context, "orca_cloud") { server.answered }
+        } catch (_: ActivityNotFoundException) {
+            BambuSocialLogin.notifyAppReturned()
+            orcaCloudCloseSignIn()
+            _orcaCloudError.value = AppStrings.get(R.string.vm_no_browser_for_sign_in, "Orca Cloud")
+        }
+    }
+
+    /** The page's own answer, after a sign-in with email and password. */
+    fun orcaCloudPageSignedIn(data: org.json.JSONObject) {
+        val session = _orcaCloudAttempt.value?.parseLogin(data) ?: return
+        viewModelScope.launch {
+            orcaCloudSignIn("page") { withContext(Dispatchers.IO) { orcaCloud.save(session) } }
+        }
+    }
+
+    private suspend fun orcaCloudSignIn(
+        method: String,
+        signIn: suspend () -> Unit,
+    ) {
+        if (_orcaCloudAttempt.value == null) return // closed in the meantime
+        orcaCloudCloseSignIn()
+        _orcaCloudBusy.value = true
+        try {
+            signIn()
+        } catch (e: java.io.IOException) {
+            EventNotifier.trackEvent("orca_cloud_sign_in_failed", mapOf("method" to method, "reason" to e.javaClass.simpleName))
+            _orcaCloudBusy.value = false
+            _orcaCloudError.value =
+                if (BambuSocialLogin.isRetryableNetworkError(e)) orcaCloudProblem(e) else AppStrings.get(R.string.oc_sign_in_failed)
+            return
+        }
+        EventNotifier.trackEvent("orca_cloud_signed_in", mapOf("method" to method))
+        _orcaCloudBusy.value = false
+        orcaCloudUpdate()
+    }
+
+    /** Brings every profile of the account into the app, over the ones of the same name. */
+    fun orcaCloudUpdate() {
+        if (!NativeLib.isReady || _orcaCloudBusy.value || _importingProfiles.value) return
+        _orcaCloudBusy.value = true
+        _orcaCloudError.value = null
+        viewModelScope.launch {
+            try {
+                val profiles = orcaCloud.profiles()
+                if (profiles.isEmpty()) {
+                    _orcaCloudError.value = AppStrings.get(R.string.oc_no_profiles)
+                } else {
+                    importProfileFiles("orca_cloud") { folder ->
+                        profiles.mapIndexed { index, profile ->
+                            profileFile(folder, index, profile.name.take(80)).apply { writeText(profile.json) }
+                        } to emptyList()
+                    }
+                }
+            } catch (e: java.io.IOException) {
+                android.util.Log.w("AppViewModel", "No profiles from Orca Cloud", e)
+                EventNotifier.trackEvent(
+                    "orca_cloud_update_failed",
+                    mapOf("reason" to e.javaClass.simpleName, "code" to ((e as? OrcaCloud.HttpException)?.code ?: 0)),
+                )
+                _orcaCloudError.value = orcaCloudProblem(e)
+            }
+            _orcaCloudAccount.value = withContext(Dispatchers.IO) { orcaCloud.session?.name }
+            _orcaCloudBusy.value = false
+        }
+    }
+
+    private fun orcaCloudProblem(e: java.io.IOException): String =
+        when (e) {
+            is OrcaCloud.SignedOutException -> AppStrings.get(R.string.oc_signed_out)
+            is OrcaCloud.HttpException -> AppStrings.get(R.string.oc_http_error, e.code)
+            else -> AppStrings.get(R.string.oc_unreachable)
+        }
+
+    /** The profiles that are already here stay. */
+    fun orcaCloudSignOut() {
+        _orcaCloudAccount.value = null
+        _orcaCloudError.value = null
+        EventNotifier.trackEvent("orca_cloud_signed_out")
+        viewModelScope.launch { orcaCloud.signOut() }
     }
 
     private fun displayName(uri: android.net.Uri): String =
@@ -9711,6 +9884,8 @@ class AppViewModel(
         bambuCloudMqtt.stop()
         bambuCloudLoopbackServer?.close()
         bambuCloudLoopbackServer = null
+        orcaCloudServer?.close()
+        orcaCloudServer = null
         mqtt.stop()
         shutdownLanMonitors()
         super.onCleared()
@@ -9721,6 +9896,9 @@ class AppViewModel(
         _cloudReconnectNeeded.value = false
     }
 }
+
+/** The port OrcaSlicer itself asks for first. */
+private const val ORCA_LOGIN_PORT = 41172
 
 internal const val PREF_OWNED_PRINTER = "owned_printer"
 internal const val OWNED_CC2 = "elegoo_cc2"

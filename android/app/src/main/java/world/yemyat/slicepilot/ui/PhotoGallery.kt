@@ -287,7 +287,7 @@ internal fun PhotoGallery(
         onDismissRequest = ::back,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        BlackWindow()
+        FullScreenWindow()
         Box(Modifier.fillMaxSize().onSizeChanged { screen = it }) {
             if (overview) {
                 PhotoOverview(
@@ -327,11 +327,11 @@ internal fun PhotoGallery(
     }
 }
 
-/** Edge to edge, around a camera cutout too, with the clock and battery in white in the light theme. */
+/** A dialog's window edge to edge, around a camera cutout too. [darkIcons] is for the clock and battery. */
 @Composable
-private fun BlackWindow() {
+internal fun FullScreenWindow(darkIcons: Boolean = false) {
     val view = LocalView.current
-    DisposableEffect(view) {
+    DisposableEffect(view, darkIcons) {
         val window = (view.parent as? DialogWindowProvider)?.window ?: return@DisposableEffect onDispose { }
         window.setDimAmount(0f)
         // The same as the app's own window, which has it from Theme.SlicePilot.
@@ -340,8 +340,8 @@ private fun BlackWindow() {
                 window.attributes.apply { layoutInDisplayCutoutMode = app.layoutInDisplayCutoutMode }
         }
         WindowCompat.getInsetsController(window, view).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
+            isAppearanceLightStatusBars = darkIcons
+            isAppearanceLightNavigationBars = darkIcons
         }
         onDispose { }
     }

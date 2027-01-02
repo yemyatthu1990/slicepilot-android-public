@@ -214,12 +214,14 @@ public enum BambuSocialLogin {
 /// Short-lived `127.0.0.1` HTTP server that receives Bambu Lab's third-party OAuth loopback redirect
 /// from `ASWebAuthenticationSession`, 302-bounces Safari back into SlicePilot via
 /// `world.yemyat.slicepilot://bambu/callback`, and returns the captured ticket/token.
+/// With its own `parse` it serves other sign-ins that end on `localhost` too (`OrcaCloud`).
 public final class BambuLoopbackServer: @unchecked Sendable {
     public let port: UInt16
     public var baseURL: String { "http://localhost:\(port)" }
 
     private let serverFD: Int32
     private let appReturnURL: String
+    private let parse: @Sendable (String) -> BambuCallbackResult?
     private let lock = NSLock()
     private var closed = false
     private var delivered = false
@@ -229,9 +231,11 @@ public final class BambuLoopbackServer: @unchecked Sendable {
     public init(
         preferredPort: UInt16 = BambuSocialLogin.defaultLoopbackPort,
         appReturnURL: String = BambuSocialLogin.appCallbackURL,
+        parse: @escaping @Sendable (String) -> BambuCallbackResult? = { BambuSocialLogin.parseCallbackPath($0) },
         onResult: (@Sendable (BambuCallbackResult) -> Void)? = nil
     ) throws {
         self.appReturnURL = appReturnURL
+        self.parse = parse
         self.onResult = onResult
         let (fd, boundPort) = try Self.openLoopbackSocket(preferredPort: preferredPort)
         self.serverFD = fd
@@ -306,7 +310,7 @@ public final class BambuLoopbackServer: @unchecked Sendable {
             return
         }
 
-        guard let parsed = BambuSocialLogin.parseCallbackPath(target) else {
+        guard let parsed = parse(target) else {
             Self.sendAll(fd, Data("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".utf8))
             return
         }

@@ -216,6 +216,7 @@ fun PrinterProfilePickerSheet(
                 item(key = "import") {
                     ImportProfilesRow(importing = importing, onClick = { filePicker.launch(arrayOf("*/*")) })
                 }
+                item(key = "orca_cloud") { OrcaCloudRow(vm) }
                 if (filteredImported.isNotEmpty()) {
                     item(key = "hdr_imported") {
                         Spacer(Modifier.height(10.dp))

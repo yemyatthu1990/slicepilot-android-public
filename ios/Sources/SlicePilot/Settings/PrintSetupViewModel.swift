@@ -72,6 +72,14 @@ final class PrintSetupViewModel: ObservableObject {
     @Published private(set) var importedProfiles: [ImportedProfiles.Item]
     @Published private(set) var importingProfiles = false
     @Published var profileImportResult: ImportedProfiles.ImportResult?
+
+    private let orcaCloud = OrcaCloud()
+    /// The signed-in account's name ("" when it has none), or nil when signed out.
+    @Published private(set) var orcaCloudAccount: String?
+    @Published private(set) var orcaCloudBusy = false
+    @Published private(set) var orcaCloudError: String?
+    /// Set while Orca's login page is open.
+    @Published var orcaCloudAttempt: OrcaCloud.Attempt?
     /// `setupProcessOptions()` - `NativeLib.nativeGetCompatibleProcesses()`.
     @Published private(set) var processProfiles: [String]
     /// `NativeLib.nativeGetCompatibleFilaments()` for the selected printer.
@@ -316,6 +324,7 @@ final class PrintSetupViewModel: ObservableObject {
         initial.flushPairs = decodeFlushPairs(defaults.string(forKey: Prefs.flushPairs))
         config = initial
         ownConfig = initial
+        Task { orcaCloudAccount = await orcaCloud.session?.name }
 
         // Keep PrintSetupView reactive to changes on the shared Home and Printer view models
         // without duplicating any of their state.
@@ -683,20 +692,125 @@ final class PrintSetupViewModel: ObservableObject {
         guard !urls.isEmpty, SliceEngine.isLoaded, !importingProfiles else { return }
         importingProfiles = true
         Task {
-            var result = await Task.detached(priority: .userInitiated) { Self.importFiles(urls) }.value
+            let result = await Task.detached(priority: .userInitiated) { Self.importFiles(urls) }.value
             importingProfiles = false
-            refreshImportedProfiles()
-            // One printer: that is what they want to slice for. A bundle with every nozzle size is their pick.
-            let printers = result.imported.filter { $0.kind == .printer }
-            if printers.count == 1 {
-                setSetupPrinter(printers[0].name)
-            } else if let current = config.printer, !result.imported.isEmpty {
-                // The same name again brings new settings, and the lists of the current printer can have grown.
-                setSetupPrinter(current, persistForPrinter: false)
-            }
-            result.imported.sort { $0.id < $1.id }
-            profileImportResult = result
+            showImported(result, source: "file")
         }
+    }
+
+    private func showImported(_ imported: ImportedProfiles.ImportResult, source: String) {
+        var result = imported
+        let before = Set(importedProfiles)
+        refreshImportedProfiles()
+        // One printer: that is what they want to slice for. A bundle with every nozzle size is their pick,
+        // and an update from Orca Cloud brings the printers they already had.
+        let printers = result.imported.filter { $0.kind == .printer }
+        if printers.count == 1, source == "file" || !before.contains(printers[0]) {
+            setSetupPrinter(printers[0].name)
+        } else if let current = config.printer, !result.imported.isEmpty {
+            // The same name again brings new settings, and the lists of the current printer can have grown.
+            setSetupPrinter(current, persistForPrinter: false)
+        }
+        result.imported.sort { $0.id < $1.id }
+        profileImportResult = result
+    }
+
+    // MARK: - Profiles from Orca Cloud
+
+    func orcaCloudOpenSignIn() {
+        orcaCloudError = nil
+        orcaCloudAttempt = OrcaCloud.Attempt()
+    }
+
+    func orcaCloudFailed(_ message: String) {
+        orcaCloudAttempt = nil
+        orcaCloudError = message
+    }
+
+    /// `signIn` leaves the session in the client it is given.
+    func orcaCloudSignIn(method: String, signIn: @escaping @Sendable (OrcaCloud) async throws -> Void) {
+        guard orcaCloudAttempt != nil else { return } // closed in the meantime
+        orcaCloudAttempt = nil
+        orcaCloudBusy = true
+        Task {
+            do {
+                try await signIn(orcaCloud)
+            } catch {
+                FirebaseTelemetry.logEvent("orca_cloud_sign_in_failed", parameters: ["method": method, "platform": "ios"])
+                orcaCloudBusy = false
+                orcaCloudError = error is URLError
+                    ? Self.orcaCloudProblem(error) : String(localized: "Signing in to Orca Cloud didn’t work. Please try again.")
+                return
+            }
+            FirebaseTelemetry.logEvent("orca_cloud_signed_in", parameters: ["method": method, "platform": "ios"])
+            // The list of what was imported can't open while the login page is still closing.
+            try? await Task.sleep(for: .milliseconds(700))
+            orcaCloudBusy = false
+            orcaCloudUpdate()
+        }
+    }
+
+    /// Brings every profile of the account into the app, over the ones of the same name.
+    func orcaCloudUpdate() {
+        guard SliceEngine.isLoaded, !orcaCloudBusy, !importingProfiles else { return }
+        orcaCloudBusy = true
+        orcaCloudError = nil
+        Task {
+            do {
+                let profiles = try await orcaCloud.profiles()
+                if profiles.isEmpty {
+                    orcaCloudError = String(localized: "No profiles in your Orca Cloud account yet. Sign in to Orca Cloud in OrcaSlicer on your computer, and it uploads your own profiles.")
+                } else {
+                    let result = await Task.detached(priority: .userInitiated) { Self.importCloudProfiles(profiles) }.value
+                    FirebaseTelemetry.logEvent("profiles_imported", parameters: [
+                        "source": "orca_cloud", "imported": String(result.imported.count),
+                        "skipped": String(result.skipped.count), "platform": "ios",
+                    ])
+                    showImported(result, source: "orca_cloud")
+                }
+            } catch {
+                NSLog("[OrcaCloud] no profiles: \(error)")
+                orcaCloudError = Self.orcaCloudProblem(error)
+            }
+            orcaCloudAccount = await orcaCloud.session?.name
+            orcaCloudBusy = false
+        }
+    }
+
+    /// The profiles that are already here stay.
+    func orcaCloudSignOut() {
+        orcaCloudAccount = nil
+        orcaCloudError = nil
+        Task { await orcaCloud.signOut() }
+    }
+
+    private static func orcaCloudProblem(_ error: Error) -> String {
+        switch error as? OrcaCloud.Problem {
+        case .signedOut: String(localized: "Your Orca Cloud sign-in has ended. Please sign in again.")
+        case .http(let code): String(localized: "Orca Cloud answered with an error (\(code)). Please try again later.")
+        default: String(localized: "Couldn’t reach Orca Cloud. Check your internet connection and try again.")
+        }
+    }
+
+    nonisolated private static func importCloudProfiles(_ profiles: [OrcaCloud.Profile]) -> ImportedProfiles.ImportResult {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("orca_cloud", isDirectory: true)
+        try? fm.removeItem(at: folder)
+        defer { try? fm.removeItem(at: folder) }
+        let paths = profiles.enumerated().compactMap { index, profile -> String? in
+            // A folder each: a printer and a filament can have the same name.
+            let dir = folder.appendingPathComponent(String(index), isDirectory: true)
+            let name = profile.name.prefix(80).map { "/\n\0".contains($0) ? "_" : String($0) }.joined()
+            let file = dir.appendingPathComponent(name)
+            do {
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                try profile.json.write(to: file)
+                return file.path
+            } catch {
+                return nil
+            }
+        }
+        return ImportedProfiles.result(fromJSON: SliceEngine.importPresets(paths))
     }
 
     nonisolated private static func importFiles(_ urls: [URL]) -> ImportedProfiles.ImportResult {

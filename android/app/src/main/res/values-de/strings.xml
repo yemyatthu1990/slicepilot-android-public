@@ -1453,4 +1453,14 @@
         <item quantity="one">%1$d Profil importiert</item>
         <item quantity="other">%1$d Profile importiert</item>
     </plurals>
+    <string name="oc_get_profiles">Profile aus der Orca Cloud holen</string>
+    <string name="oc_sign_in_hint">Mit deinem OrcaSlicer-Konto anmelden</string>
+    <string name="oc_update_profiles">Profile aus der Orca Cloud aktualisieren</string>
+    <string name="oc_signed_in_as">Angemeldet als %1$s</string>
+    <string name="oc_signed_in">Angemeldet</string>
+    <string name="oc_no_profiles">In deinem Orca-Cloud-Konto sind noch keine Profile. Melde dich am Computer in OrcaSlicer bei der Orca Cloud an, dann lädt es deine eigenen Profile hoch.</string>
+    <string name="oc_signed_out">Deine Anmeldung bei der Orca Cloud ist abgelaufen. Bitte melde dich neu an.</string>
+    <string name="oc_unreachable">Orca Cloud ist nicht erreichbar. Prüfe deine Internetverbindung und versuche es noch einmal.</string>
+    <string name="oc_http_error">Orca Cloud hat einen Fehler gemeldet (%1$d). Bitte versuche es später noch einmal.</string>
+    <string name="oc_sign_in_failed">Die Anmeldung bei der Orca Cloud hat nicht geklappt. Bitte versuche es noch einmal.</string>
 </resources>

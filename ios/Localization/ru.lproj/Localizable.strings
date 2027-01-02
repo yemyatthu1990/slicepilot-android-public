@@ -1339,3 +1339,12 @@
 "The bed leveling switch now works on Creality printers, and the Snapmaker U1 shows the temperature of the nozzle in use, not always the first one." = "Переключатель выравнивания стола теперь действует на принтерах Creality, а Snapmaker U1 показывает температуру сопла, которое сейчас работает, а не всегда первого.";
 "Slicing Progress" = "Ход нарезки";
 "On plates with several parts, the progress no longer starts over with every part. The percentage only goes up." = "На столах с несколькими деталями ход нарезки больше не начинается заново с каждой деталью. Процент только растёт.";
+"Get profiles from Orca Cloud" = "Загрузить профили из Orca Cloud";
+"Sign in with your OrcaSlicer account" = "Войдите в свой аккаунт OrcaSlicer";
+"Update profiles from Orca Cloud" = "Обновить профили из Orca Cloud";
+"Signed in as %@" = "Вы вошли как %@";
+"No profiles in your Orca Cloud account yet. Sign in to Orca Cloud in OrcaSlicer on your computer, and it uploads your own profiles." = "В вашем аккаунте Orca Cloud пока нет профилей. Войдите в Orca Cloud в OrcaSlicer на компьютере, и он выгрузит ваши профили.";
+"Your Orca Cloud sign-in has ended. Please sign in again." = "Сеанс Orca Cloud завершён. Войдите снова.";
+"Couldn’t reach Orca Cloud. Check your internet connection and try again." = "Не удалось связаться с Orca Cloud. Проверьте подключение к интернету и попробуйте ещё раз.";
+"Orca Cloud answered with an error (%lld). Please try again later." = "Orca Cloud вернул ошибку (%lld). Попробуйте позже.";
+"Signing in to Orca Cloud didn’t work. Please try again." = "Не удалось войти в Orca Cloud. Попробуйте ещё раз.";

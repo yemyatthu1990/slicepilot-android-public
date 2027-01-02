@@ -1454,4 +1454,14 @@
         <item quantity="many">%1$d profili importati</item>
         <item quantity="other">%1$d profili importati</item>
     </plurals>
+    <string name="oc_get_profiles">Scarica i profili da Orca Cloud</string>
+    <string name="oc_sign_in_hint">Accedi con il tuo account OrcaSlicer</string>
+    <string name="oc_update_profiles">Aggiorna i profili da Orca Cloud</string>
+    <string name="oc_signed_in_as">Accesso effettuato come %1$s</string>
+    <string name="oc_signed_in">Accesso effettuato</string>
+    <string name="oc_no_profiles">Nel tuo account Orca Cloud non ci sono ancora profili. Accedi a Orca Cloud da OrcaSlicer sul computer e caricherà i tuoi profili.</string>
+    <string name="oc_signed_out">L’accesso a Orca Cloud è scaduto. Accedi di nuovo.</string>
+    <string name="oc_unreachable">Impossibile raggiungere Orca Cloud. Controlla la connessione a internet e riprova.</string>
+    <string name="oc_http_error">Orca Cloud ha risposto con un errore (%1$d). Riprova più tardi.</string>
+    <string name="oc_sign_in_failed">L’accesso a Orca Cloud non è riuscito. Riprova.</string>
 </resources>

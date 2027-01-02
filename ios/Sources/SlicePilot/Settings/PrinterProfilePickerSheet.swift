@@ -103,7 +103,10 @@ struct PrinterProfilePickerSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section { importRow }
+                Section {
+                    importRow
+                    OrcaCloudRow(setup: setup)
+                }
                 if !filteredImported.isEmpty {
                     Section("Imported") {
                         ForEach(filteredImported) { importedRow($0) }
@@ -171,11 +174,14 @@ struct PrinterProfilePickerSheet: View {
             pickingFiles = true
         } label: {
             HStack(spacing: 12) {
-                if setup.importingProfiles {
-                    ProgressView()
-                } else {
-                    Image(systemName: "plus.circle.fill").foregroundStyle(colors.primary)
+                Group {
+                    if setup.importingProfiles {
+                        ProgressView()
+                    } else {
+                        Image(systemName: "plus.circle.fill").foregroundStyle(colors.primary)
+                    }
                 }
+                .frame(width: 26)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Import OrcaSlicer profiles")
                         .font(.system(size: 14, weight: .semibold))
@@ -256,6 +262,7 @@ struct PrinterProfilePickerSheet: View {
                 Text(profile)
                     .font(.system(size: 14, weight: profile == selected ? .semibold : .regular))
                     .foregroundStyle(profile == selected ? colors.primary : colors.onSurface)
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if profile == selected {
                     Image(systemName: "checkmark")

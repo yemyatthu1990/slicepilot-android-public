@@ -1487,4 +1487,14 @@
         <item quantity="many">Импортировано %1$d профилей</item>
         <item quantity="other">Импортировано %1$d профиля</item>
     </plurals>
+    <string name="oc_get_profiles">Загрузить профили из Orca Cloud</string>
+    <string name="oc_sign_in_hint">Войдите в свой аккаунт OrcaSlicer</string>
+    <string name="oc_update_profiles">Обновить профили из Orca Cloud</string>
+    <string name="oc_signed_in_as">Вы вошли как %1$s</string>
+    <string name="oc_signed_in">Вы вошли в аккаунт</string>
+    <string name="oc_no_profiles">В вашем аккаунте Orca Cloud пока нет профилей. Войдите в Orca Cloud в OrcaSlicer на компьютере, и он выгрузит ваши профили.</string>
+    <string name="oc_signed_out">Сеанс Orca Cloud завершён. Войдите снова.</string>
+    <string name="oc_unreachable">Не удалось связаться с Orca Cloud. Проверьте подключение к интернету и попробуйте ещё раз.</string>
+    <string name="oc_http_error">Orca Cloud вернул ошибку (%1$d). Попробуйте позже.</string>
+    <string name="oc_sign_in_failed">Не удалось войти в Orca Cloud. Попробуйте ещё раз.</string>
 </resources>

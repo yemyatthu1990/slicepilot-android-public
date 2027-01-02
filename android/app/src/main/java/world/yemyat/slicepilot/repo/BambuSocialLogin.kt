@@ -352,10 +352,12 @@ object BambuSocialLogin {
  * Short-lived `127.0.0.1` HTTP server that receives Bambu Lab's third-party OAuth loopback
  * redirect from Chrome Custom Tabs, bounces the tab back into SlicePilot via
  * [BambuSocialLogin.APP_CALLBACK_URL], and hands the captured ticket/token to [onResult].
+ * With its own [parse] it serves other sign-ins that end on `localhost` too ([OrcaCloud]).
  */
 class BambuLoopbackServer(
     preferredPort: Int = BambuSocialLogin.DEFAULT_LOOPBACK_PORT,
     private val appReturnUrl: String = BambuSocialLogin.APP_CALLBACK_URL,
+    private val parse: (String) -> BambuSocialLogin.CallbackResult? = BambuSocialLogin::parseCallbackPath,
     private val onResult: (BambuSocialLogin.CallbackResult) -> Unit,
 ) : AutoCloseable {
     private val socket: ServerSocket = openLoopbackSocket(preferredPort)
@@ -403,7 +405,7 @@ class BambuLoopbackServer(
                     writeNoContent(client.getOutputStream())
                     continue
                 }
-                val parsed = BambuSocialLogin.parseCallbackPath(target)
+                val parsed = parse(target)
                 if (parsed == null) {
                     writeNoContent(client.getOutputStream())
                     continue

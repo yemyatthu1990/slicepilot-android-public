@@ -1454,4 +1454,14 @@
         <item quantity="many">%1$d profils importés</item>
         <item quantity="other">%1$d profils importés</item>
     </plurals>
+    <string name="oc_get_profiles">Récupérer les profils d’Orca Cloud</string>
+    <string name="oc_sign_in_hint">Connectez-vous avec votre compte OrcaSlicer</string>
+    <string name="oc_update_profiles">Mettre à jour les profils d’Orca Cloud</string>
+    <string name="oc_signed_in_as">Connecté en tant que %1$s</string>
+    <string name="oc_signed_in">Connecté</string>
+    <string name="oc_no_profiles">Votre compte Orca Cloud ne contient pas encore de profils. Connectez-vous à Orca Cloud dans OrcaSlicer sur votre ordinateur : vos propres profils y seront envoyés.</string>
+    <string name="oc_signed_out">Votre session Orca Cloud a expiré. Veuillez vous reconnecter.</string>
+    <string name="oc_unreachable">Impossible de joindre Orca Cloud. Vérifiez votre connexion internet et réessayez.</string>
+    <string name="oc_http_error">Orca Cloud a renvoyé une erreur (%1$d). Veuillez réessayer plus tard.</string>
+    <string name="oc_sign_in_failed">La connexion à Orca Cloud a échoué. Veuillez réessayer.</string>
 </resources>

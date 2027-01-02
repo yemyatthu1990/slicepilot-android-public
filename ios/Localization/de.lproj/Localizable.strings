@@ -1339,3 +1339,12 @@
 "The bed leveling switch now works on Creality printers, and the Snapmaker U1 shows the temperature of the nozzle in use, not always the first one." = "Der Schalter für die Bettnivellierung wirkt jetzt auch bei Creality-Druckern, und der Snapmaker U1 zeigt die Temperatur der benutzten Düse, nicht immer die der ersten.";
 "Slicing Progress" = "Fortschritt beim Slicen";
 "On plates with several parts, the progress no longer starts over with every part. The percentage only goes up." = "Bei Platten mit mehreren Teilen beginnt der Fortschritt nicht mehr bei jedem Teil von vorn. Der Prozentwert steigt nur noch.";
+"Get profiles from Orca Cloud" = "Profile aus der Orca Cloud holen";
+"Sign in with your OrcaSlicer account" = "Mit deinem OrcaSlicer-Konto anmelden";
+"Update profiles from Orca Cloud" = "Profile aus der Orca Cloud aktualisieren";
+"Signed in as %@" = "Angemeldet als %@";
+"No profiles in your Orca Cloud account yet. Sign in to Orca Cloud in OrcaSlicer on your computer, and it uploads your own profiles." = "In deinem Orca-Cloud-Konto sind noch keine Profile. Melde dich am Computer in OrcaSlicer bei der Orca Cloud an, dann lädt es deine eigenen Profile hoch.";
+"Your Orca Cloud sign-in has ended. Please sign in again." = "Deine Anmeldung bei der Orca Cloud ist abgelaufen. Bitte melde dich neu an.";
+"Couldn’t reach Orca Cloud. Check your internet connection and try again." = "Orca Cloud ist nicht erreichbar. Prüfe deine Internetverbindung und versuche es noch einmal.";
+"Orca Cloud answered with an error (%lld). Please try again later." = "Orca Cloud hat einen Fehler gemeldet (%lld). Bitte versuche es später noch einmal.";
+"Signing in to Orca Cloud didn’t work. Please try again." = "Die Anmeldung bei der Orca Cloud hat nicht geklappt. Bitte versuche es noch einmal.";

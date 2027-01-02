@@ -36,12 +36,13 @@ struct Kind {
     const char *name;         // what the app calls it
     const char *settings_id;  // the key the engine tells the kinds apart by
     const char *vendor_type;  // "type" in the profiles OrcaSlicer ships, which have no settings id
+    const char *cloud_type;   // "type" in the profiles of Orca Cloud
 };
 inline const std::array<Kind, 3> &kinds() {
     static const std::array<Kind, 3> all = {{
-        {"printer", "printer_settings_id", "machine"},
-        {"process", "print_settings_id", "process"},
-        {"filament", "filament_settings_id", "filament"},
+        {"printer", "printer_settings_id", "machine", "printer"},
+        {"process", "print_settings_id", "process", "print"},
+        {"filament", "filament_settings_id", "filament", "filament"},
     }};
     return all;
 }
@@ -98,7 +99,8 @@ struct Import {
             return;
         }
         for (size_t kind = 0; kind < kinds().size(); ++kind) {
-            if (!j.contains(kinds()[kind].settings_id) && text(j, "type") != kinds()[kind].vendor_type) continue;
+            const std::string type = text(j, "type");
+            if (!j.contains(kinds()[kind].settings_id) && type != kinds()[kind].vendor_type && type != kinds()[kind].cloud_type) continue;
             const std::string name = plain_name(text(j, "name"));
             if (!is_safe_name(name)) break;
             j["name"] = name;
